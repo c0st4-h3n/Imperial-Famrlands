@@ -3015,6 +3015,11 @@ func _bridge_fx(id: String) -> void :
 
 
 var map_target: = ""
+func _map_via(par: String) -> String:
+	var via: String = par if par != "" and par != st.island else st.parent_of(st.island)
+	return via if via != "" and D.ISLANDS.has(via) else "central"
+
+
 func _map_rows() -> Array:
 	var rows: = []
 	for id: String in D.ISLAND_ORDER:
@@ -3024,7 +3029,7 @@ func _map_rows() -> Array:
 		if id == st.island:
 			row["text"] = "você está aqui"
 		elif st.bridge_open(id):
-			row["text"] = (str(isl.get("rule_text", "ponte aberta")).trim_suffix(".")) if id in neighbors() else "ponte aberta, pela %s" % D.ISLANDS[par if par != st.island else "central"]["name"]
+			row["text"] = (str(isl.get("rule_text", "ponte aberta")).trim_suffix(".")) if id in neighbors() else "ponte aberta, pela %s" % D.ISLANDS[_map_via(par)]["name"]
 			row["action"] = "ir"
 		elif par != "" and not st.bridge_open(par):
 			row["text"] = "sob as nuvens, além da %s" % D.ISLANDS[par]["name"]

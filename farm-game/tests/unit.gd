@@ -1028,3 +1028,136 @@ func test_moldura_colecao() -> void:
 	eq((s.mg_last["col_new"] as Array).size(), 2, "almanaque novo vira peça")
 	s.mg_run_finish("expedicao", {"win": false, "progress_meta": {"relics": ["cantil"]}}, false, s.mg_run_new("expedicao"))
 	eq(s.mg_last["col_new"], ["reliquia_cantil"], "relíquia nova vira peça")
+
+
+# ---------------------------------------------------------------- loja com vitrine (loja)
+
+const Shop = preload("res://scripts/minigames/shop.gd")
+const ShopArt = preload("res://scripts/minigames/shop_art.gd")
+
+const LOJA_UP: = {"id": "up_teste", "name": "Melhoria de Teste", "kind": "upgrade", "prices": [2, 3, 5],
+	"effects": ["+5% de algo", "+10% de algo", "+15% de algo"]}
+
+
+func test_loja_abas() -> void:
+	eq(Shop.tabs_for("sobrevivente", MG.shop("sobrevivente")), ["herois", "sempre"], "sobrevivente: heróis e para sempre")
+	eq(Shop.tabs_for("combo", MG.shop("combo")), ["sempre", "consum", "visual"], "combo: para sempre, consumíveis, visuais")
+	eq(Shop.tabs_for("pesca", MG.shop("pesca")), ["equip", "sempre", "consum", "visual"], "pesca: equipamentos, para sempre (melhorias da moldura), consumíveis, visuais")
+	eq(Shop.tabs_for("expedicao", MG.shop("expedicao")), ["equip", "sempre", "consum"], "expedição: relíquias e mochila são equipamento; melhorias da moldura em para sempre")
+	eq(Shop.tab_of("sobrevivente", {"id": "heroi_vaca", "kind": "skin", "slot": "heroi"}), "herois", "slot heroi vai para Heróis")
+	eq(Shop.tab_of("x", {"id": "a", "kind": "boost"}), "consum", "boost = consumível")
+	eq(Shop.tab_of("x", {"id": "a", "kind": "skin"}), "visual", "skin = visual")
+	eq(Shop.tab_of("x", {"id": "a", "kind": "mecanica"}), "equip", "mecânica = equipamento")
+	eq(Shop.tab_of("x", {"id": "a", "kind": "perm"}), "sempre", "perm = para sempre")
+	eq(Shop.tab_of("x", LOJA_UP), "sempre", "upgrade sem aba = para sempre")
+	eq(Shop.tab_of("x", {"id": "a", "kind": "upgrade", "tab": "equip"}), "equip", "aba explícita manda")
+	eq(Shop.tab_of("x", {"id": "a", "kind": "boost", "tab": "lixo"}), "consum", "aba inválida é ignorada")
+	for id: String in MG.ids():
+		var shop: Array = MG.shop(id)
+		var n: = 0
+		for t: String in Shop.tabs_for(id, shop):
+			var inn: Array = Shop.items_in(id, shop, t)
+			ok(not inn.is_empty(), "%s: aba %s mostrada só se tiver item" % [id, t])
+			n += inn.size()
+		eq(n, shop.size(), "%s: todo item cai em exatamente uma aba" % id)
+
+
+func test_loja_arte_e_numeros() -> void:
+	for id: String in MG.ids():
+		for it: Dictionary in MG.shop(id):
+			ok(ShopArt.has_art(id, String(it["id"])), "%s/%s tem desenho próprio" % [id, it["id"]])
+			ok(not Shop.changes(fresh(), id, it).is_empty(), "%s/%s mostra o que muda" % [id, it["id"]])
+	eq(ShopArt.art_name("x", "nada", "boost"), "_frasco", "consumível sem desenho vira frasco")
+	eq(ShopArt.art_name("x", "nada", "perm"), "_coroa", "para sempre sem desenho vira coroa")
+	eq(ShopArt.art_name("x", "nada", "mecanica"), "_caixa", "mecânica sem desenho vira caixa")
+	var s: = fresh()
+	var vaca: Dictionary = Shop.find_item(MG.shop("sobrevivente"), "heroi_vaca")
+	var rows: Array = Shop.changes(s, "sobrevivente", vaca)
+	ok(["Vida", "100", "160"] in rows, "Vaca-Tanque: vida 100 -> 160 (%s)" % str(rows))
+	ok(["Couro", "0%", "30%"] in rows, "Vaca-Tanque: couro 0% -> 30%")
+	s.mg_prog("sobrevivente")["equip"]["heroi"] = "heroi_pato"
+	s.mg_prog("sobrevivente")["unlocked"].append("heroi_pato")
+	rows = Shop.changes(s, "sobrevivente", vaca)
+	ok(["Vida", "75", "160"] in rows, "compara com o herói equipado (Pato: 75)")
+	var vara: Dictionary = Shop.find_item(MG.shop("pesca"), "vara_reforcada")
+	eq(Shop.changes(s, "pesca", vara), [["Faixa verde", "100%", "125%"]], "vara: faixa verde 100% -> 125%")
+
+
+func test_loja_compra() -> void:
+	var s: = fresh()
+	var shop: Array = MG.shop("pesca")
+	var mi: Dictionary = Shop.find_item(shop, "minhocao")
+	var vr: Dictionary = Shop.find_item(shop, "vara_reforcada")
+	var pt: Dictionary = Shop.find_item(shop, "boia_patinho")
+	eq(Shop.buy(s, "pesca", mi, shop), "sem_fichas", "sem fichas não compra")
+	ok(not Shop.status(s, "pesca", mi, shop)["afford"], "status: não dá para pagar")
+	s.mg_prog("pesca")["tickets"] = 40
+	ok(Shop.status(s, "pesca", mi, shop)["afford"], "status: dá para pagar")
+	eq(Shop.buy(s, "pesca", mi, shop), "", "consumível comprado")
+	eq(Shop.buy(s, "pesca", mi, shop), "", "consumível de novo")
+	var sm: Dictionary = Shop.status(s, "pesca", mi, shop)
+	eq(sm["stock"], 4, "estoque x4")
+	eq(sm["action"], "buy", "consumível sempre pode comprar mais")
+	eq(Shop.buy(s, "pesca", vr, shop), "", "mecânica comprada")
+	eq(Shop.buy(s, "pesca", vr, shop), "ja_tem", "mecânica não compra duas vezes")
+	var sv: Dictionary = Shop.status(s, "pesca", vr, shop)
+	ok(sv["owned"] and sv["action"] == "owned" and not sv["equipped"], "mecânica: comprada, sem equipar")
+	eq(Shop.toggle_equip(s, "pesca", vr), "nada", "mecânica não tem espaço para equipar")
+	eq(Shop.buy(s, "pesca", pt, shop), "", "visual comprado")
+	ok(Shop.status(s, "pesca", pt, shop)["equipped"], "visual comprado já vem equipado")
+	eq(Shop.toggle_equip(s, "pesca", pt), "", "tirar o visual")
+	ok(not Shop.status(s, "pesca", pt, shop)["equipped"], "visual guardado")
+	eq(Shop.toggle_equip(s, "pesca", pt), "", "equipar de novo")
+	eq(s.mg_prog("pesca")["equip"].get("skin", ""), "boia_patinho", "equip salvo no slot skin")
+	eq(s.mg_tickets("pesca"), 40 - 4 - 4 - 14 - 12, "fichas gastas certinho")
+	var sh2: Array = MG.shop("sobrevivente")
+	s.mg_prog("sobrevivente")["tickets"] = 100
+	eq(Shop.buy(s, "sobrevivente", Shop.find_item(sh2, "heroi_vaca"), sh2), "", "herói comprado")
+	eq(s.mg_prog("sobrevivente")["equip"].get("heroi", ""), "heroi_vaca", "herói equipado no slot heroi")
+	eq(Shop.buy(s, "sobrevivente", {}, sh2), "nada", "item vazio")
+
+
+func test_loja_upgrade() -> void:
+	var s: = fresh()
+	var shop: Array = MG.shop("sobrevivente") + [LOJA_UP]
+	var st0: Dictionary = Shop.status(s, "sobrevivente", LOJA_UP, shop)
+	eq(st0["tab"], "sempre", "upgrade na aba Para sempre")
+	eq([st0["level"], st0["max"], st0["price"], st0["action"]], [0, 3, 2, "upgrade"], "nível 0/3, preço 2")
+	eq(Shop.changes(s, "sobrevivente", LOJA_UP)[0], ["Nível", "0/3", "1/3"], "o que muda: nível 0 -> 1")
+	eq(Shop.changes(s, "sobrevivente", LOJA_UP)[1], ["Efeito", "nada ainda", "+5% de algo"], "o que muda: efeito")
+	s.mg_prog("sobrevivente")["tickets"] = 9
+	eq(Shop.buy(s, "sobrevivente", LOJA_UP, shop), "", "nível 1")
+	eq(Shop.buy(s, "sobrevivente", LOJA_UP, shop), "", "nível 2")
+	eq(Shop.level_of(s, "sobrevivente", "up_teste"), 2, "meta.up guarda o nível")
+	eq(s.mg_tickets("sobrevivente"), 4, "2 + 3 fichas gastas")
+	eq(Shop.changes(s, "sobrevivente", LOJA_UP)[1], ["Efeito", "+10% de algo", "+15% de algo"], "efeito antes -> depois")
+	eq(Shop.buy(s, "sobrevivente", LOJA_UP, shop), "sem_fichas", "nível 3 custa 5")
+	s.mg_prog("sobrevivente")["tickets"] = 5
+	eq(Shop.buy(s, "sobrevivente", LOJA_UP, shop), "", "nível 3")
+	eq(Shop.status(s, "sobrevivente", LOJA_UP, shop)["action"], "max", "no máximo")
+	eq(Shop.buy(s, "sobrevivente", LOJA_UP, shop), "maximo", "não passa do máximo")
+	eq(s.mg_tickets("sobrevivente"), 0, "fichas zeradas")
+	ok(not "up_teste" in s.mg_prog("sobrevivente")["unlocked"], "upgrade não vai para unlocked")
+	var t: RefCounted = State.new()
+	ok(t.from_dict(JSON.parse_string(JSON.stringify(s.to_dict()))), "save carrega")
+	eq(Shop.level_of(t, "sobrevivente", "up_teste"), 3, "nível do upgrade sobrevive ao save")
+
+
+func test_loja_bloqueio() -> void:
+	var s: = fresh()
+	var base: = {"id": "base", "name": "Base", "kind": "perm", "price": 1}
+	var trava: = {"id": "trava", "name": "Trava", "kind": "perm", "price": 1, "needs": "base"}
+	var pim: = {"id": "pim", "name": "Pim", "kind": "boost", "price": 1, "pimenta": 2}
+	var shop: = [base, trava, pim]
+	s.mg_prog("pesca")["tickets"] = 10
+	var st1: Dictionary = Shop.status(s, "pesca", trava, shop)
+	ok(st1["locked"], "precisa da Base")
+	eq(st1["lock_text"], "Precisa de Base", "texto da trava")
+	eq(Shop.buy(s, "pesca", trava, shop), "bloqueado", "bloqueado não compra")
+	eq(s.mg_tickets("pesca"), 10, "nada gasto")
+	eq(Shop.buy(s, "pesca", base, shop), "", "compra a Base")
+	ok(not Shop.status(s, "pesca", trava, shop)["locked"], "destravou")
+	eq(Shop.buy(s, "pesca", trava, shop), "", "compra a Trava")
+	ok(Shop.status(s, "pesca", pim, shop)["locked"], "precisa da Pimenta 2")
+	s.mg_prog("pesca")["meta"]["pimenta_max"] = 2
+	ok(not Shop.status(s, "pesca", pim, shop)["locked"], "Pimenta 2 aberta destrava")

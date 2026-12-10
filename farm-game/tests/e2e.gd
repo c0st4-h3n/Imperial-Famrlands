@@ -537,3 +537,197 @@ func sc_moldura_prints() -> void:
 	await shot("prints_fim_derrota")
 	g.mg_close()
 	await frames(3)
+
+
+# ---------------------------------------------------------------- loja com vitrine (loja)
+# A moldura nova ainda não existe neste branch: a vitrine (shop.gd) é montada
+# direto por cima da moldura antiga do jogo, comprada, equipada e conferida no
+# save. Com FARM_OUT tira foto de cada aba em 1280x720 e 1600x720 (20:9).
+
+const LojaShop = preload("res://scripts/minigames/shop.gd")
+const LOJA_UP_E2E: = {"id": "up_teste", "name": "Botina Turbo", "kind": "upgrade", "prices": [2, 3, 5],
+	"effects": ["+5% de velocidade", "+10% de velocidade", "+15% de velocidade"], "art": "perm_botas"}
+
+var loja_closed: = false
+
+
+func _loja_open(id: String, extra: Array = []) -> Control:
+	var g: = game()
+	if g.mg_shell == null:
+		ok(g.open_minigame(id, true), "%s: moldura aberta" % id)
+		await frames(2)
+	loja_closed = false
+	var items: Array = MG.shop(id) + extra if not extra.is_empty() else []
+	var shop: Control = LojaShop.build(g.st, id, func() -> void: loja_closed = true, items)
+	g.mg_shell.add_child(shop)
+	await frames(3)
+	ok(shown("shop_stage"), "%s: palco da vitrine visível" % id)
+	ok(shown("shop_grid"), "%s: grade de itens visível" % id)
+	return shop
+
+
+func _loja_close(id: String, shop: Control) -> void:
+	await press("shop_back")
+	await frames(2)
+	ok(loja_closed, "%s: Voltar chamou on_close" % id)
+	ok(not is_instance_valid(shop) or shop.is_queued_for_deletion(), "%s: vitrine se soltou" % id)
+	game().mg_close()
+	await frames(3)
+
+
+func _loja_tabs(id: String, shop: Control, tag: String) -> void:
+	for t: String in LojaShop.tabs_for(id, shop.items):
+		if await press("shop_tab_" + t):
+			await frames(2)
+			var first: String = LojaShop.items_in(id, shop.items, t)[0]["id"]
+			ok(shown("shop_item_" + first), "%s: aba %s mostra %s" % [id, t, first])
+			ok(shop.sel == first, "%s: aba %s seleciona o primeiro item" % [id, t])
+			await secs(0.25)
+			await shot("loja_%s_%s_%s" % [id, t, tag])
+	for t: String in LojaShop.TABS:
+		if not t in LojaShop.tabs_for(id, shop.items):
+			ok(find("shop_tab_" + t) == null, "%s: aba vazia %s escondida" % [id, t])
+
+
+func _loja_pick(id: String, item: String) -> void:
+	var it: Dictionary = LojaShop.find_item(MG.shop(id) + [LOJA_UP_E2E], item)
+	await press("shop_tab_" + LojaShop.tab_of(id, it))
+	await press("shop_item_" + item)
+	ok((find("shop_sel_name") as Label).text == String(it.get("name", item)), "%s: palco mostra %s" % [id, item])
+
+
+func _loja_window(sz: Vector2i) -> void:
+	get_window().size = sz
+	await frames(4)
+	await secs(0.2)
+
+
+func sc_loja_vitrine() -> void:
+	var g: = game()
+	var st: RefCounted = g.st
+	await secs(0.5)
+	for w: Vector2i in [Vector2i(1280, 720), Vector2i(1600, 720)]:
+		await _loja_window(w)
+		var tag: = "%dx%d" % [w.x, w.y]
+		ok(absf(get_viewport().get_visible_rect().size.x - w.x) < 2.0, "tela lógica com %d de largura" % w.x)
+		for id: String in ["sobrevivente", "pesca", "combo", "expedicao"]:
+			var shop: = await _loja_open(id, [LOJA_UP_E2E] if id == "sobrevivente" else [])
+			ok(shop.size.x > w.x - 4, "%s: vitrine em tela cheia (%d)" % [id, int(shop.size.x)])
+			await _loja_tabs(id, shop, tag)
+			await _loja_close(id, shop)
+	await _loja_window(Vector2i(1280, 720))
+
+	# ---- compras de verdade, conferidas no estado e no save
+	st.mg_prog("sobrevivente")["tickets"] = 60
+	var shop: = await _loja_open("sobrevivente", [LOJA_UP_E2E])
+	await _loja_pick("sobrevivente", "heroi_pato")
+	ok(shown("shop_buy") and not shown("shop_equip"), "herói não comprado: só Comprar")
+	await press("shop_buy")
+	eq_e2e(st.mg_prog("sobrevivente")["equip"].get("heroi", ""), "heroi_pato", "Pato-Ninja comprado e equipado")
+	eq_e2e(st.mg_tickets("sobrevivente"), 36, "24 fichas gastas")
+	ok((find("shop_tickets_n") as Label).text == "36", "saldo no topo atualizado")
+	ok(shown("shop_equip") and (find("shop_equip") as Button).text == "Tirar", "botão Tirar no herói equipado")
+	await press("shop_equip")
+	ok(not st.mg_prog("sobrevivente")["equip"].has("heroi"), "Tirar desequipa o herói")
+	await press("shop_equip")
+	eq_e2e(st.mg_prog("sobrevivente")["equip"].get("heroi", ""), "heroi_pato", "Equipar de novo")
+	await _loja_pick("sobrevivente", "up_teste")
+	ok((find("shop_buy") as Button).text == "Comprar", "upgrade nível 0: Comprar")
+	await press("shop_buy")
+	ok((find("shop_buy") as Button).text == "Melhorar", "upgrade nível 1: Melhorar")
+	await press("shop_buy")
+	eq_e2e(int(st.mg_prog("sobrevivente")["meta"].get("up", {}).get("up_teste", 0)), 2, "upgrade no nível 2 (meta.up)")
+	eq_e2e(st.mg_tickets("sobrevivente"), 31, "2 + 3 fichas do upgrade")
+	await shot("loja_compra_upgrade")
+	await _loja_pick("sobrevivente", "perm_vida")
+	await press("shop_buy")
+	ok("perm_vida" in st.mg_prog("sobrevivente")["unlocked"], "Chapéu de Couro comprado")
+	ok(shown("shop_sel_state") and not shown("shop_buy"), "item para sempre comprado: 'Já é seu'")
+	# trocar moedas por fichas
+	st.res["moedas"] = 500
+	await press("shop_more")
+	ok(shown("shop_coins_layer"), "painel de moedas abriu")
+	await shot("loja_moedas")
+	await press("shop_coin_punhado")
+	eq_e2e(st.mg_tickets("sobrevivente"), 31 - 8 + 1, "+1 ficha por 400 moedas")
+	if not st.sandbox:
+		eq_e2e(int(st.res["moedas"]), 100, "400 moedas gastas")
+	await press("shop_coins_close")
+	ok(not shown("shop_coins_layer"), "painel de moedas fechou")
+	# sem fichas: avisa e não compra
+	st.mg_prog("sobrevivente")["tickets"] = 0
+	await _loja_pick("sobrevivente", "perm_arma")
+	await press("shop_buy")
+	ok(shown("shop_toast_box") and (find("shop_toast") as Label).text.begins_with("Faltam"), "aviso de fichas faltando")
+	ok(not "perm_arma" in st.mg_prog("sobrevivente")["unlocked"], "sem fichas não compra")
+	await _loja_close("sobrevivente", shop)
+
+	st.mg_prog("pesca")["tickets"] = 40
+	shop = await _loja_open("pesca")
+	await _loja_pick("pesca", "minhocao")
+	await press("shop_buy")
+	await press("shop_buy")
+	eq_e2e(st.mg_inv("pesca", "minhocao"), 4, "Minhocão: estoque x4")
+	await _loja_pick("pesca", "boia_patinho")
+	await press("shop_buy")
+	eq_e2e(st.mg_prog("pesca")["equip"].get("skin", ""), "boia_patinho", "Boia de Patinho equipada")
+	await _loja_close("pesca", shop)
+
+	st.mg_prog("combo")["tickets"] = 40
+	shop = await _loja_open("combo")
+	await _loja_pick("combo", "bilhete")
+	await press("shop_buy")
+	ok("bilhete" in st.mg_prog("combo")["unlocked"], "Bilhete da Sorte comprado")
+	await _loja_close("combo", shop)
+
+	# save: ida e volta pelo JSON
+	var t: RefCounted = load("res://scripts/game/state.gd").new()
+	ok(t.from_dict(JSON.parse_string(JSON.stringify(st.to_dict()))), "save carrega")
+	eq_e2e(String(t.mg_prog("sobrevivente")["equip"].get("heroi", "")), "heroi_pato", "save: herói equipado")
+	eq_e2e(int(t.mg_prog("sobrevivente")["meta"].get("up", {}).get("up_teste", 0)), 2, "save: nível do upgrade")
+	eq_e2e(t.mg_inv("pesca", "minhocao"), 4, "save: estoque do consumível")
+	eq_e2e(String(t.mg_prog("pesca")["equip"].get("skin", "")), "boia_patinho", "save: visual equipado")
+	ok("bilhete" in t.mg_prog("combo")["unlocked"], "save: item para sempre")
+	hud_ok("depois da loja")
+
+
+func eq_e2e(a: Variant, b: Variant, msg: String) -> void:
+	ok(a == b or ((a is int or a is float) and (b is int or b is float) and is_equal_approx(float(a), float(b))), "%s (obtido %s, esperado %s)" % [msg, str(a), str(b)])
+
+
+# Palco animado: quadros recortados do palco (para o gif) e retrato estreito.
+func sc_loja_palco() -> void:
+	await secs(0.5)
+	for pair: Array in [["sobrevivente", "heroi_vaca"], ["sobrevivente", "heroi_pato"], ["combo", "galinha_bomba"], ["pesca", "boia_sino"], ["pesca", "boia_patinho"], ["expedicao", "lanterna"]]:
+		var id: String = pair[0]
+		var shop: = await _loja_open(id)
+		await _loja_pick(id, pair[1])
+		var stage: = find("shop_stage") as Control
+		ok(stage != null and stage.size.x > 100.0, "%s: palco com tamanho" % id)
+		var t0: float = shop.stage_t
+		await secs(0.3)
+		ok(shop.stage_t > t0, "%s: palco anima (tempo andando)" % id)
+		if out_dir != "" and DisplayServer.get_name() != "headless":
+			for k in 24:
+				await RenderingServer.frame_post_draw
+				var img: = get_viewport().get_texture().get_image()
+				var r: = Rect2i(stage.get_global_rect())
+				img.get_region(r).save_png(out_dir.path_join("palco_%s_%02d.png" % [pair[1], k]))
+				await secs(0.06)
+		await _loja_close(id, shop)
+	# loja sem itens (jogo que ainda não tem SHOP): mensagem e troca de moedas
+	var vazio: = await _loja_open("dado")
+	ok(find("shop_tab_herois") == null and find("shop_tab_consum") == null, "dado: sem abas")
+	ok((find("shop_sel_name") as Label).text != "", "dado: palco com aviso de loja vazia")
+	ok(shown("shop_more"), "dado: dá para trocar moedas por fichas")
+	await shot("loja_vazia_dado")
+	await _loja_close("dado", vazio)
+	await _loja_window(Vector2i(720, 1280))
+	var shop2: = await _loja_open("sobrevivente")
+	var stg: = find("shop_stage") as Control
+	var sc2: = find("shop_scroll") as Control
+	ok(stg.get_global_rect().end.y <= sc2.get_global_rect().position.y + 1.0, "retrato: palco em cima da lista")
+	await secs(0.3)
+	await shot("loja_retrato_sobrevivente")
+	await _loja_close("sobrevivente", shop2)
+	await _loja_window(Vector2i(1280, 720))

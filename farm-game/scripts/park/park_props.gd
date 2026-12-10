@@ -34,44 +34,205 @@ static func eyes(parent: Node3D, pos: Vector3, r: float, gap: float) -> void :
 
 
 
-static func ground(casters: Node3D, flat: Node3D) -> void :
-	L.part(flat, L.cyl(46.0, 46.0, 0.4, 40), L.mat(GRASS, {"p": L.P_MOTTLE, "c2": GRASS.darkened(0.15), "s": 0.4}), Vector3(0, -0.2, 0))
-	L.part(flat, L.cyl(14.5, 14.5, 0.12, 40), L.mat(STONE, {"p": L.P_BRICKS, "c2": STONE.darkened(0.18), "s": 0.9}), Vector3(0, 0.04, 0))
-	L.part(flat, L.cyl(5.2, 5.2, 0.14, 32), L.mat(Color(0.95, 0.6, 0.35), {"p": L.P_BRICKS, "c2": Color(0.82, 0.45, 0.28), "s": 1.2}), Vector3(0, 0.07, 0))
+# ---------------------------------------------------------------- planta da praça
+# Ângulos em graus medidos a partir de -Z, no sentido horário visto de cima
+# (a = 0 aponta para a roda-gigante, a = 180 para a entrada).
+const PLAZA_R: = 5.2        # praça do chafariz
+const LAWN_R: = 10.3        # gramado interno (entre a praça e o anel)
+const RING_R0: = 10.3       # caminho de pedra em anel: borda interna
+const RING_R1: = 13.7       # ... borda externa
+const STALL_R: = 15.6       # centro das barracas
+const FENCE_R: = 20.5       # cerca viva / cerquinha
+const WHEEL_Z: = -28.5      # roda-gigante, fora da cerca, no fim do caminho norte
+const SPOKES: = [0.0, 90.0, 180.0, 270.0]   # caminhos radiais
+# 12 vagas de 30° entre os caminhos; a de 195° (ao lado da entrada) é a carrocinha de pipoca.
+const SLOTS: = [225.0, 255.0, 285.0, 315.0, 345.0, 15.0, 45.0, 75.0, 105.0, 135.0, 165.0]
+const CART_A: = 195.0
+const RING_LAMPS: = [30.0, 60.0, 90.0, 120.0, 150.0, 210.0, 240.0, 270.0, 300.0, 330.0]
+const PATH_W: = 3.2
 
-	L.part(flat, L.rbox(Vector3(4.0, 0.1, 18.0), 0.05), L.mat(STONE, {"p": L.P_BRICKS, "c2": STONE.darkened(0.18), "s": 0.9}), Vector3(0, 0.03, 22.0))
+
+static func at(a_deg: float, r: float, y: = 0.0) -> Vector3:
+	var a: = deg_to_rad(a_deg)
+	return Vector3(sin(a) * r, y, - cos(a) * r)
+
+
+# Transform de uma peça "deitada" ao longo do raio a_deg, centrada em r.
+static func radial(a_deg: float, r: float, y: = 0.0) -> Transform3D:
+	var a: = deg_to_rad(a_deg)
+	return Transform3D(Basis(Vector3.UP, - a), at(a_deg, r, y))
+
+
+# Pontos por onde os bichos passeiam: o anel de pedra e os caminhos radiais.
+static func walk_point(rng: RandomNumberGenerator, from: Vector3) -> Vector3:
+	var a0: = rad_to_deg(atan2(from.x, - from.z))
+	var r0: = Vector2(from.x, from.z).length()
+	if r0 < RING_R0 - 0.5:
+		# no gramado/praça: volta ao anel por um caminho radial
+		var sp: float = SPOKES[rng.randi() % SPOKES.size()]
+		return at(sp + rng.randf_range(-6.0, 6.0), rng.randf_range(RING_R0 + 0.6, RING_R1 - 0.6))
+	var near_spoke: = -1.0
+	for sp: float in SPOKES:
+		if absf(wrapf(a0 - sp, -180.0, 180.0)) < 9.0:
+			near_spoke = sp
+	if near_spoke >= 0.0 and rng.randf() < 0.35:
+		# entra no caminho radial até a praça do chafariz
+		return at(near_spoke + rng.randf_range(-3.0, 3.0), rng.randf_range(PLAZA_R - 1.0, PLAZA_R + 2.5))
+	var step: = rng.randf_range(18.0, 40.0) * (1.0 if rng.randf() < 0.5 else -1.0)
+	return at(a0 + step, rng.randf_range(RING_R0 + 0.7, RING_R1 - 0.7))
+
+
+static func _flat_box(parent: Node3D, m: Material, xf: Transform3D, size: Vector3) -> void:
+	var mi: = L.part(parent, L.rbox(size, 0.04), m)
+	mi.transform = xf
+
+
+static func ground(casters: Node3D, flat: Node3D) -> void :
+	var stone: = L.mat(STONE, {"p": L.P_BRICKS, "c2": STONE.darkened(0.18), "s": 0.9})
+	# grama até o horizonte (uma só peça: não custa desenho a mais)
+	L.part(flat, L.cyl(95.0, 95.0, 0.4, 48), L.mat(GRASS, {"p": L.P_MOTTLE, "c2": GRASS.darkened(0.15), "s": 0.4}), Vector3(0, -0.2, 0))
+	# anel de pedra (o gramado interno fica por cima, um dedinho mais alto)
+	L.part(flat, L.cyl(RING_R1, RING_R1, 0.12, 64), stone, Vector3(0, 0.0, 0))
+	L.part(flat, L.cyl(LAWN_R, LAWN_R, 0.12, 64), L.mat(GRASS.lightened(0.08), {"p": L.P_MOTTLE, "c2": GRASS.darkened(0.05), "s": 0.7}), Vector3(0, 0.02, 0))
+	# praça do chafariz
+	L.part(flat, L.cyl(PLAZA_R, PLAZA_R, 0.12, 48), L.mat(Color(0.95, 0.66, 0.42), {"p": L.P_BRICKS, "c2": Color(0.82, 0.5, 0.3), "s": 1.2}), Vector3(0, 0.05, 0))
+	L.part(flat, L.cyl(PLAZA_R + 0.25, PLAZA_R + 0.25, 0.1, 48), L.mat(STONE.darkened(0.12)), Vector3(0, 0.04, 0))
+	# caminhos radiais (praça -> anel)
+	for sp: float in SPOKES:
+		var mid: = (PLAZA_R + LAWN_R) * 0.5
+		_flat_box(flat, stone, radial(sp, mid, 0.035), Vector3(PATH_W * 0.8, 0.12, LAWN_R - PLAZA_R + 0.6))
+	# saída sul (entrada do parque) e norte (roda-gigante)
+	_flat_box(flat, stone, radial(180.0, 26.0, 0.0), Vector3(PATH_W, 0.12, 25.0))
+	_flat_box(flat, stone, radial(0.0, (RING_R1 + absf(WHEEL_Z)) * 0.5, 0.0), Vector3(PATH_W, 0.12, absf(WHEEL_Z) - RING_R1 + 1.0))
+	L.part(flat, L.cyl(4.0, 4.0, 0.12, 32), stone, Vector3(0, 0.0, WHEEL_Z + 3.0))
+	# calçadinha na frente de cada barraca e da carrocinha
+	for a: float in SLOTS + [CART_A]:
+		_flat_box(flat, stone, radial(a, RING_R1 + 0.6, 0.0), Vector3(3.0, 0.12, 2.0))
 
 	var r: = RandomNumberGenerator.new()
 	r.seed = 77
 	var crowns: Array = []
 	var trunks: Array = []
 	var bushes: Array = []
-	for i in 70:
-		var a: = r.randf() * TAU
-		var d: = r.randf_range(19.0, 36.0)
-		var p: = Vector3(sin(a) * d, 0, - cos(a) * d)
-		if absf(p.x) < 4.0 and p.z > 12.0:
-			continue
-		if absf(p.x) < 9.0 and p.z < -15.0 and p.z > -30.0:
-			continue
-		var s: = r.randf_range(1.2, 2.0)
+	var add_tree: = func(p: Vector3, s: float) -> void:
 		trunks.append(Transform3D(Basis().scaled(Vector3(s, s, s)), p))
 		crowns.append(Transform3D(Basis(Vector3.UP, r.randf() * TAU).scaled(Vector3(s * 1.1, s * 1.25, s * 1.1)), p + Vector3(0, 2.1 * s, 0)))
-	for i in 26:
+	# bosque fora da cerca (vários anéis, mais ralo longe)
+	for i in 150:
 		var a: = r.randf() * TAU
-		var d: = r.randf_range(15.0, 18.0)
-		var p: = Vector3(sin(a) * d, 0.2, - cos(a) * d)
-		if absf(p.x) < 3.5 and p.z > 0.0:
+		var d: = r.randf_range(FENCE_R + 2.0, 40.0) if i < 95 else r.randf_range(40.0, 75.0)
+		var p: = Vector3(sin(a) * d, 0, - cos(a) * d)
+		if absf(p.x) < 4.5 and p.z > 0.0:
 			continue
+		if absf(p.x) < 9.5 and p.z < -15.0 and p.z > -37.0:
+			continue
+		add_tree.call(p, r.randf_range(1.2, 2.1))
+	# arvorezinhas nos gramados internos
+	for k in 4:
+		add_tree.call(at(45.0 + 90.0 * k, 7.6), 0.85)
+	# moitas encostadas na cerca, por fora
+	for i in 70:
+		var a: = r.randf_range(0.0, 360.0)
+		if absf(wrapf(a, -180.0, 180.0)) < 10.0 or absf(a - 180.0) < 10.0:
+			continue
+		var p: = at(a, FENCE_R + r.randf_range(0.8, 1.8), 0.2)
 		var s: = r.randf_range(0.7, 1.2)
 		bushes.append(Transform3D(Basis().scaled(Vector3(s * 1.3, s, s * 1.3)), p))
 	var mt: = L.multimesh(flat.get_parent(), L.cyl(0.18, 0.26, 2.0, 8), planks(DARK), trunks)
+	mt.name = "arvores_troncos"
 	mt.position.y = 1.0
 	mt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var mc: = L.multimesh(flat.get_parent(), L.sph(1.0, 12), L.mat(Color(0.3, 0.66, 0.26), {"p": L.P_MOTTLE, "c2": Color(0.22, 0.52, 0.2), "s": 1.3, "wind": 0.02}), crowns)
+	mc.name = "arvores_copas"
 	mc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var mb: = L.multimesh(flat.get_parent(), L.sph(1.0, 10), L.mat(Color(0.38, 0.72, 0.3), {"p": L.P_MOTTLE, "c2": Color(0.28, 0.6, 0.24), "s": 1.5}), bushes)
+	mb.name = "moitas"
 	mb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_fence(casters, flat)
+	_gardens(flat)
+
+
+
+
+# Cerquinha branca em volta do parque, aberta na entrada e no caminho da roda.
+static func _fence(casters: Node3D, flat: Node3D) -> void:
+	var white: = L.mat(WHITE)
+	var pickets: Array = []
+	var gap: = 8.5
+	for side in 2:
+		var a0: = gap if side == 0 else 180.0 + gap
+		var a1: = 180.0 - gap if side == 0 else 360.0 - gap
+		var n: = int((a1 - a0) / 1.4)
+		for i in n + 1:
+			var a: = lerpf(a0, a1, float(i) / n)
+			pickets.append(radial(a, FENCE_R, 0.45))
+		# trilhos: segmentos retos entre postes grossos
+		var seg: = 6
+		var posts: = int((a1 - a0) / seg)
+		for i in posts + 1:
+			var a: = lerpf(a0, a1, float(i) / posts)
+			L.part(casters, L.rbox(Vector3(0.24, 1.15, 0.24), 0.06), white, at(a, FENCE_R, 0.57))
+			if i < posts:
+				var b: = lerpf(a0, a1, float(i + 1) / posts)
+				var pa: = at(a, FENCE_R)
+				var pb: = at(b, FENCE_R)
+				for h: float in [0.35, 0.75]:
+					var mi: = L.part(flat, L.rbox(Vector3(0.08, 0.1, pa.distance_to(pb)), 0.03), white)
+					mi.transform = Transform3D(Basis.looking_at(pb - pa, Vector3.UP), (pa + pb) * 0.5 + Vector3(0, h, 0))
+	var mm: = L.multimesh(flat.get_parent(), L.rbox(Vector3(0.16, 0.9, 0.06), 0.03), white, pickets)
+	mm.name = "cerca"
+	mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# portal da entrada
+	var red: = L.mat(RED, {"p": L.P_STRIPES, "c2": WHITE, "s": 1.6})
+	for sx in [-1.0, 1.0]:
+		L.part(casters, L.cyl(0.2, 0.24, 4.6, 10), red, Vector3(sx * 2.3, 2.3, FENCE_R))
+		L.part(casters, L.sph(0.32, 12), L.mat(GOLD, {"gloss": 0.8}), Vector3(sx * 2.3, 4.8, FENCE_R))
+	L.part(casters, L.rbox(Vector3(5.4, 0.9, 0.2), 0.12), L.mat(Color(0.86, 0.2, 0.25)), Vector3(0, 4.3, FENCE_R))
+	L.part(casters, L.rbox(Vector3(5.0, 0.62, 0.24), 0.1), L.mat(CREAM), Vector3(0, 4.3, FENCE_R))
+	for sz in [-1.0, 1.0]:
+		var lbl: = Label3D.new()
+		lbl.name = "placa_portal"
+		lbl.text = "Parque do Festival"
+		lbl.font = L.font(800)
+		lbl.font_size = 56
+		lbl.pixel_size = 0.0065
+		lbl.modulate = Color(0.45, 0.08, 0.1)
+		lbl.outline_size = 0
+		lbl.position = Vector3(0, 4.3, FENCE_R + sz * 0.13)
+		lbl.rotation.y = 0.0 if sz > 0 else PI
+		lbl.double_sided = false
+		lbl.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		casters.get_parent().add_child(lbl)
+
+
+# Canteiros de flores e bancos nos gramados internos.
+static func _gardens(flat: Node3D) -> void:
+	var soil: = L.mat(Color(0.5, 0.33, 0.22), {"p": L.P_MOTTLE, "c2": Color(0.4, 0.25, 0.16), "s": 2.0})
+	var edge: = L.mat(STONE.darkened(0.08))
+	var leaf: = L.mat(Color(0.28, 0.6, 0.26))
+	var r: = RandomNumberGenerator.new()
+	r.seed = 9
+	var petals: = [Color(1.0, 0.45, 0.6), Color(1.0, 0.85, 0.25), Color(0.75, 0.5, 1.0), Color(1.0, 0.98, 0.95), Color(1.0, 0.55, 0.3)]
+	for k in 4:
+		var base: = 45.0 + 90.0 * k
+		for off: float in [-24.0, 24.0]:
+			var c: = at(base + off, 7.4)
+			L.part(flat, L.cyl(1.05, 1.1, 0.26, 20), edge, c + Vector3(0, 0.13, 0))
+			L.part(flat, L.cyl(0.92, 0.92, 0.1, 20), soil, c + Vector3(0, 0.27, 0))
+			for i in 9:
+				var a: = r.randf() * TAU
+				var d: = sqrt(r.randf()) * 0.72
+				var fp: = c + Vector3(cos(a) * d, 0.42, sin(a) * d)
+				L.part(flat, L.sph(0.11, 8), leaf, fp - Vector3(0, 0.08, 0), Vector3.ZERO, Vector3(1.3, 0.6, 1.3))
+				L.part(flat, L.sph(0.12, 8), L.mat(petals[(i + k) % petals.size()], {"rim": 0.4}), fp + Vector3(0, 0.05, 0))
+		# banco virado para o caminho de pedra
+		var bp: = at(base, LAWN_R - 0.9)
+		var bench: = L.pivot(flat, bp)
+		bench.rotation.y = - deg_to_rad(base) + PI
+		L.part(bench, L.rbox(Vector3(1.8, 0.1, 0.5), 0.04), planks(), Vector3(0, 0.5, 0))
+		L.part(bench, L.rbox(Vector3(1.8, 0.45, 0.08), 0.04), planks(), Vector3(0, 0.85, -0.24), Vector3(-10, 0, 0))
+		for sx in [-0.75, 0.75]:
+			L.part(bench, L.rbox(Vector3(0.1, 0.5, 0.45), 0.03), L.mat(Color(0.2, 0.32, 0.28)), Vector3(sx, 0.25, 0))
 
 
 
@@ -126,11 +287,6 @@ static func stall(casters: Node3D, flat: Node3D, id: String, c: Color, title: St
 
 	m.set_meta("follow", s)
 
-	if id in ["pesca", "dado", "cozinha", "bando"]:
-		for b in 3:
-			var bp: = Vector3(1.55 + b * 0.25, 4.2 + b * 0.45, 1.25 - b * 0.15)
-			L.part(m, L.sph(0.3, 10), L.mat(FLAGS[(b + id.length()) % FLAGS.size()], {"gloss": 0.6}), bp, Vector3.ZERO, Vector3(1, 1.15, 1))
-			L.part(m, L.cyl(0.012, 0.012, bp.y - 2.9, 4), L.mat(WHITE), Vector3(1.45, (bp.y + 2.9) * 0.5 - 0.2, 1.2))
 	return s
 
 
@@ -265,39 +421,236 @@ static func follow_mascots(flat: Node3D) -> void :
 
 
 
+static func _lamp(casters: Node3D, flat: Node3D, p: Vector3) -> Vector3:
+	var iron: = L.mat(Color(0.2, 0.32, 0.28), {"gloss": 0.4})
+	L.part(casters, L.cyl(0.08, 0.12, 3.2, 8), iron, p + Vector3(0, 1.6, 0))
+	L.part(casters, L.cyl(0.22, 0.26, 0.16, 10), iron, p + Vector3(0, 0.08, 0))
+	L.part(flat, L.sph(0.3, 12), glow(Color(1.0, 0.86, 0.45)), p + Vector3(0, 3.4, 0))
+	L.part(flat, L.cyl(0.05, 0.3, 0.18, 10), iron, p + Vector3(0, 3.72, 0))
+	return p + Vector3(0, 3.3, 0)
+
+
 static func plaza(casters: Node3D, flat: Node3D, stalls: Dictionary) -> void :
 	follow_mascots(flat)
-
-	L.part(casters, L.cyl(0.18, 0.24, 7.0, 12), L.mat(WHITE, {"p": L.P_STRIPES, "c2": RED, "s": 1.6}), Vector3(0, 3.5, 0))
-	L.part(casters, L.sph(0.45, 14), L.mat(GOLD, {"gloss": 0.8}), Vector3(0, 7.2, 0))
-	L.part(casters, L.cyl(1.2, 1.4, 0.5, 18), L.mat(Color(0.95, 0.6, 0.35), {"p": L.P_BRICKS, "c2": Color(0.8, 0.45, 0.28)}), Vector3(0, 0.25, 0))
+	_fountain(casters, flat)
+	# mastro listrado saindo do chafariz (as bandeirolas partem do topo dele)
+	L.part(casters, L.cyl(0.15, 0.2, 4.4, 12), L.mat(WHITE, {"p": L.P_STRIPES, "c2": RED, "s": 1.6}), Vector3(0, 5.0, 0))
+	L.part(casters, L.sph(0.45, 14), L.mat(GOLD, {"gloss": 0.8}), Vector3(0, 7.35, 0))
 
 	var tops: Array = []
 	var n: = 8
 	for i in n:
-		var a: = TAU * (i + 0.5) / n
-		var p: = Vector3(sin(a) * 7.2, 0, - cos(a) * 7.2)
-		L.part(casters, L.cyl(0.08, 0.12, 3.2, 8), L.mat(Color(0.2, 0.32, 0.28), {"gloss": 0.4}), p + Vector3(0, 1.6, 0))
-		L.part(casters, L.cyl(0.22, 0.26, 0.16, 10), L.mat(Color(0.2, 0.32, 0.28)), p + Vector3(0, 0.08, 0))
-		L.part(flat, L.sph(0.3, 12), glow(Color(1.0, 0.86, 0.45)), p + Vector3(0, 3.4, 0))
-		L.part(flat, L.cyl(0.05, 0.3, 0.18, 10), L.mat(Color(0.2, 0.32, 0.28)), p + Vector3(0, 3.72, 0))
-		tops.append(p + Vector3(0, 3.3, 0))
+		tops.append(_lamp(casters, flat, at(22.5 + 45.0 * i, PLAZA_R + 0.55)))
+	var ring: = {}
+	for a: float in RING_LAMPS:
+		ring[a] = _lamp(casters, flat, at(a, RING_R1 + 0.3))
 
 	var flags: = {}
 	for i in n:
-		_string(flat, Vector3(0, 6.6, 0), tops[i], 0.6, flags, i)
+		_string(flat, Vector3(0, 6.9, 0), tops[i], 0.6, flags, i)
 		_string(flat, tops[i], tops[(i + 1) % n], 0.45, flags, i + 3)
-
-	var ids: Array = stalls.keys()
-	for i in ids.size() - 1:
-		var a1: Vector3 = stalls[ids[i]]["pos"]
-		var a2: Vector3 = stalls[ids[i + 1]]["pos"]
-		_string(flat, a1 * 0.93 + Vector3(0, 4.3, 0), a2 * 0.93 + Vector3(0, 4.3, 0), 0.5, flags, i)
+	# varal de bandeirinhas de poste em poste na frente das barracas (um pouco mais alto)
+	for i in RING_LAMPS.size() - 1:
+		var a1: float = RING_LAMPS[i]
+		var a2: float = RING_LAMPS[i + 1]
+		if a2 - a1 > 31.0:
+			continue
+		_string(flat, ring[a1] + Vector3(0, 0.25, 0), ring[a2] + Vector3(0, 0.25, 0), 0.55, flags, i)
 	var tri: = L.prism([Vector2(-0.2, 0.0), Vector2(0.2, 0.0), Vector2(0.0, -0.42)], 0.03)
 	for k: int in flags:
 		var mm: = L.multimesh(flat.get_parent(), tri, L.mat(FLAGS[k], {"flag": 0.12, "foff": 0.25, "rim": 0.4}), flags[k])
 		mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mm.name = "bandeirinhas_%d" % k
+	_cart(casters, flat)
+
+
+static func _fountain(casters: Node3D, flat: Node3D) -> void:
+	var st: = L.mat(Color(0.9, 0.88, 0.84), {"p": L.P_BRICKS, "c2": Color(0.75, 0.72, 0.68), "s": 1.6})
+	var rim: = L.mat(CREAM)
+	var water: = L.mat(Color(0.35, 0.72, 0.98), {"gloss": 0.9, "emit": 0.12, "rim": 0.6})
+	L.part(casters, L.cyl(2.45, 2.55, 0.62, 36), st, Vector3(0, 0.36, 0))
+	L.part(casters, L.cyl(2.62, 2.62, 0.14, 36), rim, Vector3(0, 0.72, 0))
+	L.part(flat, L.cyl(2.3, 2.3, 0.08, 36), water, Vector3(0, 0.66, 0))
+	L.part(casters, L.cyl(0.42, 0.6, 1.4, 14), st, Vector3(0, 1.3, 0))
+	L.part(casters, L.cyl(1.2, 0.5, 0.38, 24), rim, Vector3(0, 2.05, 0))
+	L.part(flat, L.cyl(1.05, 1.05, 0.06, 24), water, Vector3(0, 2.22, 0))
+	L.part(casters, L.cyl(0.22, 0.32, 0.7, 12), st, Vector3(0, 2.55, 0))
+	L.part(casters, L.cyl(0.6, 0.25, 0.22, 16), rim, Vector3(0, 2.95, 0))
+
+
+# Carrocinha de pipoca na vaga ao lado da entrada.
+static func _cart(casters: Node3D, flat: Node3D) -> void:
+	var c: = L.pivot(casters, at(CART_A, STALL_R - 0.6))
+	c.name = "carrocinha_pipoca"
+	var front: = - c.position.normalized()
+	c.rotation.y = atan2(front.x, front.z)
+	var stripes: = L.mat(RED, {"p": L.P_STRIPES, "c2": WHITE, "s": 2.2})
+	L.part(c, L.rbox(Vector3(2.0, 1.0, 1.1), 0.1), stripes, Vector3(0, 0.95, 0))
+	for sx in [-1.0, 1.0]:
+		L.part(c, L.cyl(0.42, 0.42, 0.12, 16), L.mat(DARK), Vector3(sx * 1.08, 0.45, 0), Vector3(0, 0, 90))
+		L.part(c, L.cyl(0.14, 0.14, 0.16, 8), L.mat(GOLD), Vector3(sx * 1.08, 0.45, 0), Vector3(0, 0, 90))
+		for sz in [-1.0, 1.0]:
+			L.part(c, L.cyl(0.05, 0.05, 1.5, 6), L.mat(WHITE), Vector3(sx * 0.9, 2.2, sz * 0.48))
+	L.part(c, L.rbox(Vector3(1.3, 0.85, 0.85), 0.06), L.mat(CREAM), Vector3(0, 1.88, 0))
+	var pop: = L.mat(Color(1.0, 0.93, 0.6), {"p": L.P_SPOTS, "c2": Color(1.0, 0.8, 0.3), "s": 6.0})
+	for i in 9:
+		L.part(flat, L.sph(0.2, 8), pop, c.position + c.basis * Vector3(-0.45 + (i % 3) * 0.45, 2.32 + (i / 3) * 0.06, -0.25 + (i / 3) * 0.25))
+	L.part(c, L.rbox(Vector3(2.4, 0.14, 1.5), 0.06), stripes, Vector3(0, 3.0, 0))
+	L.part(c, L.sph(0.22, 10), L.mat(GOLD, {"gloss": 0.8}), Vector3(0, 3.2, 0))
+	var lbl: = Label3D.new()
+	lbl.name = "placa_pipoca"
+	lbl.text = "Pipoca"
+	lbl.font = L.font(800)
+	lbl.font_size = 64
+	lbl.pixel_size = 0.006
+	lbl.modulate = Color(0.55, 0.08, 0.1)
+	lbl.outline_size = 10
+	lbl.outline_modulate = WHITE
+	lbl.position = c.position + c.basis * Vector3(0, 1.0, 0.58)
+	lbl.rotation.y = c.rotation.y
+	lbl.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	casters.get_parent().add_child(lbl)
+
+
+
+
+# ---------------------------------------------------------------- vida (coisas que mexem)
+# Tudo aqui é MultiMesh (um desenho por material) com as posições recalculadas
+# a cada quadro: balões balançando, gotas do chafariz e os mascotes que acenam
+# na porta das barracas.
+
+const BALLOON_STALLS: = ["pesca", "dado", "cozinha", "bando", "carrocas", "sobrevivente"]
+
+
+static func _mm(parent: Node3D, nm: String, mesh: Mesh, m: Material, count: int) -> MultiMesh:
+	var xf: Array = []
+	for i in count:
+		xf.append(Transform3D())
+	var mi: = L.multimesh(parent, mesh, m, xf)
+	mi.name = nm
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# as instâncias se mexem: um AABB folgado evita sumir na borda da tela
+	mi.custom_aabb = AABB(Vector3(-60, -2, -60), Vector3(120, 20, 120))
+	return mi.multimesh
+
+
+static func life(parent: Node3D, stalls: Dictionary) -> Dictionary:
+	var g: = {"balloons": [], "greeters": [], "mm": {}}
+	var mms: Dictionary = g["mm"]
+	var unit: = L.sph(1.0, 12)
+	# balões: âncora no mundo + ponto de cima (relativo à âncora)
+	var bl: Array = g["balloons"]
+	for id: String in BALLOON_STALLS:
+		if not stalls.has(id):
+			continue
+		var s: Node3D = stalls[id]["node"]
+		for b in 3:
+			var top: = Vector3(1.55 + b * 0.25, 4.2 + b * 0.45, 1.25 - b * 0.15)
+			var anchor: = Vector3(1.45, 2.9, 1.2)
+			bl.append({"a": s.transform * anchor, "off": s.basis * (top - anchor), "c": (b + id.length()) % FLAGS.size(), "ph": bl.size() * 1.7})
+	var cart: = at(CART_A, STALL_R - 0.6)
+	for b in 6:
+		var ang: = TAU * b / 6.0
+		var off: = Vector3(cos(ang) * 0.45, 2.0 + (b % 2) * 0.4, sin(ang) * 0.45)
+		bl.append({"a": cart + Vector3(0, 3.1, 0) - cart.normalized() * 0.3, "off": off, "c": b % FLAGS.size(), "ph": bl.size() * 1.3})
+	var per_c: = {}
+	for b: Dictionary in bl:
+		per_c[b["c"]] = int(per_c.get(b["c"], 0)) + 1
+	for k: int in per_c:
+		mms["balao_%d" % k] = _mm(parent, "baloes_%d" % k, unit, L.mat(FLAGS[k], {"gloss": 0.6}), per_c[k])
+	mms["fio"] = _mm(parent, "baloes_fios", L.cyl(1.0, 1.0, 1.0, 4), L.mat(WHITE), bl.size())
+	# gotas do chafariz: duas quedas (bacia de cima -> do meio -> tanque)
+	mms["gota"] = _mm(parent, "chafariz_gotas", L.sph(1.0, 6), L.mat(Color(0.7, 0.9, 1.0), {"emit": 0.5, "rim": 0.6}), 36)
+	# mascotes na porta
+	var gl: Array = g["greeters"]
+	var i: = 0
+	for id: String in stalls:
+		var s: Node3D = stalls[id]["node"]
+		var xf: = s.transform * Transform3D(Basis(Vector3.UP, 0.35), Vector3(-2.25, 0.0, 1.35))
+		gl.append({"xf": xf, "shirt": i % FLAGS.size(), "ph": i * 1.37, "id": id})
+		i += 1
+	var shirts: = {}
+	for gg: Dictionary in gl:
+		shirts[gg["shirt"]] = int(shirts.get(gg["shirt"], 0)) + 1
+	for k: int in shirts:
+		mms["roupa_%d" % k] = _mm(parent, "mascotes_roupa_%d" % k, unit, L.mat(FLAGS[k], {"p": L.P_DOTS, "c2": WHITE, "s": 5.0}), shirts[k])
+	mms["pele"] = _mm(parent, "mascotes_pele", unit, L.mat(Color(1.0, 0.86, 0.68), {"rim": 0.4}), gl.size() * 7)
+	mms["olho"] = _mm(parent, "mascotes_olhos", unit, L.mat(WHITE, {"gloss": 0.5}), gl.size() * 2)
+	mms["tinta"] = _mm(parent, "mascotes_tinta", unit, L.mat(INK, {"gloss": 1.0, "rim": 0.0}), gl.size() * 5)
+	mms["chapeu"] = _mm(parent, "mascotes_chapeu", L.cyl(0.0, 1.0, 1.0, 10), L.mat(GOLD, {"p": L.P_STRIPES, "c2": RED, "s": 4.0}), gl.size())
+	animate(g, 0.0)
+	return g
+
+
+static func _ell(p: Vector3, s: Vector3, b: = Basis()) -> Transform3D:
+	return Transform3D(b * Basis.from_scale(s), p)
+
+
+static func animate(g: Dictionary, t: float) -> void:
+	var mms: Dictionary = g["mm"]
+	# balões
+	var cnt: = {}
+	var fio: MultiMesh = mms["fio"]
+	var bi: = 0
+	for b: Dictionary in g["balloons"]:
+		var ph: float = b["ph"]
+		var off: Vector3 = b["off"]
+		var sway: = Basis(Vector3.FORWARD, sin(t * 1.3 + ph) * 0.12) * Basis(Vector3.RIGHT, sin(t * 0.9 + ph * 1.7) * 0.1)
+		var a: Vector3 = b["a"]
+		var top: = a + sway * off
+		var k: int = b["c"]
+		var key: = "balao_%d" % k
+		var n: int = cnt.get(key, 0)
+		cnt[key] = n + 1
+		(mms[key] as MultiMesh).set_instance_transform(n, _ell(top, Vector3(0.3, 0.35, 0.3), Basis(Vector3.FORWARD, sin(t * 1.3 + ph) * 0.12)))
+		var dir: = top - a
+		var up: = dir.normalized()
+		var side: = up.cross(Vector3.FORWARD if absf(up.z) < 0.9 else Vector3.RIGHT).normalized()
+		fio.set_instance_transform(bi, Transform3D(Basis(side * 0.012, dir * 0.94, up.cross(side) * 0.012), a + dir * 0.47))
+		bi += 1
+	# gotas
+	var gota: MultiMesh = mms["gota"]
+	for i in 36:
+		var tier: = i % 2
+		var dir_a: = TAU * float(int(i / 2.0) % 6) / 6.0 + tier * 0.5
+		var u: = fposmod(t * 0.8 + float(int(i / 12.0)) / 3.0, 1.0)
+		var r0: = 0.55 if tier == 0 else 1.15
+		var r1: = 1.0 if tier == 0 else 2.05
+		var y0: = 2.98 if tier == 0 else 2.2
+		var y1: = 2.24 if tier == 0 else 0.7
+		var r: = lerpf(r0, r1, u)
+		var y: = y0 + (y1 - y0) * u * u + 0.35 * 4.0 * u * (1.0 - u)
+		gota.set_instance_transform(i, _ell(Vector3(cos(dir_a) * r, y, sin(dir_a) * r), Vector3.ONE * (0.07 + 0.03 * (1.0 - u))))
+	# mascotes acenando
+	var ci: = {"pele": 0, "olho": 0, "tinta": 0, "chapeu": 0}
+	for gg: Dictionary in g["greeters"]:
+		var xf: Transform3D = gg["xf"]
+		var ph: float = gg["ph"]
+		var bob: = absf(sin(t * 2.6 + ph)) * 0.05
+		var lean: = Basis(Vector3.FORWARD, sin(t * 1.3 + ph) * 0.06)
+		var put: = func(key: String, p: Vector3, s: Vector3, b: = Basis()) -> void:
+			var idx: int = ci.get(key, 0)
+			ci[key] = idx + 1
+			(mms[key] as MultiMesh).set_instance_transform(idx, xf * _ell(lean * (p + Vector3(0, bob, 0)), s, lean * b))
+		var rk: = "roupa_%d" % int(gg["shirt"])
+		var rn: int = ci.get(rk, 0)
+		ci[rk] = rn + 1
+		(mms[rk] as MultiMesh).set_instance_transform(rn, xf * _ell(lean * Vector3(0, 0.58 + bob, 0), Vector3(0.42, 0.5, 0.4), lean))
+		put.call("pele", Vector3(0, 1.24, 0), Vector3(0.34, 0.32, 0.32))
+		for sx: float in [-1.0, 1.0]:
+			put.call("pele", Vector3(sx * 0.24, 1.5, -0.02), Vector3(0.12, 0.12, 0.08))
+			put.call("olho", Vector3(sx * 0.12, 1.29, 0.26), Vector3(0.085, 0.1, 0.06))
+			put.call("tinta", Vector3(sx * 0.12, 1.28, 0.315), Vector3(0.045, 0.05, 0.03))
+			put.call("tinta", Vector3(sx * 0.18, 0.07, 0.08), Vector3(0.15, 0.08, 0.2))
+			# braço: o de fora (sx = -1) acena de tempos em tempos
+			var up_k: = clampf(sin(t * 0.8 + ph) * 2.5 + 0.8, 0.0, 1.0) if sx < 0.0 else 0.0
+			var ang: = lerpf(0.35, 2.55, up_k) + up_k * 0.4 * sin(t * 10.0 + ph)
+			var sh: = Vector3(sx * 0.36, 0.86, 0.0)
+			var dir: = Vector3(sx * sin(ang), - cos(ang), 0.0)
+			put.call("pele", sh + dir * 0.24, Vector3(0.09, 0.27, 0.09), Basis(Vector3.BACK, PI + sx * ang))
+			put.call("pele", sh + dir * 0.52, Vector3(0.12, 0.12, 0.12))
+		put.call("tinta", Vector3(0, 1.13, 0.31), Vector3(0.07, 0.035, 0.03))
+		put.call("chapeu", Vector3(0, 1.72, 0), Vector3(0.2, 0.42, 0.2), Basis(Vector3.FORWARD, 0.15))
 
 
 
@@ -336,7 +689,7 @@ static func _string(parent: Node3D, a: Vector3, b: Vector3, sag: float, flags: D
 static func ferris_wheel(parent: Node3D) -> Dictionary:
 	var base: = Node3D.new()
 	base.name = "roda_gigante"
-	base.position = Vector3(0, 0, -23.0)
+	base.position = Vector3(0, 0, WHEEL_Z)
 	parent.add_child(base)
 	var legs: = Node3D.new()
 	base.add_child(legs)

@@ -1,37 +1,40 @@
 extends Control
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+# ============================================================================
+# CONTRATO DA MOLDURA (Fase 5) — leia antes de converter um jogo
+# ============================================================================
+# A moldura (shell.gd) não tem mais tela de fases. "Jogar" começa uma PARTIDA
+# SORTEADA. Todo jogo recebe em ctx:
+#   ctx.run = {seed: int, pimenta: 0..5, daily: bool, ups: {item_id: nível},
+#              minutes_target: int, day: int}
+#   ctx.seed  = ctx.run.seed (compatibilidade)
+#   ctx.level = fase usada pelo adaptador (jogos não convertidos)
+#
+# Jogo NÃO convertido (todos, na Onda A): a moldura sorteia pela semente uma
+# fase entre as declaradas (LEVELS/levels()), numa faixa que sobe com a
+# Pimenta (registry.pick_level), e roda essa fase como a partida.
+#
+# Jogo CONVERTIDO: declare no script do jogo
+#     const RUN_MODE := true
+# A moldura então não sorteia fase (ctx.level = 1) e o jogo monta a partida
+# inteira a partir de ctx.run (semente, Pimenta, melhorias, duração alvo).
+#
+# O que o jogo pode mandar em finish(win, rewards, score, extra):
+#   extra.col    = [peca_id, ...]   peças da coleção achadas na partida
+#   extra.stats  = {stat: n, ...}   somados às missões do dia
+#   extra.bosses = n                chefes derrotados (cartão de fim/recorde)
+#   extra.time   = segundos         (se não mandar, a base mede sozinha)
+#   (continuam valendo: stars, tickets, progress_meta, quit)
+#
+# Declarações opcionais (static) no jogo:
+#   static func missions() -> Array    modelos {id, text, stat, goal, reward, mode?}
+#   static func collection() -> Array  catálogo [{id, name, color?, rare?}]
+#   SHOP com itens kind "upgrade": {id, name, desc, kind: "upgrade",
+#        prices: [p1, p2, ...], effects: ["nível 1", ...], tab?}
+#
+# Helpers para o jogo: run_ctx(), mg_elapsed(), pimenta(), up_level(item_id), is_daily().
+# Nível da melhoria = meta.up[item_id] (0 se não tem), já copiado em ctx.run.ups.
+# ============================================================================
 
 signal finished(result: Dictionary)
 
@@ -56,12 +59,16 @@ var paused: = false
 var pause_box: Control
 var used: = {}
 var _frame_k: = 1.0
+var _t0_ms: = 0
+var _paused_ms: = 0
+var _pause_at: = 0
 
 
 func _ready() -> void :
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	rng.seed = int(ctx.get("seed", 7))
+	_t0_ms = Time.get_ticks_msec()
 	bg = ColorRect.new()
 	bg.name = "mg_bg"
 	bg.color = theme_color("bg", BG_DEFAULT)
@@ -116,6 +123,10 @@ func _header() -> void :
 	h.add_child(title_lbl)
 	if ctx.get("featured", false):
 		h.add_child(Ui.label("Prêmio em dobro!", 16, Ui.WOOD.darkened(0.3), 800))
+	if is_daily():
+		h.add_child(Ui.label("Desafio do Dia", 16, Color(0.85, 0.4, 0.08), 800))
+	if pimenta() > 0:
+		h.add_child(Ui.label("Pimenta %d" % pimenta(), 16, Color(0.85, 0.16, 0.12), 800))
 	if ctx.get("preview", false):
 		return
 	var right: = HBoxContainer.new()
@@ -145,6 +156,7 @@ func set_paused(on: bool) -> void :
 		return
 	paused = on
 	if on:
+		_pause_at = Time.get_ticks_msec()
 		process_mode = Node.PROCESS_MODE_DISABLED
 		pause_box = ColorRect.new()
 		pause_box.name = "mg_pause"
@@ -176,6 +188,7 @@ func set_paused(on: bool) -> void :
 		out.pressed.connect( func() -> void : set_paused(false);quit())
 		v.add_child(out)
 	else:
+		_paused_ms += Time.get_ticks_msec() - _pause_at
 		process_mode = Node.PROCESS_MODE_INHERIT
 		if pause_box:
 			pause_box.queue_free()
@@ -208,6 +221,14 @@ static func ticket(id: String) -> Dictionary:
 	return MGR.TICKETS.get(id, {"name": "Ficha", "plural": "Fichas", "color": Ui.GOLD})
 
 
+static func missions() -> Array:
+	return []
+
+
+static func collection() -> Array:
+	return []
+
+
 
 func finish(win: bool, rewards: Dictionary, score: = 0, extra: = {}) -> void :
 	if done:
@@ -223,9 +244,10 @@ func finish(win: bool, rewards: Dictionary, score: = 0, extra: = {}) -> void :
 		"stars": clampi(int(extra.get("stars", 1 if win else 0)), 0, 3)}
 	if win and r["stars"] < 1:
 		r["stars"] = 1
-	for k: String in ["tickets", "progress_meta", "quit"]:
+	for k: String in ["tickets", "progress_meta", "quit", "col", "stats", "bosses"]:
 		if extra.has(k):
 			r[k] = extra[k]
+	r["time"] = float(extra["time"]) if extra.has("time") else mg_elapsed()
 	if not used.is_empty():
 		r["used"] = used.duplicate()
 	finished.emit(r)
@@ -234,6 +256,29 @@ func finish(win: bool, rewards: Dictionary, score: = 0, extra: = {}) -> void :
 func quit() -> void :
 	finish(false, {}, 0, {"quit": true})
 
+
+
+func mg_elapsed() -> float:
+	if _t0_ms <= 0:
+		return 0.0
+	var p: = _paused_ms + (Time.get_ticks_msec() - _pause_at if paused else 0)
+	return maxf(0.0, (Time.get_ticks_msec() - _t0_ms - p) / 1000.0)
+
+
+func run_ctx() -> Dictionary:
+	return ctx.get("run", {})
+
+
+func pimenta() -> int:
+	return int(run_ctx().get("pimenta", 0))
+
+
+func is_daily() -> bool:
+	return bool(run_ctx().get("daily", false))
+
+
+func up_level(item_id: String) -> int:
+	return int(run_ctx().get("ups", progress().get("meta", {}).get("up", {})).get(item_id, 0))
 
 
 func cur_level() -> int:

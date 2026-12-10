@@ -582,7 +582,7 @@ func test_mg_progress_sanitize() -> void:
 	var p: Dictionary = s.mg_progress["pesca"]
 	eq(p["stars"], {"1": 3, "3": 2}, "estrelas limpas")
 	eq(p["best"], {"1": 40}, "recordes limpos")
-	eq(p["tickets"], 0, "fichas não negativas")
+	eq(p["tickets"], 5 * State.MG_MIGRATE_PER_STAR, "fichas não negativas (+ migração da Fase 5: 5 estrelas)")
 	eq(p["unlocked"], ["vara"], "desbloqueios sem duplicata")
 	eq(p["equip"], {"mao": "vara"}, "equipamento só do que tem")
 	eq(p["meta"]["inv"], {"boia": 2}, "inventário sem zeros")
@@ -728,7 +728,7 @@ func test_registry_decls() -> void:
 			ok(not seen.has(it["id"]), "%s: id %s único" % [id, it["id"]])
 			seen[it["id"]] = true
 			ok(int(it.get("price", -1)) >= 0, "%s: %s com preço" % [id, it["id"]])
-			ok(str(it.get("kind", "perm")) in ["boost", "skin", "mecanica", "perm"], "%s: %s tipo conhecido (%s)" % [id, it["id"], it.get("kind", "perm")])
+			ok(str(it.get("kind", "perm")) in ["boost", "skin", "mecanica", "perm", "upgrade"], "%s: %s tipo conhecido (%s)" % [id, it["id"], it.get("kind", "perm")])
 		ok(Shell.level_open(id, lv.size(), {}, true), "%s: OPEN_ALL abre a última fase" % id)
 		if lv.size() > 1:
 			ok(not Shell.level_open(id, 2, {}, false), "%s: fase 2 trancada sem estrela" % id)
@@ -792,3 +792,239 @@ func test_sim_catapulta() -> void:
 		if r["win"]:
 			wins += 1
 	ok(wins >= 1, "robô vence algum dos primeiros fortes (%d)" % wins)
+
+
+# ---------------------------------------------------------------- moldura (Fase 5)
+
+func test_moldura_pimenta() -> void:
+	var s: = fresh()
+	eq(s.mg_pimenta_max("dado"), 0, "começa sem Pimenta")
+	s.mg_run_finish("dado", {"win": false, "score": 5}, false, s.mg_run_new("dado"))
+	eq(s.mg_pimenta_max("dado"), 0, "derrota não abre")
+	s.mg_run_finish("dado", {"win": true, "score": 5}, false, s.mg_run_new("dado"))
+	eq(s.mg_pimenta_max("dado"), 1, "1ª vitória abre a Pimenta 1")
+	eq(int(s.mg_last["pimenta_open"]), 1, "fim de partida avisa")
+	s.mg_run_finish("dado", {"win": true, "score": 5}, false, s.mg_run_new("dado", false, 0))
+	eq(s.mg_pimenta_max("dado"), 1, "vencer abaixo da máxima não abre a próxima")
+	s.mg_set_pimenta("dado", 1)
+	eq(s.mg_pimenta_sel("dado"), 1, "escolha guardada")
+	var r: Dictionary = s.mg_run_new("dado")
+	eq(int(r["pimenta"]), 1, "partida usa a escolha")
+	var before: int = s.mg_tickets("dado")
+	s.mg_run_finish("dado", {"win": true, "score": 5, "tickets": 4}, false, r)
+	eq(s.mg_pimenta_max("dado"), 2, "vencer na máxima abre a próxima")
+	eq(s.mg_tickets("dado") - before - int(s.mg_last["tickets"]) + int(s.mg_last["tickets"]), int(s.mg_last["tickets"]), "fichas somadas")
+	eq(int(s.mg_last["tickets_run"]), int(round((4 + State.MG_TICKETS_WIN) * 1.25)), "Pimenta 1 multiplica as fichas")
+	s.mg_set_pimenta("dado", 9)
+	eq(s.mg_pimenta_sel("dado"), 2, "escolha limitada à máxima aberta")
+	for i in 10:
+		s.mg_run_finish("dado", {"win": true}, false, s.mg_run_new("dado", false, s.mg_pimenta_max("dado")))
+	eq(s.mg_pimenta_max("dado"), State.MG_PIMENTA_MAX, "para na Pimenta 5")
+	ok(State.mg_pimenta_mult(5) > State.mg_pimenta_mult(1), "Pimenta maior paga mais")
+	# a faixa sorteada sobe com a Pimenta
+	var lo0: = 999
+	var hi0: = 0
+	var lo5: = 999
+	for sd in 60:
+		var a: int = MG.pick_level("sobrevivente", sd, 0)
+		var b: int = MG.pick_level("sobrevivente", sd, 5)
+		lo0 = mini(lo0, a)
+		hi0 = maxi(hi0, a)
+		lo5 = mini(lo5, b)
+		ok(a >= 1 and b <= MG.level_count("sobrevivente"), "fase dentro do jogo")
+	ok(hi0 < lo5, "Pimenta 5 sorteia fases depois da Pimenta 0 (%d < %d)" % [hi0, lo5])
+	eq(MG.pick_level("dado", 3, 4), 1, "jogo de fase única sempre roda a 1")
+	eq(MG.pick_level("pesca", 77, 2), MG.pick_level("pesca", 77, 2), "mesma semente, mesma fase")
+
+
+func test_moldura_upgrades() -> void:
+	var s: = fresh()
+	for id: String in MG.ids():
+		var ups: Array = MG.upgrades(id)
+		ok(ups.size() >= 2 and ups.size() <= 3, "%s: 2 ou 3 melhorias genéricas" % id)
+		for u: Dictionary in ups:
+			ok((u["prices"] as Array).size() == (u["effects"] as Array).size(), "%s: %s preço e efeito por nível" % [id, u["id"]])
+	eq(s.mg_up_level("cozinha", MG.UP_BOLSO), 0, "sem nível")
+	ok(not s.mg_buy_upgrade("cozinha", MG.UP_BOLSO), "sem fichas não compra")
+	s.mg_prog("cozinha")["tickets"] = 100
+	ok(s.mg_buy_upgrade("cozinha", MG.UP_BOLSO), "compra nível 1")
+	eq(s.mg_up_level("cozinha", MG.UP_BOLSO), 1, "nível 1")
+	eq(s.mg_tickets("cozinha"), 100 - 6, "preço do nível 1")
+	eq(s.mg_up_price("cozinha", MG.UP_BOLSO), 14, "preço do nível 2")
+	ok(s.mg_buy_upgrade("cozinha", MG.UP_BOLSO), "nível 2")
+	ok(s.mg_buy_upgrade("cozinha", MG.UP_BOLSO), "nível 3")
+	ok(not s.mg_buy_upgrade("cozinha", MG.UP_BOLSO), "não passa do máximo")
+	eq(s.mg_up_price("cozinha", MG.UP_BOLSO), -1, "máximo")
+	eq(s.mg_shop_buy("cozinha", MG.UP_BOLSO), "ja_tem", "loja antiga respeita o máximo")
+	eq(s.mg_tickets("cozinha"), 100 - 6 - 14 - 28, "fichas gastas")
+	eq(s.mg_shop_buy("cozinha", MG.UP_CESTO), "", "loja antiga compra melhoria")
+	eq(s.mg_up_level("cozinha", MG.UP_CESTO), 1, "melhoria pela loja antiga vira nível")
+	# efeitos pelo adaptador
+	var r: Dictionary = s.mg_run_new("cozinha")
+	eq(int(r["ups"][MG.UP_BOLSO]), 3, "ctx.run leva as melhorias")
+	var t0: int = s.mg_tickets("cozinha")
+	s.res["moedas"] = 0
+	var got: Dictionary = s.mg_run_finish("cozinha", {"win": true, "score": 1, "rewards": {"moedas": 100}}, false, r)
+	eq(int(got["moedas"]), 110, "Cesto Maior: +10% no prêmio")
+	eq(s.mg_tickets("cozinha") - t0, int(s.mg_last["tickets"]), "fichas do fim batem com o saldo")
+	ok(int(s.mg_last["tickets_run"]) >= State.MG_TICKETS_WIN + 3, "Bolso Fundo nível 3: +3 por vitória")
+	# Kit de Partida: consumível grátis que não fica se não usar
+	var boost: String = MG.first_boost("pesca")
+	ok(boost != "", "pesca tem consumível")
+	s.mg_prog("pesca")["tickets"] = 50
+	ok(s.mg_buy_upgrade("pesca", MG.UP_KIT), "compra o kit")
+	var r2: Dictionary = s.mg_run_new("pesca")
+	eq(s.mg_inv("pesca", boost), 1, "kit entrega 1 no começo")
+	s.mg_run_finish("pesca", {"win": false}, false, r2)
+	eq(s.mg_inv("pesca", boost), 0, "kit não usado não fica")
+	var r3: Dictionary = s.mg_run_new("pesca")
+	s.mg_run_finish("pesca", {"win": false, "used": {boost: 1}}, false, r3)
+	eq(s.mg_inv("pesca", boost), 0, "kit usado também não deixa sobra")
+
+
+func test_moldura_missoes_por_dia() -> void:
+	var s: = fresh()
+	var day: int = s.mg_day()
+	var a: Array = s.mg_missions("bando")
+	eq(a.size(), 3, "3 missões")
+	var stats: = {}
+	for m: Dictionary in a:
+		ok(not stats.has(m["stat"]), "stats diferentes no mesmo dia")
+		stats[m["stat"]] = true
+	eq(s.mg_missions_for("bando", day).map(func(m: Dictionary) -> String: return m["id"]), a.map(func(m: Dictionary) -> String: return m["id"]), "mesma semente do dia, mesmas missões")
+	var diff_day: = false
+	for d in range(1, 12):
+		if s.mg_missions_for("bando", day + d).map(func(m: Dictionary) -> String: return m["id"]) != a.map(func(m: Dictionary) -> String: return m["id"]):
+			diff_day = true
+	ok(diff_day, "missões trocam com o dia")
+	# progresso
+	s.mg_run_finish("bando", {"win": true, "score": 50}, false, s.mg_run_new("bando"))
+	var any_prog: = false
+	for m: Dictionary in s.mg_missions("bando"):
+		if int(m["got"]) > 0:
+			any_prog = true
+	ok(any_prog, "partida conta nas missões")
+	# missão declarada pelo jogo / stats do jogo
+	var t: = fresh()
+	t.mg_prog("dado")["meta"]["missions"] = {"day": t.mg_day(), "list": [
+		{"id": "x", "text": "Junte 5 ovos", "stat": "ovos", "goal": 5, "got": 0, "done": false, "reward": 7, "mode": "sum"}]}
+	var tk0: int = t.mg_tickets("dado")
+	t.mg_run_finish("dado", {"win": false, "stats": {"ovos": 3}}, false, t.mg_run_new("dado"))
+	eq(int(t.mg_missions("dado")[0]["got"]), 3, "stat do jogo soma")
+	t.mg_run_finish("dado", {"win": false, "stats": {"ovos": 4}}, false, t.mg_run_new("dado"))
+	ok(t.mg_missions("dado")[0]["done"], "missão cumprida")
+	eq(int(t.mg_missions("dado")[0]["got"]), 5, "progresso para no alvo")
+	eq(t.mg_last["missions_done"].size(), 1, "fim de partida lista a missão")
+	eq(t.mg_tickets("dado") - tk0, 7, "recompensa paga uma vez")
+	t.mg_run_finish("dado", {"win": false, "stats": {"ovos": 9}}, false, t.mg_run_new("dado"))
+	eq(t.mg_tickets("dado") - tk0, 7, "não paga de novo")
+	t.now += 86400.0
+	ok(not t.mg_missions("dado")[0]["done"] or t.mg_missions("dado")[0]["id"] != "x", "dia seguinte troca a lista")
+	eq(int(t.mg_prog("dado")["meta"]["missions"]["day"]), t.mg_day(), "lista do dia novo")
+
+
+func test_moldura_desafio_do_dia() -> void:
+	var s: = fresh()
+	var r1: Dictionary = s.mg_run_new("carrocas", true)
+	var r2: Dictionary = s.mg_run_new("carrocas", true)
+	eq(int(r1["seed"]), int(r2["seed"]), "semente fixa no dia")
+	eq(int(r1["seed"]), s.mg_daily_seed("carrocas", s.mg_day()), "semente é a do dia")
+	ok(int(r1["seed"]) != s.mg_daily_seed("carrocas", s.mg_day() + 1), "outro dia, outra semente")
+	ok(int(r1["seed"]) != s.mg_daily_seed("bando", s.mg_day()), "outro jogo, outra semente")
+	ok(r1["daily"], "marcada como desafio")
+	ok(not s.mg_daily_won("carrocas"), "ainda não venceu")
+	var t0: int = s.mg_tickets("carrocas")
+	s.res["moedas"] = 0
+	s.mg_run_finish("carrocas", {"win": false}, false, r1)
+	eq(int(s.mg_last["daily_bonus"]), 0, "derrota não paga")
+	s.mg_run_finish("carrocas", {"win": true}, false, r2)
+	eq(int(s.mg_last["daily_bonus"]), State.MG_DAILY_TICKETS, "1ª vitória paga")
+	ok(s.mg_daily_won("carrocas"), "marcado em meta.daily")
+	eq(s.mg_prog("carrocas")["meta"]["daily"], {"day": s.mg_day(), "won": true}, "formato do contrato")
+	ok(int(s.res["moedas"]) >= State.MG_DAILY_COINS, "moedas extras")
+	var t1: int = s.mg_tickets("carrocas")
+	s.mg_run_finish("carrocas", {"win": true}, false, s.mg_run_new("carrocas", true))
+	eq(int(s.mg_last["daily_bonus"]), 0, "2ª vitória do dia não paga extra")
+	ok(t1 > t0, "fichas ganhas")
+	s.mg_run_finish("carrocas", {"win": true}, false, s.mg_run_new("carrocas", false))
+	eq(int(s.mg_last["daily_bonus"]), 0, "partida normal não é desafio")
+	s.now += 86400.0
+	ok(not s.mg_daily_won("carrocas"), "novo dia, novo desafio")
+
+
+func test_moldura_migracao() -> void:
+	var s: = fresh()
+	var old: = {"pesca": {"stars": {"1": 3, "2": 2, "5": 1}, "best": {"1": 40}, "tickets": 4, "unlocked": ["vara_reforcada", "boia_patinho"],
+		"equip": {"skin": "boia_patinho"}, "meta": {"inv": {"minhocao": 2}, "dex": {"lambari": {"n": 1, "kg": 0.1}}}},
+		"combo": {"stars": {}, "best": {}, "tickets": 0, "unlocked": [], "equip": {}, "meta": {}}}
+	var d: Dictionary = JSON.parse_string(JSON.stringify(s.to_dict()))
+	d["mg_progress"] = old
+	var t: RefCounted = State.new()
+	ok(t.from_dict(d), "carrega save antigo")
+	eq(t.mg_tickets("pesca"), 4 + 6 * State.MG_MIGRATE_PER_STAR, "cada estrela antiga vira 2 fichas")
+	ok(t.mg_prog("pesca")["meta"]["migrated5"], "marca migrated5")
+	eq(t.mg_prog("pesca")["unlocked"], ["vara_reforcada", "boia_patinho"], "compras antigas ficam")
+	eq(t.mg_prog("pesca")["equip"], {"skin": "boia_patinho"}, "equipado fica")
+	eq(t.mg_inv("pesca", "minhocao"), 2, "consumíveis ficam")
+	eq(t.mg_stars_total("pesca"), 6, "estrelas antigas preservadas")
+	ok(t.mg_col_owned("pesca").has("peixe_lambari"), "Peixedex antigo vira coleção")
+	# segunda carga não converte de novo
+	var u: RefCounted = State.new()
+	u.from_dict(JSON.parse_string(JSON.stringify(t.to_dict())))
+	eq(u.mg_tickets("pesca"), 4 + 6 * State.MG_MIGRATE_PER_STAR, "migração só uma vez")
+	# progresso novo nasce migrado (estrelas novas não viram fichas de novo)
+	var n: = fresh()
+	n.mg_finish("dado", {"win": true, "level": 1, "stars": 3})
+	var tk: int = n.mg_tickets("dado")
+	var v: RefCounted = State.new()
+	v.from_dict(JSON.parse_string(JSON.stringify(n.to_dict())))
+	eq(v.mg_tickets("dado"), tk, "save desta versão não migra")
+	# vitórias antiquíssimas do combo (sem progresso) viram estrelas e depois fichas
+	var w: = fresh()
+	var dd: Dictionary = JSON.parse_string(JSON.stringify(w.to_dict()))
+	dd["mg_stats"] = {"combo": {"plays": 4, "wins": 4, "best": 9}}
+	dd["mg_progress"] = {}
+	var x: RefCounted = State.new()
+	x.from_dict(dd)
+	eq(x.mg_tickets("combo"), 4 * State.MG_MIGRATE_PER_STAR, "vitórias antigas do combo também migram")
+
+
+func test_moldura_best_run() -> void:
+	var s: = fresh()
+	eq(s.mg_best_run("bando"), {}, "sem recorde")
+	s.mg_run_finish("bando", {"win": true, "score": 100, "time": 61.0, "bosses": 1}, false, s.mg_run_new("bando"))
+	var b: Dictionary = s.mg_best_run("bando")
+	eq(int(b["score"]), 100, "1º recorde")
+	eq(int(b["bosses"]), 1, "chefes")
+	ok(is_equal_approx(float(b["time"]), 61.0), "tempo")
+	ok(not s.mg_last["record_run"], "1ª partida não grita recorde batido")
+	s.mg_run_finish("bando", {"win": false, "score": 80}, false, s.mg_run_new("bando"))
+	eq(int(s.mg_best_run("bando")["score"]), 100, "pior não troca")
+	ok(not s.mg_last["record_run"], "sem recorde")
+	s.mg_set_pimenta("bando", 1)
+	s.mg_run_finish("bando", {"win": true, "score": 150, "time": 30.0}, false, s.mg_run_new("bando"))
+	ok(s.mg_last["record_run"], "recorde batido")
+	eq(int(s.mg_best_run("bando")["score"]), 150, "novo recorde")
+	eq(int(s.mg_best_run("bando")["pimenta"]), 1, "guarda a Pimenta")
+	s.mg_run_finish("bando", {"win": false, "score": 999, "quit": true}, false, s.mg_run_new("bando"))
+	eq(int(s.mg_best_run("bando")["score"]), 150, "desistência não vale recorde")
+
+
+func test_moldura_colecao() -> void:
+	var s: = fresh()
+	for id: String in ["pesca", "sobrevivente", "expedicao", "combo"]:
+		ok(not MG.collection(id).is_empty(), "%s tem coleção inicial" % id)
+	ok(MG.collection("dado").is_empty(), "dado: coleção chega depois")
+	# peça reportada pelo jogo
+	var t0: int = s.mg_tickets("pesca")
+	s.mg_run_finish("pesca", {"win": false, "col": ["peixe_lambari", "peixe_lambari", "inexistente"]}, false, s.mg_run_new("pesca"))
+	eq(s.mg_last["col_new"], ["peixe_lambari"], "peça nova (sem repetir nem inventar)")
+	eq(s.mg_tickets("pesca") - t0, State.MG_TICKETS_COL, "peça nova dá ficha")
+	ok(s.mg_prog("pesca")["meta"]["col"].has("peixe_lambari"), "meta.col")
+	s.mg_run_finish("pesca", {"win": false, "col": ["peixe_lambari"]}, false, s.mg_run_new("pesca"))
+	eq(s.mg_last["col_new"], [], "repetida não conta")
+	# adaptador: meta antigo ganhou peça na partida
+	s.mg_run_finish("sobrevivente", {"win": false, "progress_meta": {"alm": {"0": 3, "4": 1}}}, false, s.mg_run_new("sobrevivente"))
+	eq((s.mg_last["col_new"] as Array).size(), 2, "almanaque novo vira peça")
+	s.mg_run_finish("expedicao", {"win": false, "progress_meta": {"relics": ["cantil"]}}, false, s.mg_run_new("expedicao"))
+	eq(s.mg_last["col_new"], ["reliquia_cantil"], "relíquia nova vira peça")

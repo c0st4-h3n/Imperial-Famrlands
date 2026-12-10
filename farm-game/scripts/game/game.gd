@@ -3314,13 +3314,16 @@ var mg_world_off: Array = []
 
 
 
-func open_minigame(id: String, free: = false, from_hub: = false, level: = 0) -> bool:
+# view: "play" (começa a partida na hora) | "balcao" | "shop" | "colecao" |
+# "missoes" | "desafio". level > 0 força uma fase (teste FARM_MG_LEVEL).
+func open_minigame(id: String, free: = false, from_hub: = false, level: = 0, view: Variant = "play") -> bool:
 	if mg_shell != null or mg_node != null or not MG.LIST.has(id):
 		return false
 	var info: Dictionary = MG.info(id)
 	if not free:
 		var err: String = st.mg_can(info, from_hub)
-		if err != "":
+		# sem energia ainda abre o balcão (coleção, missões, loja); o resto barra
+		if err != "" and err != "sem_energia" and not err.begins_with("falta_"):
 			warn(err)
 			return false
 	_disarm()
@@ -3336,38 +3339,34 @@ func open_minigame(id: String, free: = false, from_hub: = false, level: = 0) -> 
 	mg_shell.setup(self, st, id)
 	ui.root.add_child(mg_shell)
 	ui.root.move_child(mg_shell, -1)
-	var n: = MG.level_count(id)
 	if level > 0:
-		mg_shell.play(level)
-	elif level < 0 or n <= 1:
-		mg_shell.play(mg_shell.next_level())
+		mg_shell.screen = "play"
+		if not mg_shell.start_run(false, level):
+			mg_shell.show_balcao()
 	else:
-		mg_shell.show_levels()
-	if mg_node == null and n <= 1:
-
-		mg_close()
-		return false
+		mg_shell.open(view)
 	return true
 
 
 
-func mg_launch(level: int) -> String:
+func mg_launch(opts: Variant = {}) -> String:
 	if mg_node != null or mg_shell == null:
 		return "ocupado"
+	var o: Dictionary = opts if opts is Dictionary else {"level": int(opts)}
 	var info: Dictionary = MG.info(mg_id)
 	if not mg_free:
 		var err: String = st.mg_start(mg_id, info, mg_from_hub)
 		if err != "":
 			return err
-	var prog: Dictionary = st.mg_progress.get(mg_id, st.mg_blank()).duplicate(true)
+	var run: Dictionary = mg_shell.new_run(o)
 	mg_node = MG.script_of(mg_id).new()
 	mg_node.name = "minigame"
 	mg_node.st = st
-	mg_node.ctx = {"palace": st.palace_level(), "island": st.island, "featured": MG.featured(st.now) == mg_id, 
-		"seed": int(st.now) + st.counters["harvest"] + level * 101, "level": level, "progress": prog, 
-		"equip": prog.get("equip", {}), "theme": mg_shell.world_theme(level)}
+	mg_node.ctx = {"palace": st.palace_level(), "island": st.island, "featured": MG.featured(st.now) == mg_id}
+	mg_node.ctx.merge(mg_shell.game_ctx(run), true)
 	mg_node.finished.connect(_mg_done)
 	mg_shell.host_game(mg_node)
+	save_now()
 	return ""
 
 
@@ -3404,7 +3403,7 @@ func _mg_world(on: bool) -> void :
 
 func _mg_done(result: Dictionary) -> void :
 	var id: = mg_id
-	var got: Dictionary = st.mg_finish(id, result, MG.featured(st.now) == id)
+	var got: Dictionary = st.mg_run_finish(id, result, MG.featured(st.now) == id, mg_shell.run if mg_shell != null else {})
 	if mg_node != null:
 		mg_node.queue_free()
 	mg_node = null

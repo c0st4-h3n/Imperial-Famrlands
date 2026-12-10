@@ -1526,6 +1526,8 @@ static func mg_blank() -> Dictionary:
 func mg_prog(id: String) -> Dictionary:
 	if not mg_progress.has(id):
 		mg_progress[id] = mg_blank()
+		# progresso nascido nesta versão não tem estrela antiga para converter
+		mg_progress[id]["meta"]["migrated5"] = true
 	return mg_progress[id]
 
 
@@ -1636,6 +1638,10 @@ func mg_shop_buy(id: String, item_id: String, shop: Array = []) -> String:
 		return "nada"
 	var p: = mg_prog(id)
 	var kind: String = item.get("kind", "perm")
+	if kind == "upgrade":
+		if mg_up_price(id, item_id, shop) < 0:
+			return "ja_tem"
+		return "" if mg_buy_upgrade(id, item_id, shop) else "sem_fichas"
 	if kind != "boost" and item_id in p["unlocked"]:
 		return "ja_tem"
 	var price: = int(item.get("price", 0))
@@ -1705,9 +1711,333 @@ func mg_progress_from(raw: Variant) -> void :
 			mg_progress[str(id)] = p
 	var cw: = int(mg_stats.get("combo", {}).get("wins", 0))
 	if cw > 0 and mg_stars_total("combo") == 0:
-		var p: = mg_prog("combo")
+		if not mg_progress.has("combo"):
+			mg_progress["combo"] = mg_blank()
+		var p: Dictionary = mg_progress["combo"]
 		for i in range(1, mini(cw, 60) + 1):
 			p["stars"][str(i)] = 1
+	mg_migrate5()
+
+
+
+
+# ============================================================================
+# Fase 5: partidas sorteadas, Pimenta, melhorias, coleção, missões, recorde e
+# desafio do dia. Tudo mora em mg_progress[id]["meta"] (chaves do contrato:
+# up, col, best_run, pimenta_max, missions, daily, migrated5; extra desta
+# moldura: pimenta_sel = última Pimenta escolhida no balcão).
+# ============================================================================
+
+const MG_PIMENTA_MAX: = 5
+const MG_PIMENTA_MULT: = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5]
+const MG_TICKETS_COL: = 2
+const MG_DAILY_TICKETS: = 5
+const MG_DAILY_COINS: = 150
+const MG_MIGRATE_PER_STAR: = 2
+
+
+# Converte as estrelas da versão com fases em fichas (2 por estrela), uma vez
+# por jogo. Compras antigas (unlocked/equip/inv) ficam como estão.
+func mg_migrate5() -> void :
+	for id: String in mg_progress:
+		var p: Dictionary = mg_progress[id]
+		if bool(p["meta"].get("migrated5", false)):
+			continue
+		var n: = 0
+		for k: String in p["stars"]:
+			n += int(p["stars"][k])
+		p["tickets"] = int(p["tickets"]) + n * MG_MIGRATE_PER_STAR
+		p["meta"]["migrated5"] = true
+
+
+# Dia local (data do aparelho), usado por missões e desafio do dia.
+func mg_day(t: = -1.0) -> int:
+	var when: = now if t < 0.0 else t
+	var bias: = int(Time.get_time_zone_from_system().get("bias", 0))
+	return int(floor((when + bias * 60.0) / 86400.0))
+
+
+func mg_meta(id: String) -> Dictionary:
+	return mg_prog(id)["meta"]
+
+
+func mg_up_level(id: String, item: String) -> int:
+	var up: Variant = mg_progress.get(id, {}).get("meta", {}).get("up", {})
+	return int(up.get(item, 0)) if up is Dictionary else 0
+
+
+# Preço do próximo nível da melhoria em fichas; -1 = já está no máximo (ou não existe).
+func mg_up_price(id: String, item: String, shop: Array = []) -> int:
+	var it: = _mg_item(id, item, shop)
+	if String(it.get("kind", "")) != "upgrade":
+		return -1
+	var prices: Array = it.get("prices", [])
+	var lv: = mg_up_level(id, item)
+	return int(prices[lv]) if lv < prices.size() else -1
+
+
+func mg_buy_upgrade(id: String, item: String, shop: Array = []) -> bool:
+	var price: = mg_up_price(id, item, shop)
+	if price < 0 or mg_tickets(id) < price:
+		return false
+	var p: = mg_prog(id)
+	p["tickets"] = int(p["tickets"]) - price
+	var up: Dictionary = p["meta"].get("up", {})
+	up[item] = mg_up_level(id, item) + 1
+	p["meta"]["up"] = up
+	events.append(["mg_up", id, item, int(up[item])])
+	return true
+
+
+func _mg_item(id: String, item: String, shop: Array) -> Dictionary:
+	if shop.is_empty():
+		shop = load("res://scripts/minigames/registry.gd").shop(id)
+	for it: Dictionary in shop:
+		if String(it.get("id", "")) == item:
+			return it
+	return {}
+
+
+func mg_pimenta_max(id: String) -> int:
+	return clampi(int(mg_progress.get(id, {}).get("meta", {}).get("pimenta_max", 0)), 0, MG_PIMENTA_MAX)
+
+
+func mg_pimenta_sel(id: String) -> int:
+	return clampi(int(mg_progress.get(id, {}).get("meta", {}).get("pimenta_sel", 0)), 0, mg_pimenta_max(id))
+
+
+func mg_set_pimenta(id: String, p: int) -> void :
+	mg_meta(id)["pimenta_sel"] = clampi(p, 0, mg_pimenta_max(id))
+
+
+static func mg_pimenta_mult(p: int) -> float:
+	return MG_PIMENTA_MULT[clampi(p, 0, MG_PIMENTA_MAX)]
+
+
+func mg_best_run(id: String) -> Dictionary:
+	var b: Variant = mg_progress.get(id, {}).get("meta", {}).get("best_run", {})
+	return b if b is Dictionary else {}
+
+
+func mg_daily_seed(id: String, day: int) -> int:
+	return absi(hash("desafio|%s|%d" % [id, day])) % 2147483647
+
+
+func mg_daily_won(id: String) -> bool:
+	var d: Variant = mg_progress.get(id, {}).get("meta", {}).get("daily", {})
+	return d is Dictionary and int(d.get("day", -1)) == mg_day() and bool(d.get("won", false))
+
+
+# Monta a partida: semente, Pimenta, melhorias. Também entrega o Kit de Partida
+# (consumível grátis que volta se não for usado; veja mg_run_finish).
+func mg_run_new(id: String, daily: = false, pimenta: = -1) -> Dictionary:
+	var MGR: GDScript = load("res://scripts/minigames/registry.gd")
+	var day: = mg_day()
+	var pim: = mg_pimenta_sel(id) if pimenta < 0 else clampi(pimenta, 0, mg_pimenta_max(id))
+	var seed: int
+	if daily:
+		seed = mg_daily_seed(id, day)
+		var p: = mg_prog(id)
+		var dm: Variant = p["meta"].get("daily", {})
+		if not dm is Dictionary or int(dm.get("day", -1)) != day:
+			p["meta"]["daily"] = {"day": day, "won": false}
+	else:
+		seed = absi(hash("%s|%f|%d|%d" % [id, now, int(mg_stats.get(id, {}).get("plays", 0)), Time.get_ticks_usec()])) % 2147483647
+	var run: = {"seed": seed, "pimenta": pim, "daily": daily, "day": day,
+		"ups": mg_prog(id)["meta"].get("up", {}).duplicate(), "minutes_target": 5 + pim}
+	var kit: = mg_up_level(id, MGR.UP_KIT)
+	var boost: String = MGR.first_boost(id)
+	if kit > 0 and boost != "":
+		var inv: Dictionary = mg_prog(id)["meta"].get("inv", {})
+		inv[boost] = int(inv.get(boost, 0)) + kit
+		mg_prog(id)["meta"]["inv"] = inv
+		run["kit"] = {boost: kit}
+	return run
+
+
+# Missões do dia: 3 por jogo, sorteadas pela semente do dia; trocam à meia-noite local.
+func mg_missions(id: String) -> Array:
+	var day: = mg_day()
+	var p: = mg_prog(id)
+	var ms: Variant = p["meta"].get("missions", {})
+	if ms is Dictionary and int(ms.get("day", -1)) == day and ms.get("list") is Array:
+		return ms["list"]
+	var list: = mg_missions_for(id, day)
+	p["meta"]["missions"] = {"day": day, "list": list}
+	return list
+
+
+func mg_missions_for(id: String, day: int) -> Array:
+	var MGR: GDScript = load("res://scripts/minigames/registry.gd")
+	var pool: Array = []
+	var best: = int(mg_stats.get(id, {}).get("best", 0))
+	for m: Dictionary in MGR.missions(id):
+		if String(m.get("stat", "")) == "pontos" and int(m.get("goal", 0)) <= 0:
+			if best <= 0:
+				continue
+			var g: = maxi(10, int(round(best * 0.6 / 10.0)) * 10)
+			var mm: = m.duplicate()
+			mm["goal"] = g
+			mm["text"] = String(m["text"]) % g if String(m["text"]).contains("%d") else String(m["text"])
+			pool.append(mm)
+		else:
+			pool.append(m)
+	var r: = RandomNumberGenerator.new()
+	r.seed = absi(hash("missoes|%s|%d" % [id, day]))
+	var out: = []
+	var seen_stat: = {}
+	while out.size() < 3 and not pool.is_empty():
+		# evita duas missões do mesmo stat no dia quando ainda há opção
+		var fresh_i: Array = []
+		for i in pool.size():
+			if not seen_stat.has(pool[i]["stat"]):
+				fresh_i.append(i)
+		var pick: int = fresh_i[r.randi() % fresh_i.size()] if not fresh_i.is_empty() else r.randi() % pool.size()
+		var m: Dictionary = pool.pop_at(pick)
+		seen_stat[m["stat"]] = true
+		out.append({"id": String(m["id"]), "text": String(m.get("text", "")), "stat": String(m["stat"]),
+			"goal": maxi(1, int(m.get("goal", 1))), "got": 0, "done": false, "reward": int(m.get("reward", 3)),
+			"mode": String(m.get("mode", "sum"))})
+	return out
+
+
+# Coleção: catálogo do registro + o que o jogador tem (meta.col e o meta antigo).
+func mg_col_owned(id: String) -> Dictionary:
+	var MGR: GDScript = load("res://scripts/minigames/registry.gd")
+	var meta: Dictionary = mg_progress.get(id, {}).get("meta", {})
+	var out: = {}
+	var col: Variant = meta.get("col", {})
+	if col is Dictionary:
+		for k: Variant in col:
+			out[str(k)] = true
+	for k: String in MGR.legacy_col(id, meta):
+		out[k] = true
+	return out
+
+
+# Fecha a partida: prêmios e progresso antigo (mg_finish) + tudo da Fase 5.
+# Devolve o que entrou no estoque; o resumo completo fica em mg_last.
+func mg_run_finish(id: String, result: Dictionary, featured: = false, run: Dictionary = {}) -> Dictionary:
+	var MGR: GDScript = load("res://scripts/minigames/registry.gd")
+	var col_before: = mg_col_owned(id)
+	var used: Dictionary = result.get("used", {})
+	var got: = mg_finish(id, result, featured)
+	var last: Dictionary = mg_last
+	var p: = mg_prog(id)
+	var meta: Dictionary = p["meta"]
+	var win: bool = result.get("win", false)
+	var quit: bool = result.get("quit", false)
+	var pim: = clampi(int(run.get("pimenta", 0)), 0, MG_PIMENTA_MAX)
+	var score: = int(result.get("score", 0))
+	var bosses: = int(result.get("bosses", 0))
+	var secs: = float(result.get("time", 0.0))
+	# Kit de Partida: o consumível grátis que sobrou não fica no inventário
+	var kit: Dictionary = run.get("kit", {})
+	for k: String in kit:
+		var left: = maxi(0, int(kit[k]) - int(used.get(k, 0)))
+		if left > 0:
+			var inv: Dictionary = meta.get("inv", {})
+			inv[k] = maxi(0, int(inv.get(k, 0)) - left)
+			if int(inv[k]) == 0:
+				inv.erase(k)
+			meta["inv"] = inv
+	# Cesto Maior: prêmios do estoque +10% por nível
+	var cesto: = mg_up_level(id, MGR.UP_CESTO)
+	if cesto > 0:
+		for k: String in got.keys():
+			var extra: = add_res(k, int(ceil(int(got[k]) * 0.1 * cesto)))
+			got[k] = int(got[k]) + extra
+	# Fichas: as do progresso antigo, + Bolso Fundo, x Pimenta
+	var t: = int(last.get("tickets", 0))
+	if win:
+		t += mg_up_level(id, MGR.UP_BOLSO)
+	t = int(round(t * mg_pimenta_mult(pim)))
+	var bonus: = 0
+	# Coleção: peças reportadas pelo jogo + as que o meta antigo ganhou agora
+	var col: Dictionary = meta.get("col", {}) if meta.get("col") is Dictionary else {}
+	var new_col: Array = []
+	var reported: Array = result.get("col", []) if result.get("col") is Array else []
+	var cat: = {}
+	for c: Dictionary in MGR.collection(id):
+		cat[String(c["id"])] = true
+	for c: Variant in reported:
+		var cid: = str(c)
+		if not col_before.has(cid) and not col.has(cid) and not cid in new_col and (cat.is_empty() or cat.has(cid)):
+			new_col.append(cid)
+	for cid: String in mg_col_owned(id):
+		if not col_before.has(cid) and not cid in new_col:
+			new_col.append(cid)
+	for cid: String in new_col:
+		col[cid] = true
+	meta["col"] = col
+	bonus += new_col.size() * MG_TICKETS_COL
+	# Recorde da partida
+	var record: = false
+	if not quit:
+		var br: = mg_best_run(id)
+		if score > 0 and score > int(br.get("score", 0)):
+			record = not br.is_empty()
+			meta["best_run"] = {"score": score, "time": snappedf(secs, 0.1), "bosses": bosses, "pimenta": pim}
+	# Pimenta: a 1ª vitória abre a 1; vencer na máxima abre a próxima
+	var pim_open: = 0
+	if win:
+		var pm: = mg_pimenta_max(id)
+		if pm == 0 or (pim >= pm and pm < MG_PIMENTA_MAX):
+			meta["pimenta_max"] = pm + 1
+			pim_open = pm + 1
+	# Desafio do dia
+	var daily_bonus: = 0
+	if bool(run.get("daily", false)) and win:
+		var day: = int(run.get("day", mg_day()))
+		var dm: Variant = meta.get("daily", {})
+		if not (dm is Dictionary and int(dm.get("day", -1)) == day and bool(dm.get("won", false))):
+			meta["daily"] = {"day": day, "won": true}
+			daily_bonus = MG_DAILY_TICKETS
+			var c: = add_res("moedas", MG_DAILY_COINS)
+			if c > 0:
+				got["moedas"] = int(got.get("moedas", 0)) + c
+	bonus += daily_bonus
+	# Missões do dia
+	var stats: = {"partidas": 0 if quit else 1, "vitorias": 1 if win else 0, "pontos": score, "chefes": bosses,
+		"pimenta_vitorias": 1 if win and pim > 0 else 0, "pecas": new_col.size(),
+		"desafios": 1 if bool(run.get("daily", false)) and not quit else 0}
+	var rs: Variant = result.get("stats", {})
+	if rs is Dictionary:
+		for k: Variant in rs:
+			stats[str(k)] = int(stats.get(str(k), 0)) + int(rs[k])
+	var done_now: Array = []
+	for m: Dictionary in mg_missions(id):
+		if m.get("done", false) or not stats.has(m["stat"]):
+			continue
+		var v: = int(stats[m["stat"]])
+		if String(m.get("mode", "sum")) == "max":
+			m["got"] = maxi(int(m["got"]), v)
+		else:
+			m["got"] = int(m["got"]) + v
+		if int(m["got"]) >= int(m["goal"]):
+			m["got"] = int(m["goal"])
+			m["done"] = true
+			bonus += int(m["reward"])
+			done_now.append(m.duplicate())
+	p["tickets"] = int(p["tickets"]) + (t - int(last.get("tickets", 0))) + bonus
+	last["tickets"] = t + bonus
+	last["tickets_run"] = t
+	last["total"] = int(p["tickets"])
+	last["pimenta"] = pim
+	last["mult"] = mg_pimenta_mult(pim)
+	last["col_new"] = new_col
+	last["missions_done"] = done_now
+	last["record_run"] = record
+	last["score"] = score
+	last["time"] = secs
+	last["bosses"] = bosses
+	last["daily"] = bool(run.get("daily", false))
+	last["daily_bonus"] = daily_bonus
+	last["pimenta_open"] = pim_open
+	last["win"] = win
+	last["got"] = got.duplicate()
+	mg_last = last
+	return got
 
 
 

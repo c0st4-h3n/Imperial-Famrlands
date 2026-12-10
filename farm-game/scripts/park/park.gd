@@ -772,18 +772,12 @@ const MgShell = preload("res://scripts/minigames/shell.gd")
 var mg_shell: Control = null
 
 
-func play(id: String, shop: = false) -> bool:
+# Contrato com o Parque: play(id, view) com view "play" | "shop" | "colecao" |
+# "missoes" | "desafio" (e "balcao"); true = "shop" (compatibilidade).
+# A moldura decide o que abrir; "play" começa a partida na hora.
+func play(id: String, view: Variant = "play") -> bool:
 	if id == "" or mg_node != null or mg_shell != null:
 		return false
-	var n: = MGR.level_count(id)
-
-	if n <= 1 and not shop:
-		var err: String = st.mg_can(MGR.info(id), true)
-		if err != "":
-			show_toast("Sem energia de festival. Ela volta com o tempo." if err == "sem_energia" else "Faltam recursos para jogar.")
-			_refresh()
-			return false
-
 	gen += 1
 	_retire(preview_mg)
 	preview_mg = null
@@ -796,35 +790,30 @@ func play(id: String, shop: = false) -> bool:
 	mg_shell = MgShell.new()
 	mg_shell.setup(self, st, id)
 	mg_layer.add_child(mg_shell)
-	if shop:
-		mg_shell.show_shop("levels")
-	elif n <= 1:
-		mg_shell.play(mg_shell.next_level())
-	else:
-		mg_shell.show_levels()
+	mg_shell.open(view)
 	return true
 
 
 
-func mg_launch(level: int) -> String:
+func mg_launch(opts: Variant = {}) -> String:
 	if mg_node != null or mg_shell == null:
 		return "ocupado"
+	var o: Dictionary = opts if opts is Dictionary else {"level": int(opts)}
 	var err: String = Run.start(st, mg_id)
 	if err != "":
 		return err
+	var run: Dictionary = mg_shell.new_run(o)
 	save_now()
-	var prog: Dictionary = st.mg_progress.get(mg_id, st.mg_blank()).duplicate(true)
 	mg_node = Run.make(st, mg_id)
 	mg_node.name = "minigame"
-	mg_node.ctx.merge({"level": level, "progress": prog, "equip": prog.get("equip", {}), "theme": mg_shell.world_theme(level), 
-		"seed": int(mg_node.ctx.get("seed", 0)) + level * 101}, true)
+	mg_node.ctx.merge(mg_shell.game_ctx(run), true)
 	mg_node.finished.connect(_mg_done)
 	mg_shell.host_game(mg_node)
 	return ""
 
 
 func _mg_done(result: Dictionary) -> void :
-	var got: = Run.finish(st, mg_id, result)
+	var got: Dictionary = st.mg_run_finish(mg_id, result, MGR.featured(st.now) == mg_id, mg_shell.run if mg_shell != null else {})
 	st.events.clear()
 	if mg_node != null:
 		mg_node.queue_free()

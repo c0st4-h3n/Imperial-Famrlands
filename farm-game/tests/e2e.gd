@@ -257,10 +257,12 @@ func run_mg(id: String) -> void:
 	await frames(2)
 	if g.mg_shell == null:
 		return
+	# Fase 5: sem tela de fases; Jogar começa direto. Se não começou, o balcão
+	# abriu (ex.: sem energia) e o Jogar dele tenta de novo.
 	if g.mg_node == null:
-		ok(shown("btn_lv_next"), "%s: tela de fases" % id)
-		await shot("mg_%s_fases" % id)
-		await press("btn_lv_next")
+		ok(shown("btn_balcao_play"), "%s: balcão" % id)
+		await shot("mg_%s_balcao" % id)
+		await press("btn_balcao_play")
 	ok(await wait_until(func() -> bool: return g.mg_node != null, 5.0), "%s: partida começou" % id)
 	var node: Control = g.mg_node
 	if node == null:
@@ -361,3 +363,177 @@ func sc_travel_far() -> void:
 		await shot("travel_" + far)
 	if await _go(g, "central", 180.0):
 		hud_ok("de volta à central")
+
+
+# ---------------------------------------------------------------- moldura (Fase 5)
+
+func _mg_play_to_end(g: Node, label: String) -> bool:
+	var node: Control = g.mg_node
+	if not ok(node != null, "%s: partida rodando" % label):
+		return false
+	mg_got_result = false
+	node.finished.connect(_on_mg_finished)
+	node.autoplay()
+	var done: = await wait_until(func() -> bool: return mg_got_result, MG_TIMEOUT)
+	ok(done, "%s: partida terminou" % label)
+	return done and await wait_until(func() -> bool: return shown("end_card"), 5.0)
+
+
+# balcão -> Jogar direto -> fim -> Jogar de novo -> Pimenta aparece -> missões/coleção
+func sc_moldura_fluxo() -> void:
+	var g: = game()
+	var st: RefCounted = g.st
+	await secs(0.5)
+	var id: = "cercadinho"
+	ok(g.open_minigame(id, true, false, 0, "balcao"), "abriu no balcão")
+	await frames(3)
+	ok(shown("mg_balcao"), "balcão visível")
+	ok(g.mg_node == null, "balcão não começa partida sozinho")
+	for b: String in ["btn_balcao_play", "btn_balcao_shop", "btn_balcao_col", "btn_balcao_missoes", "btn_balcao_recorde", "btn_balcao_daily", "btn_balcao_exit"]:
+		ok(shown(b), "balcão tem %s" % b)
+	ok(find("lv_grid") == null and find("btn_lv_next") == null, "não existe mais tela de fases")
+	ok(shown("pim_trancada") and find("pim_1") == null, "Pimenta trancada antes de vencer")
+	await shot("moldura_balcao")
+	await press("btn_balcao_play")
+	ok(g.mg_node != null, "Jogar começou a partida direto")
+	ok(g.mg_node != null and g.mg_node.ctx.get("run") is Dictionary, "ctx.run entregue ao jogo")
+	if g.mg_node != null:
+		var run: Dictionary = g.mg_node.ctx["run"]
+		for k: String in ["seed", "pimenta", "daily", "ups", "minutes_target"]:
+			ok(run.has(k), "ctx.run.%s" % k)
+	var ended: = await _mg_play_to_end(g, id)
+	ok(ended, "cartão de fim apareceu")
+	await secs(1.5)
+	await shot("moldura_fim")
+	for nm: String in ["end_tempo", "end_chefes", "end_pontos", "end_fichas", "btn_end_retry", "btn_end_shop", "btn_end_exit"]:
+		ok(shown(nm), "fim mostra %s" % nm)
+	var won: bool = mg_result.get("win", false)
+	if won:
+		eq_ok(st.mg_pimenta_max(id), 1, "vitória abriu a Pimenta 1")
+		ok(shown("end_pimenta_nova"), "fim avisa a Pimenta nova")
+	ok(not st.mg_best_run(id).is_empty(), "recorde gravado")
+	await press("btn_end_retry")
+	ok(g.mg_node != null, "Jogar de novo começou outra partida direto")
+	if g.mg_node != null:
+		g.mg_node.quit()
+	ok(await wait_until(func() -> bool: return shown("mg_balcao"), 5.0), "desistir volta ao balcão")
+	if won:
+		ok(shown("pim_1"), "seletor de Pimenta aparece depois de vencer")
+		await press("pim_1")
+		eq_ok(st.mg_pimenta_sel(id), 1, "Pimenta 1 escolhida")
+		await shot("moldura_balcao_pimenta")
+		await press("btn_balcao_play")
+		ok(g.mg_node != null and int(g.mg_node.ctx["run"]["pimenta"]) == 1, "partida com Pimenta 1")
+		if g.mg_node != null:
+			g.mg_node.quit()
+		await wait_until(func() -> bool: return shown("mg_balcao"), 5.0)
+	await press("btn_balcao_missoes")
+	ok(shown("mis_0") and shown("mis_2"), "missões abriram (3)")
+	await shot("moldura_missoes")
+	await press("btn_mis_back")
+	await press("btn_balcao_col")
+	ok(shown("col_em_breve"), "coleção vazia avisa que chega na próxima")
+	await press("btn_col_back")
+	await press("btn_balcao_exit")
+	ok(await wait_until(func() -> bool: return g.mg_shell == null, 5.0), "saiu da moldura")
+	await frames(3)
+	hud_ok("depois da moldura")
+
+
+func eq_ok(a: Variant, b: Variant, msg: String) -> bool:
+	return ok(a == b, "%s (obtido %s, esperado %s)" % [msg, a, b])
+
+
+# coleção com peças, loja, desafio do dia e entrada pelo Parque
+func sc_moldura_telas() -> void:
+	var g: = game()
+	var st: RefCounted = g.st
+	await secs(0.5)
+	var id: = "pesca"
+	st.mg_prog(id)["meta"]["dex"] = {"lambari": {"n": 2, "kg": 0.2}, "bagre": {"n": 1, "kg": 2.0}}
+	ok(g.open_minigame(id, true, false, 0, "colecao"), "abriu direto na coleção")
+	await frames(3)
+	ok(shown("col_grid"), "coleção da Pescaria com grade")
+	ok(find("col_peixe_lambari") != null, "peça do Peixedex antigo aparece")
+	await shot("moldura_colecao")
+	await press("btn_col_back")
+	ok(shown("mg_balcao"), "voltou ao balcão")
+	await press("btn_balcao_shop")
+	ok(find("mg_shop_host") != null or shown("mg_shop"), "loja abriu")
+	ok(find("shop_item_up_bolso") != null or find("mg_shop_host") != null, "melhoria genérica na vitrine")
+	await shot("moldura_loja")
+	if find("btn_shop_back") != null:
+		await press("btn_shop_back")
+	else:
+		g.mg_shell.show_balcao()
+		await frames(2)
+	await press("btn_balcao_daily")
+	ok(g.mg_node != null and bool(g.mg_node.ctx["run"]["daily"]), "desafio do dia começou")
+	if g.mg_node != null:
+		ok(int(g.mg_node.ctx["run"]["seed"]) == st.mg_daily_seed(id, st.mg_day()), "semente do dia")
+		var ended: = await _mg_play_to_end(g, "pesca desafio")
+		await secs(1.5)
+		await shot("moldura_fim_desafio")
+		if ended and mg_result.get("win", false):
+			ok(st.mg_daily_won(id), "desafio vencido marcado")
+	await press("btn_end_exit")
+	ok(await wait_until(func() -> bool: return g.mg_shell == null, 5.0), "saiu")
+	# Parque: o botão Jogar do cartão começa a partida direto
+	await press("btn_hub")
+	ok(await wait_until(func() -> bool: return park() != null and bool(park().is_built) and not Flow.busy, 90.0), "parque carregou")
+	var p: = park()
+	if p == null:
+		return
+	p.open_card("bando")
+	await secs(0.4)
+	await press("btn_park_play")
+	ok(p.mg_shell != null and p.mg_node != null, "Parque: Jogar começou a partida direto")
+	if p.mg_node != null:
+		p.mg_node.quit()
+	ok(await wait_until(func() -> bool: return shown("mg_balcao"), 5.0), "Parque: desistir mostra o balcão")
+	await press("btn_balcao_exit")
+	ok(await wait_until(func() -> bool: return p.mg_shell == null, 5.0), "Parque: saiu da moldura")
+	ok(p.play("bando", "missoes") and shown("mis_0"), "Parque: play(id, \"missoes\")")
+	await press("btn_mis_back")
+	await press("btn_balcao_exit")
+	ok(p.play("bando", true) and (find("mg_shop_host") != null or shown("mg_shop")), "Parque: play(id, true) abre a loja")
+	p.mg_close()
+	await frames(3)
+
+
+# Só prints (rode em várias resoluções): balcão cheio, coleção, missões, fim.
+func sc_moldura_prints() -> void:
+	var g: = game()
+	var st: RefCounted = g.st
+	await secs(0.5)
+	var id: = "sobrevivente"
+	var m: Dictionary = st.mg_prog(id)["meta"]
+	m["pimenta_max"] = 3
+	m["pimenta_sel"] = 2
+	m["alm"] = {"0": 30, "1": 4, "4": 1, "6": 2}
+	m["best_run"] = {"score": 18450, "time": 412.0, "bosses": 2, "pimenta": 2}
+	st.mg_prog(id)["tickets"] = 37
+	st.mg_prog(id)["meta"]["up"] = {"up_bolso": 2}
+	ok(g.open_minigame(id, true, false, 0, "balcao"), "balcão")
+	await secs(0.8)
+	await shot("prints_balcao")
+	await press("btn_balcao_col")
+	await secs(0.3)
+	await shot("prints_colecao")
+	await press("btn_col_back")
+	await press("btn_balcao_missoes")
+	await secs(0.3)
+	await shot("prints_missoes")
+	await press("btn_mis_back")
+	var last: = {"pimenta": 2, "mult": 1.5, "daily": false, "time": 437.0, "bosses": 2, "tickets": 23, "record_run": true,
+		"col_new": ["praga_7", "praga_8"], "missions_done": [{"text": "Vença 1 partida", "reward": 3}, {"text": "Jogue 3 partidas", "reward": 3}],
+		"pimenta_open": 3, "daily_bonus": 0}
+	g.mg_shell.show_end({"win": true, "score": 19020}, {"moedas": 180, "milho": 12, "graos": 30}, last)
+	await secs(1.6)
+	ok(shown("end_card"), "cartão de fim")
+	await shot("prints_fim")
+	g.mg_shell.show_end({"win": false, "score": 3100}, {}, {"pimenta": 0, "time": 95.0, "bosses": 0, "tickets": 1})
+	await secs(1.6)
+	await shot("prints_fim_derrota")
+	g.mg_close()
+	await frames(3)

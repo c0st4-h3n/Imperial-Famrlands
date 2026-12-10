@@ -62,7 +62,11 @@ func _run() -> void:
 		"travel_far":
 			await sc_travel_far()
 		_:
-			ok(false, "cenário desconhecido: " + sc)
+			# cenário novo: basta criar func sc_<nome>() -> void no fim do arquivo
+			if has_method("sc_" + sc):
+				await call("sc_" + sc)
+			else:
+				ok(false, "cenário desconhecido: " + sc)
 	await finish()
 
 

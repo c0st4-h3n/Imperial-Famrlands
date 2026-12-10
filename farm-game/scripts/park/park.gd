@@ -50,27 +50,47 @@ var gondolas: Array = []
 var marker: Node3D
 var animals: Array = []
 var stalls: = {}
+var life: = {}
+var life_t: = 0.0
 
 
+# Câmera livre (como a da ilha): um dedo arrasta e anda pelo chão, dois dedos
+# giram/inclinam e fazem pinça, a roda do mouse aproxima. "goal_*" é para onde
+# a câmera desliza (voos até uma barraca); o arrasto mexe nos dois juntos.
 var yaw: = 0.0
-var pitch: = 0.66
-var dist: = 48.0
-var target: = Vector3(0, 2.0, -6.5)
+var pitch: = 0.74
+var dist: = 56.0
+var target: = Vector3(0, 1.0, -4.0)
 var goal_yaw: = 0.0
-var goal_pitch: = 0.66
-var goal_dist: = 46.0
-var goal_target: = Vector3(0, 2.0, -6.5)
-const DIST_MIN: = 14.0
-const DIST_MAX: = 56.0
-const PITCH_MIN: = 0.42
-const PITCH_MAX: = 1.12
+var goal_pitch: = 0.74
+var goal_dist: = 56.0
+var goal_target: = Vector3(0, 1.0, -4.0)
+var cam_vel: = Vector3.ZERO
+var cam_back: = {}
+const HOME_TARGET: = Vector3(0, 1.0, -4.0)
+const HOME_PITCH: = 0.74
+const HOME_DIST: = 56.0
+const DIST_MIN: = 9.0
+const DIST_MAX: = 62.0
+const PITCH_MIN: = 0.32
+const PITCH_MAX: = 1.3
+const BOUND: = 24.0
 const TAP_SLOP: = 14.0
+const TAP_TIME: = 0.45
+const ROT_SPEED: = 0.006
+const TILT_SPEED: = 0.004
 
 var touches: = {}
 var blocked: = {}
 var press_pos: = Vector2.ZERO
+var press_ms: = 0
 var moved: = false
+var multi: = false
+var caught: = false
 var pinch_d: = 0.0
+var pinch_a: = 0.0
+var pinch_c: = Vector2.ZERO
+var rmb: = false
 
 
 var ui: CanvasLayer
@@ -184,8 +204,8 @@ func _build() -> void :
 	await get_tree().process_frame
 	for i in ORDER.size():
 		var id: String = ORDER[i]
-		var a: = deg_to_rad(-150.0 + i * 30.0)
-		var pos: = Vector3(sin(a) * RING, 0, - cos(a) * RING)
+		# cada barraca numa vaga do anel, de frente para o caminho de pedra (e o centro)
+		var pos: = Props.at(Props.SLOTS[i], Props.STALL_R)
 		var front: = - Vector3(pos.x, 0, pos.z).normalized()
 		var s: = Props.stall(casters, flat, id, ACCENT[id], MGR.info(id)["name"])
 		s.position = pos
@@ -210,6 +230,7 @@ func _build() -> void :
 	gondolas = w["gondolas"]
 	marker = Props.marker(world)
 	marker.visible = false
+	life = Props.life(world, stalls)
 	_spawn_animals()
 	progress.emit(0.95)
 	await get_tree().process_frame
@@ -222,10 +243,11 @@ func _build() -> void :
 
 func _setup_env() -> void :
 	var sky_mat: = ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.3, 0.55, 0.98)
-	sky_mat.sky_horizon_color = Color(0.98, 0.85, 0.75)
-	sky_mat.ground_horizon_color = Color(0.98, 0.85, 0.75)
-	sky_mat.ground_bottom_color = Color(0.5, 0.7, 0.95)
+	# luz de fim de tarde: céu alaranjado no horizonte, sol baixo e quente
+	sky_mat.sky_top_color = Color(0.32, 0.48, 0.9)
+	sky_mat.sky_horizon_color = Color(1.0, 0.72, 0.52)
+	sky_mat.ground_horizon_color = Color(1.0, 0.72, 0.52)
+	sky_mat.ground_bottom_color = Color(0.45, 0.6, 0.85)
 	sky_mat.sky_curve = 0.12
 	var sky: = Sky.new()
 	sky.sky_material = sky_mat
@@ -233,8 +255,8 @@ func _setup_env() -> void :
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.7, 0.66, 0.95)
-	env.ambient_light_energy = 0.9
+	env.ambient_light_color = Color(0.78, 0.64, 0.8)
+	env.ambient_light_energy = 0.85
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.tonemap_white = 4.0
 	env.glow_enabled = true
@@ -248,9 +270,9 @@ func _setup_env() -> void :
 	we.environment = env
 	world.add_child(we)
 	sun = DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-52, 28, 0)
-	sun.light_color = Color(1.0, 0.94, 0.82)
-	sun.light_energy = 1.3
+	sun.rotation_degrees = Vector3(-30, -38, 0)
+	sun.light_color = Color(1.0, 0.8, 0.58)
+	sun.light_energy = 1.35
 	sun.shadow_enabled = true
 	sun.shadow_blur = 1.2
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
@@ -258,15 +280,16 @@ func _setup_env() -> void :
 	sun.shadow_bias = 0.05
 	world.add_child(sun)
 	cam = Camera3D.new()
-	cam.fov = 30.0
+	cam.fov = 38.0
 	cam.near = 1.0
 	cam.far = 220.0
 	world.add_child(cam)
 
 
 func _spawn_animals() -> void :
-	var kinds: = [["porco", D.ANIMALS], ["ovelha", D.ANIMALS], ["coelho", D.ANIMALS]]
-	var spots: = [Vector3(-3.5, 0, 1.5), Vector3(3.2, 0, 0.5), Vector3(-1.0, 0, -3.5), Vector3(2.0, 0, 3.5)]
+	# bichos passeando pelo anel de pedra e pelos caminhos até o chafariz
+	var kinds: = [["porco", D.ANIMALS], ["ovelha", D.ANIMALS], ["coelho", D.ANIMALS], ["peru", D.ANIMALS], ["cachorro", D.HELPERS]]
+	var starts: = [40.0, 130.0, 200.0, 290.0, 330.0]
 	for i in kinds.size():
 		var table: Dictionary = kinds[i][1]
 		var k: String = kinds[i][0]
@@ -274,9 +297,11 @@ func _spawn_animals() -> void :
 			continue
 		var b: Node3D = Beast.new()
 		b.look = table[k]["look"]
-		b.home = spots[i]
-		b.home_r = 3.0
-		b.position = spots[i]
+		var p0: = Props.at(starts[i], (Props.RING_R0 + Props.RING_R1) * 0.5)
+		b.home = p0
+		b.home_r = 2.0
+		b.nav = func(c: Node3D) -> Vector3: return Props.walk_point(c.rng, c.position)
+		b.position = p0
 		b.rotation.y = randf() * TAU
 		b.scale = Vector3.ONE * 1.15
 		b.bubble_scale = 1.6
@@ -290,11 +315,39 @@ func cam_dir() -> Vector3:
 	return Vector3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch))
 
 
+func cam_state() -> Dictionary:
+	return {"yaw": goal_yaw, "pitch": goal_pitch, "dist": goal_dist, "target": goal_target}
+
+
+func set_cam_goal(c: Dictionary) -> void:
+	goal_yaw = float(c["yaw"])
+	goal_pitch = float(c["pitch"])
+	goal_dist = float(c["dist"])
+	goal_target = c["target"]
+	cam_vel = Vector3.ZERO
+
+
+func _clamp_flat(p: Vector3) -> Vector3:
+	var f: = Vector2(p.x, p.z)
+	if f.length() > BOUND:
+		f = f.normalized() * BOUND
+	return Vector3(f.x, p.y, f.y)
+
+
 func _update_cam(d: float) -> void :
+	# inércia do arrasto: continua deslizando e freia suave
+	if touches.is_empty() and cam_vel.length() > 0.02:
+		goal_target += cam_vel * d
+		target += cam_vel * d
+		cam_vel = cam_vel.lerp(Vector3.ZERO, minf(1.0, d * 4.0))
+	var c: = _clamp_flat(goal_target)
+	if c != goal_target:
+		goal_target = c
+		cam_vel = Vector3.ZERO
 	var k: = 1.0 if d <= 0.0 else minf(1.0, d * 6.0)
 	yaw = lerp_angle(yaw, goal_yaw, k)
 	pitch = lerp(pitch, goal_pitch, k)
-	dist = lerp(dist, goal_dist, k)
+	dist = lerp(dist, goal_dist, minf(1.0, k * 1.4))
 	target = target.lerp(goal_target, k)
 	cam.position = target + cam_dir() * dist
 	cam.look_at(target, Vector3.UP)
@@ -311,9 +364,14 @@ func stall_screen(id: String) -> Vector2:
 func _plane_at(pos: Vector2, h: float) -> Vector3:
 	var o: = cam.project_ray_origin(pos)
 	var dir: = cam.project_ray_normal(pos)
-	if absf(dir.y) < 0.0001:
+	if absf(dir.y) < 0.0001 or (h - o.y) / dir.y < 0.0:
 		return Vector3.INF
 	return o + dir * ((h - o.y) / dir.y)
+
+
+func ground_at(pos: Vector2) -> Vector3:
+	var p: = _plane_at(pos, target.y)
+	return target if p == Vector3.INF else p
 
 
 
@@ -333,21 +391,23 @@ func stall_at(pos: Vector2) -> String:
 	return best
 
 
+# Voo até a frente da barraca (a barraca fica à esquerda, o cartão à direita).
 func focus(id: String) -> void :
 	var s: Dictionary = stalls[id]
 	var front: Vector3 = s["front"]
 	goal_yaw = atan2(front.x, front.z)
-	goal_pitch = 0.68
-	goal_dist = 16.0
+	goal_pitch = 0.5
+	goal_dist = 14.5
+	cam_vel = Vector3.ZERO
 	var right: = Vector3(cos(goal_yaw), 0, - sin(goal_yaw))
-
-	goal_target = s["pos"] + front * 0.8 + Vector3(0, 2.7, 0) + right * 3.2
+	goal_target = s["pos"] + front * 1.2 + Vector3(0, 2.4, 0) + right * 3.4
 
 
 func overview() -> void :
-	goal_pitch = 0.66
-	goal_dist = 46.0
-	goal_target = Vector3(0, 2.0, -6.5)
+	goal_pitch = HOME_PITCH
+	goal_dist = HOME_DIST
+	goal_target = HOME_TARGET
+	cam_vel = Vector3.ZERO
 
 
 
@@ -362,6 +422,46 @@ func _hit(c: Control, pos: Vector2) -> bool:
 	return false
 
 
+func _pan(from: Vector2, to: Vector2, d: float) -> void :
+	# o ponto do chão debaixo do dedo acompanha o dedo
+	var delta: = ground_at(from) - ground_at(to)
+	delta.y = 0.0
+	if delta.length() > 6.0:
+		delta = delta.normalized() * 6.0
+	goal_target = _clamp_flat(goal_target + delta)
+	target = _clamp_flat(target + delta)
+	cam_vel = cam_vel.lerp(delta / maxf(d, 0.001), 0.5)
+	if cam_vel.length() > 60.0:
+		cam_vel = cam_vel.normalized() * 60.0
+	_update_cam(0.0)
+
+
+func zoom(factor: float) -> void :
+	goal_dist = clampf(goal_dist * factor, DIST_MIN, DIST_MAX)
+
+
+func turn(dyaw: float, dpitch: float) -> void :
+	goal_yaw = wrapf(goal_yaw + dyaw, - PI, PI)
+	goal_pitch = clampf(goal_pitch + dpitch, PITCH_MIN, PITCH_MAX)
+	yaw = goal_yaw
+	pitch = goal_pitch
+	_update_cam(0.0)
+
+
+func _two() -> Array:
+	var ps: = touches.values()
+	return [ps[0], ps[1]] if ps.size() >= 2 else []
+
+
+func _start_two() -> void :
+	var t2: = _two()
+	if t2.is_empty():
+		return
+	pinch_d = (t2[0] as Vector2).distance_to(t2[1])
+	pinch_a = ((t2[1] as Vector2) - (t2[0] as Vector2)).angle()
+	pinch_c = (t2[0] + t2[1]) * 0.5
+
+
 func _unhandled_input(ev: InputEvent) -> void :
 	if not is_built or mg_node != null or mg_shell != null or Flow.busy:
 		return
@@ -373,10 +473,16 @@ func _unhandled_input(ev: InputEvent) -> void :
 			touches[ev.index] = ev.position
 			if touches.size() == 1:
 				press_pos = ev.position
+				press_ms = Time.get_ticks_msec()
 				moved = false
+				multi = false
+				# tocar enquanto a câmera desliza só segura a câmera (não abre barraca)
+				caught = cam_vel.length() > 3.0
+				cam_vel = Vector3.ZERO
 			else:
 				moved = true
-				pinch_d = _pinch()
+				multi = true
+				_start_two()
 		else:
 			if blocked.has(ev.index):
 				blocked.erase(ev.index)
@@ -384,38 +490,49 @@ func _unhandled_input(ev: InputEvent) -> void :
 			if not touches.has(ev.index):
 				return
 			touches.erase(ev.index)
-			if touches.is_empty() and not moved:
-				tap(ev.position)
+			if touches.size() == 1:
+				# sobrou um dedo depois da pinça: não sai deslizando
+				cam_vel = Vector3.ZERO
+			if touches.is_empty():
+				var quick: = Time.get_ticks_msec() - press_ms <= int(TAP_TIME * 1000.0)
+				if not moved and not multi and not caught and quick:
+					tap(ev.position)
+				if multi:
+					cam_vel = Vector3.ZERO
 	elif ev is InputEventScreenDrag and touches.has(ev.index):
 		var prev: Vector2 = touches[ev.index]
 		touches[ev.index] = ev.position
 		if touches.size() == 1:
 			if not moved and ev.position.distance_to(press_pos) > TAP_SLOP:
 				moved = true
-			if moved:
-				var dlt: Vector2 = ev.position - prev
-				goal_yaw = wrapf(goal_yaw - dlt.x * 0.006, - PI, PI)
-				goal_pitch = clampf(goal_pitch + dlt.y * 0.004, PITCH_MIN, PITCH_MAX)
-				yaw = goal_yaw
-				pitch = goal_pitch
+			if moved and not multi:
+				_pan(prev, ev.position, maxf(get_process_delta_time(), 1.0 / 120.0))
 		elif touches.size() == 2:
-			var nd: = _pinch()
+			var t2: = _two()
+			var nd: = (t2[0] as Vector2).distance_to(t2[1])
+			var na: float = ((t2[1] as Vector2) - (t2[0] as Vector2)).angle()
+			var nc: Vector2 = (t2[0] + t2[1]) * 0.5
 			if pinch_d > 1.0 and nd > 1.0:
 				goal_dist = clampf(goal_dist * pinch_d / nd, DIST_MIN, DIST_MAX)
 				dist = goal_dist
+			# girar (ângulo entre os dedos) e inclinar (os dois dedos sobem/descem juntos)
+			turn(wrapf(na - pinch_a, - PI, PI), (nc.y - pinch_c.y) * TILT_SPEED)
 			pinch_d = nd
+			pinch_a = na
+			pinch_c = nc
+	elif ev is InputEventMouseButton and ev.button_index == MOUSE_BUTTON_RIGHT:
+		rmb = ev.pressed
+	elif ev is InputEventMouseMotion and rmb:
+		turn(- ev.relative.x * ROT_SPEED, ev.relative.y * TILT_SPEED)
 	elif ev is InputEventMouseButton and ev.pressed:
 		if ev.button_index == MOUSE_BUTTON_WHEEL_UP:
-			goal_dist = clampf(goal_dist * 0.9, DIST_MIN, DIST_MAX)
+			zoom(0.9)
 		elif ev.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			goal_dist = clampf(goal_dist * 1.1, DIST_MIN, DIST_MAX)
+			zoom(1.1)
 	elif ev is InputEventMagnifyGesture:
-		goal_dist = clampf(goal_dist / ev.factor, DIST_MIN, DIST_MAX)
-
-
-func _pinch() -> float:
-	var ps: = touches.values()
-	return (ps[0] as Vector2).distance_to(ps[1]) if ps.size() >= 2 else 0.0
+		zoom(1.0 / ev.factor)
+	elif ev is InputEventPanGesture:
+		turn(- ev.delta.x * 0.05, ev.delta.y * 0.03)
 
 
 func tap(pos: Vector2) -> void :
@@ -452,6 +569,9 @@ func _process(d: float) -> void :
 	if wheel:
 		wheel.rotation.z += d * 0.25
 		Props.place_gondolas(wheel, gondolas)
+	if not life.is_empty():
+		life_t += d
+		Props.animate(life, life_t)
 	if marker.visible:
 		marker.position.y = 6.5 + absf(sin(Time.get_ticks_msec() * 0.005)) * 0.5
 		marker.rotation.y += d * 2.0
@@ -501,7 +621,7 @@ func _build_ui() -> void :
 	energy_lbl.name = "park_energy"
 	energy_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	ep.add_child(energy_lbl)
-	var hint: = Ui.label("Toque numa barraca para ver o jogo  ·  arraste para girar  ·  pinça para zoom", 17, Color(1, 1, 1), 800)
+	var hint: = Ui.label("Toque numa barraca para ver o jogo  ·  arraste para passear  ·  dois dedos giram  ·  pinça aproxima", 17, Color(1, 1, 1), 800)
 	hint.name = "park_hint"
 	hint.add_theme_color_override("font_outline_color", Ui.INK)
 	hint.add_theme_constant_override("outline_size", 7)
@@ -608,19 +728,55 @@ func _build_card() -> void :
 	play_btn.name = "btn_park_play"
 	play_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	play_btn.custom_minimum_size = Vector2(0, 62)
-	play_btn.pressed.connect( func() -> void : play(sel))
+	play_btn.pressed.connect( func() -> void : _open_view(sel, "play"))
 	btns.add_child(play_btn)
-	shop_btn = Ui.button("Loja", Ui.GOLD.darkened(0.1), 22)
+	var dsf: = Ui.button("Desafio do dia", Ui.RED.lightened(0.05), 20)
+	dsf.name = "btn_park_desafio"
+	dsf.custom_minimum_size = Vector2(176, 62)
+	dsf.pressed.connect( func() -> void : _open_view(sel, "desafio"))
+	btns.add_child(dsf)
+	# segunda fileira: Loja, Coleção, Missões e Fechar
+	var row2: = HBoxContainer.new()
+	row2.add_theme_constant_override("separation", 8)
+	v.add_child(row2)
+	shop_btn = Ui.button("Loja", Ui.GOLD.darkened(0.1), 20)
 	shop_btn.name = "btn_park_shop"
-	shop_btn.custom_minimum_size = Vector2(110, 62)
-
-	shop_btn.pressed.connect( func() -> void : play(sel, true))
-	btns.add_child(shop_btn)
-	var x: = Ui.button("Fechar", Ui.RED, 22)
+	shop_btn.pressed.connect( func() -> void : _open_view(sel, "shop"))
+	for spec: Array in [[shop_btn, ""], [null, "colecao"], [null, "missoes"]]:
+		var bt: Button = spec[0]
+		if bt == null:
+			var view: String = spec[1]
+			bt = Ui.button("Coleção" if view == "colecao" else "Missões", Ui.BLUE if view == "colecao" else Color(0.55, 0.4, 0.8), 20)
+			bt.name = "btn_park_" + view
+			bt.pressed.connect( func() -> void : _open_view(sel, view))
+		bt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		bt.custom_minimum_size = Vector2(0, 52)
+		row2.add_child(bt)
+	var x: = Ui.button("Fechar", Ui.RED, 20)
 	x.name = "btn_park_close"
-	x.custom_minimum_size = Vector2(120, 62)
+	x.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	x.custom_minimum_size = Vector2(0, 52)
 	x.pressed.connect(close_card)
-	btns.add_child(x)
+	row2.add_child(x)
+
+
+# Abre uma tela do jogo da barraca pela moldura: park.play(id, view), com view =
+# "play" | "shop" | "colecao" | "missoes" | "desafio". Enquanto a moldura antiga
+# (play(id, shop := false)) estiver neste branch, traduz para o booleano.
+func _open_view(id: String, view: String) -> bool:
+	if id == "":
+		return false
+	if _play_wants_bool():
+		return bool(call("play", id, view == "shop"))
+	return bool(call("play", id, view))
+
+
+func _play_wants_bool() -> bool:
+	for m: Dictionary in get_method_list():
+		if m["name"] == "play":
+			var args: Array = m.get("args", [])
+			return args.size() >= 2 and int(args[1].get("type", TYPE_NIL)) == TYPE_BOOL
+	return false
 
 
 func _pill(parent: Control, nm: String, bg: Color) -> Label:
@@ -688,6 +844,9 @@ func open_card(id: String) -> void :
 	if not stalls.has(id):
 		return
 	var again: = card.visible and sel == id
+	if not card.visible:
+		# lembra de onde o jogador saiu para devolver a câmera ao fechar
+		cam_back = cam_state()
 	sel = id
 	focus(id)
 	marker.visible = true
@@ -724,7 +883,11 @@ func close_card() -> void :
 	preview_mg = null
 	preview_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	sel = ""
-	overview()
+	if cam_back.is_empty():
+		overview()
+	else:
+		set_cam_goal(cam_back)
+		cam_back = {}
 
 
 func _start_preview(id: String) -> void :

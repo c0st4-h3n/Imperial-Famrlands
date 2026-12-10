@@ -1,0 +1,794 @@
+extends Node
+
+# Testes de lógica (headless): economia do estado, saves, registro de minigames.
+# Rodar: tools/t.sh unit
+
+const State = preload("res://scripts/game/state.gd")
+const D = preload("res://scripts/game/data.gd")
+const MG = preload("res://scripts/minigames/registry.gd")
+const Shell = preload("res://scripts/minigames/shell.gd")
+const Park = preload("res://scripts/park/park.gd")
+
+const T0: = 1000000.0
+
+var passed: = 0
+var failed: = 0
+var cur: = ""
+
+
+func _ready() -> void:
+	var only: = OS.get_environment("FARM_UNIT")
+	var names: Array = []
+	for m: Dictionary in get_method_list():
+		var n: String = m["name"]
+		if n.begins_with("test_") and (only == "" or n.contains(only)):
+			names.append(n)
+	names.sort()
+	for n: String in names:
+		cur = n
+		var before: = failed
+		call(n)
+		print(("  ok   " if failed == before else "  FALHOU ") + n)
+	print("UNIT: %d passaram, %d falharam" % [passed, failed])
+	get_tree().quit(1 if failed > 0 else 0)
+
+
+func ok(cond: bool, msg: String) -> void:
+	if cond:
+		passed += 1
+	else:
+		failed += 1
+		printerr("    [%s] falhou: %s" % [cur, msg])
+
+
+func eq(a: Variant, b: Variant, msg: String) -> void:
+	ok(typeof(a) == typeof(b) and a == b or (a is int or a is float) and (b is int or b is float) and is_equal_approx(float(a), float(b)), "%s (obtido %s, esperado %s)" % [msg, str(a).left(160), str(b).left(160)])
+
+
+# Igualdade "de save": int == float de mesmo valor (o JSON vira tudo float) e
+# chave ausente == contêiner vazio. Devolve o caminho da 1ª diferença ou "".
+func diff(a: Variant, b: Variant, path: = "") -> String:
+	if (a is int or a is float) and (b is int or b is float):
+		return "" if is_equal_approx(float(a), float(b)) else path
+	if typeof(a) != typeof(b):
+		return path + " (tipos)"
+	if a is Dictionary:
+		for k: Variant in (a as Dictionary).keys() + (b as Dictionary).keys():
+			var va: Variant = a.get(k, {} if b.get(k) is Dictionary else [] if b.get(k) is Array else null)
+			var vb: Variant = b.get(k, {} if a.get(k) is Dictionary else [] if a.get(k) is Array else null)
+			var r: = diff(va, vb, path + "/" + str(k))
+			if r != "":
+				return r
+		return ""
+	if a is Array:
+		if a.size() != b.size():
+			return path + " (tamanho)"
+		for i in a.size():
+			var r: = diff(a[i], b[i], path + "/" + str(i))
+			if r != "":
+				return r
+		return ""
+	return "" if a == b else path
+
+
+func fresh() -> RefCounted:
+	var s: RefCounted = State.new()
+	s.new_game(T0)
+	s.tutorial = 99
+	return s
+
+
+func free_spot(s: RefCounted, kind: String) -> Vector2i:
+	var cells: Array = s.land.keys()
+	cells.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		return Vector2(a - Vector2i(16, 16)).length() < Vector2(b - Vector2i(16, 16)).length())
+	for c: Vector2i in cells:
+		if s.can_place(kind, c.x, c.y, 0):
+			return c
+	return Vector2i(-999, -999)
+
+
+func rich(s: RefCounted, big: = false) -> void:
+	if big:
+		s.sandbox = true
+		s.tick(s.now)
+		return
+	for k: String in D.RES:
+		s.res[k] = 0
+	s.res["moedas"] = 100000
+	for k: String in ["madeira", "pedra", "graos", "milho"]:
+		s.res[k] = 90
+
+
+func build(s: RefCounted, kind: String) -> int:
+	var c: = free_spot(s, kind)
+	var err: String = s.buy(kind, c.x, c.y, 0)
+	ok(err == "", "buy(%s) -> '%s'" % [kind, err])
+	if err != "":
+		return 0
+	var id: int = s.next_id - 1
+	s.tick(s.now + float(D.ITEMS[kind].get("time", 0)) * 2.0 + 1.0)
+	return id
+
+
+func first_of(s: RefCounted, kind: String) -> int:
+	for id: int in s.items:
+		if s.items[id]["kind"] == kind:
+			return id
+	return 0
+
+
+# ---------------------------------------------------------------- novo jogo
+
+func test_new_game() -> void:
+	var s: = fresh()
+	for k: String in D.START:
+		eq(s.res[k], D.START[k], "recurso inicial " + k)
+	ok(not s.palace().is_empty(), "palácio existe")
+	eq(s.count("cabana"), 2, "duas cabanas iniciais")
+	eq(s.builders_total(), 2, "dois castores")
+	eq(s.builders_busy(), 0, "castores livres")
+	eq(s.decrees.size(), 3, "três decretos")
+	eq(s.mg_energy, D.MG_ENERGY_MAX, "energia cheia")
+	eq(s.island, "central", "começa na ilha central")
+	eq(s.palace_level(), 1, "palácio nível 1")
+	eq(s.era(), 1, "era 1")
+	var obs: = 0
+	for it: Dictionary in s.items.values():
+		if D.ITEMS[it["kind"]]["cat"] == "obs":
+			obs += 1
+	ok(obs > 0 and obs <= 30, "obstáculos espalhados (%d)" % obs)
+	var s2: = fresh()
+	eq(JSON.stringify(s2.to_dict()), JSON.stringify(s.to_dict()), "new_game determinístico para a mesma semente")
+
+
+func test_land_regions() -> void:
+	var s: = fresh()
+	eq(s.region_count(), 1 + D.RING1 + D.RING2, "contagem de regiões")
+	ok(s.land.size() > 0 and s.land.size() < s.all_land.size(), "só a região 0 aberta")
+	eq(s.open_region(0), "invalido", "região 0 já aberta")
+	eq(s.open_region(99), "invalido", "região inexistente")
+	var far: = 1 + D.RING1
+	eq(s.open_region(far), "longe", "anel externo não alcançável")
+	var c0: Dictionary = s.region_cost()
+	eq(c0["moedas"], D.REGION_BASE["moedas"], "custo base da faixa")
+	rich(s)
+	var before: int = s.land.size()
+	var err: String = s.open_region(1)
+	eq(err, "", "abrir faixa 1")
+	ok(s.land.size() > before, "terreno cresceu")
+	var c1: Dictionary = s.region_cost()
+	eq(c1["moedas"], D.REGION_BASE["moedas"] + D.REGION_STEP["moedas"], "custo sobe por faixa")
+	eq(c1["pedra"], D.REGION_STEP["pedra"], "pedra entra no custo")
+
+
+# ---------------------------------------------------------------- recursos
+
+func test_resources_and_caps() -> void:
+	var s: = fresh()
+	eq(s.cap("moedas"), 9999999, "moedas sem teto")
+	eq(s.cap("graos"), D.BASE_CAP, "teto sem silo")
+	eq(s.add_res("graos", 1000), D.BASE_CAP - D.START["graos"], "add_res respeita teto")
+	eq(s.res["graos"], D.BASE_CAP, "grãos no teto")
+	eq(s.add_res("graos", -1000), -D.BASE_CAP, "add_res não fica negativo")
+	eq(s.res["graos"], 0, "grãos zerados")
+	ok(s.can_afford({"moedas": 150}), "pode pagar 150")
+	ok(not s.can_afford({"moedas": 151}), "não pode 151")
+	eq(s.missing({"madeira": 1, "moedas": 99999}), "moedas", "missing aponta o que falta")
+	s.pay({"moedas": 50})
+	eq(s.res["moedas"], 100, "pay desconta")
+	s.sandbox = true
+	eq(s.cap("graos"), 9999, "sandbox: teto 9999")
+	s.tick(s.now + 1.0)
+	eq(s.res["moedas"], 99999, "sandbox enche moedas")
+	eq(s.res["pedra"], 2000, "sandbox enche estoque")
+
+
+func test_silo_raises_cap() -> void:
+	var s: = fresh()
+	rich(s)
+	build(s, "silo")
+	eq(s.cap("graos"), D.BASE_CAP + D.CAP_PER_STORE, "silo aumenta teto de grãos")
+	eq(s.cap("madeira"), D.BASE_CAP, "silo não muda celeiro")
+
+
+func test_prices() -> void:
+	var s: = fresh()
+	eq(s.price_of("graos"), D.PRICE["graos"], "preço tabelado")
+	eq(s.price_of("nada_disso"), 0, "preço desconhecido = 0")
+	for rid: String in D.RECIPES:
+		ok(s.price_of(rid) > 0, "receita %s tem preço" % rid)
+	ok(s.price_of("farinha") > s.price_of("graos"), "farinha vale mais que grãos")
+	eq(s.buy_price("madeira"), D.PRICE["madeira"] * D.BUY_MARKUP, "preço de compra com ágio")
+	var rf: Dictionary = s.refund_of("galinheiro")
+	eq(rf["madeira"], int(D.ITEMS["galinheiro"]["cost"]["madeira"] * D.REFUND), "reembolso é metade")
+
+
+# ---------------------------------------------------------------- construção
+
+func test_buy_and_build() -> void:
+	var s: = fresh()
+	eq(s.buy("palacio", 0, 0, 0), "invalido", "palácio não se compra")
+	eq(s.buy("obs_pedra", 0, 0, 0), "invalido", "obstáculo não se compra")
+	var c: = free_spot(s, "canteiro")
+	var mad: int = s.res["madeira"]
+	eq(s.buy("canteiro", c.x, c.y, 0), "", "compra canteiro")
+	eq(s.buy("canteiro", c.x, c.y, 0), "ocupado", "mesma célula ocupada")
+	eq(s.res["madeira"], mad - D.ITEMS["canteiro"]["cost"]["madeira"], "custo pago")
+	var id: int = s.next_id - 1
+	eq(s.items[id]["job"], "build", "em obra")
+	eq(s.builders_busy(), 1, "um castor ocupado")
+	eq(s.count_built("canteiro"), 0, "obra não conta como construída")
+	s.tick(s.now + 100.0)
+	eq(s.items[id]["job"], "", "obra concluída")
+	eq(s.counters["built"], 1, "contador built")
+	eq(s.builders_busy(), 0, "castor livre")
+
+
+func test_builders_and_limits() -> void:
+	var s: = fresh()
+	rich(s, true)
+	var a: = free_spot(s, "galinheiro")
+	eq(s.buy("galinheiro", a.x, a.y, 0), "", "1ª obra")
+	var b: = free_spot(s, "silo")
+	eq(s.buy("silo", b.x, b.y, 0), "", "2ª obra")
+	var c: = free_spot(s, "banca")
+	eq(s.buy("banca", c.x, c.y, 0), "castores", "sem castor livre")
+	s.tick(s.now + 1000.0)
+	c = free_spot(s, "banca")
+	eq(s.buy("banca", c.x, c.y, 0), "", "banca depois das obras")
+	s.tick(s.now + 1000.0)
+	var d: = free_spot(s, "banca")
+	eq(s.buy("banca", d.x, d.y, 0), "limite", "limite de uma banca")
+	eq(s.limit("canteiro"), D.ITEMS["canteiro"]["limit"][0], "limite por nível do palácio")
+
+
+func test_move_demolish_stash() -> void:
+	var s: = fresh()
+	rich(s)
+	var id: = build(s, "galinheiro")
+	var it: Dictionary = s.items[id]
+	var dest: = free_spot(s, "galinheiro")
+	eq(s.move(id, dest.x, dest.y, 1), "", "mover")
+	eq(s.item_at(dest), id, "grade atualizada")
+	var obs: = 0
+	for oid: int in s.items:
+		if D.ITEMS[s.items[oid]["kind"]]["cat"] == "obs":
+			obs = oid
+	eq(s.move(obs, dest.x, dest.y, 0), "invalido", "obstáculo não se move")
+	var mad: int = s.res["madeira"]
+	eq(s.demolish(id), "", "demolir")
+	ok(not s.items.has(id), "item removido")
+	eq(s.res["madeira"], mad + int(D.ITEMS["galinheiro"]["cost"]["madeira"] * D.REFUND), "reembolso na demolição")
+	eq(s.demolish(first_of(s, "cabana")), "invalido", "cabana não se demole")
+	var p: = free_spot(s, "flores")
+	eq(s.buy("flores", p.x, p.y, 0), "", "decoração")
+	var fid: int = s.next_id - 1
+	eq(s.counters["decor"], 1, "contador decor")
+	eq(s.stash_item(fid), "", "guardar decoração")
+	eq(s.stash.get("flores", 0), 1, "no baú")
+	var moedas: int = s.res["moedas"]
+	eq(s.buy("flores", p.x, p.y, 0), "", "recolocar do baú")
+	eq(s.res["moedas"], moedas, "do baú é grátis")
+	eq(s.stash["flores"], 0, "baú esvaziou")
+
+
+func test_clear_obstacle() -> void:
+	var s: = fresh()
+	s.res["moedas"] = 1000
+	var id: = 0
+	for oid: int in s.items:
+		if s.items[oid]["kind"] == "obs_tronco":
+			id = oid
+	if id == 0:
+		var c: = free_spot(s, "obs_tronco")
+		id = s._add("obs_tronco", c.x, c.y, 0)["id"]
+	var mad: int = s.res["madeira"]
+	eq(s.clear(id), "", "limpar tronco")
+	eq(s.clear(id), "invalido", "já em limpeza")
+	s.tick(s.now + 60.0)
+	ok(not s.items.has(id), "tronco removido")
+	eq(s.res["madeira"], mad + D.ITEMS["obs_tronco"]["yield"]["madeira"], "rendeu madeira")
+	eq(s.counters["clear"], 1, "contador clear")
+
+
+func test_palace_upgrade() -> void:
+	var s: = fresh()
+	eq(s.upgrade_palace(), "falta_madeira", "sem recursos")
+	# o custo (120 de madeira) passa do teto sem celeiro (100): usa o modo sandbox
+	s.sandbox = true
+	s.tick(s.now)
+	eq(s.upgrade_palace(), "", "evoluir palácio")
+	eq(s.palace()["job"], "upgrade", "palácio em obra")
+	s.tick(s.now + float(D.PALACE[1]["time"]) + 1.0)
+	eq(s.palace_level(), 2, "palácio nível 2")
+	s.palace()["level"] = D.PALACE.size()
+	eq(s.upgrade_palace(), "maximo", "nível máximo")
+	eq(s.era(), D.ERAS.size(), "última era")
+
+
+# ---------------------------------------------------------------- produção
+
+func test_crops() -> void:
+	var s: = fresh()
+	var id: = build(s, "canteiro")
+	eq(s.plant(id, "abacaxi_inexistente"), "invalido", "cultura inválida")
+	eq(s.plant(id, "repolho"), "bloqueado", "repolho exige nível 2")
+	var m: int = s.res["moedas"]
+	eq(s.plant(id, "cenoura"), "", "plantar cenoura")
+	eq(s.res["moedas"], m - D.CROPS["cenoura"]["seed"], "semente paga")
+	eq(s.plant(id, "trigo"), "invalido", "canteiro ocupado")
+	eq(s.crop_stage(s.items[id]), 0, "broto")
+	eq(s.harvest(id), "verde", "ainda verde")
+	s.tick(s.now + D.CROPS["cenoura"]["t"] * 0.5)
+	eq(s.crop_stage(s.items[id]), 1, "crescendo")
+	s.tick(s.now + D.CROPS["cenoura"]["t"])
+	eq(s.crop_stage(s.items[id]), 2, "maduro")
+	var g: int = s.res["graos"]
+	eq(s.harvest(id), "", "colher")
+	eq(s.res["graos"], g + D.CROPS["cenoura"]["out"]["graos"], "grãos colhidos")
+	eq(s.items[id]["crop"], "", "canteiro livre")
+	eq(s.counters["harvest"], 1, "contador harvest")
+	eq(s.plant(id, "trigo"), "", "replantar")
+	eq(s.uproot(id), "", "arrancar")
+	eq(s.items[id]["crop"], "", "arrancado")
+
+
+func test_animals() -> void:
+	var s: = fresh()
+	eq(s.buy_animal("galinha"), "sem_casa", "sem galinheiro")
+	rich(s)
+	var home: = build(s, "galinheiro")
+	eq(s.buy_animal("galinha"), "", "comprar galinha")
+	eq(s.animals_in(home).size(), 1, "galinha em casa")
+	var a: Dictionary = s.animals[0]
+	eq(s.animal_state(a), "fome", "com fome")
+	eq(s.collect(home), "nada", "nada para coletar")
+	var milho: int = s.res["milho"]
+	eq(s.feed(home), "", "alimentar")
+	eq(s.res["milho"], milho - 1, "milho gasto")
+	eq(s.animal_state(a), "produzindo", "produzindo")
+	s.tick(s.now + D.ANIMALS["galinha"]["t"] + 1.0)
+	eq(s.animal_state(a), "pronto", "pronto")
+	eq(s.collect(home), "", "coletar")
+	eq(s.res["ovos"], 1, "um ovo")
+	s.res["graos"] = 100
+	for i in 2:
+		eq(s.buy_animal("galinha"), "", "mais galinhas")
+	eq(s.buy_animal("galinha"), "sem_casa", "galinheiro lotado (cap 3)")
+
+
+func test_market() -> void:
+	var s: = fresh()
+	eq(s.sell("graos", 10), "sem_banca", "sem banca")
+	build(s, "banca")
+	var m: int = s.res["moedas"]
+	eq(s.sell("graos", 10), "", "vender grãos")
+	eq(s.res["moedas"], m + 10 * s.price_of("graos"), "moedas recebidas")
+	eq(s.sell("graos", 100000), "falta_graos", "sem grãos suficientes")
+	eq(s.sell("graos", 0), "invalido", "quantidade zero")
+	eq(s.buy_res("graos", 1), "invalido", "grãos não se compram")
+	s.res["moedas"] = 10000
+	s.res["madeira"] = 0
+	eq(s.buy_res("madeira", 5), "", "comprar madeira")
+	eq(s.res["madeira"], 5, "madeira comprada")
+	eq(s.res["moedas"], 10000 - 5 * s.buy_price("madeira"), "moedas pagas")
+	eq(s.buy_res("madeira", 500), "cheio", "sem espaço")
+
+
+func test_workshop_craft() -> void:
+	var s: = fresh()
+	rich(s)
+	var id: = build(s, "moinho")
+	var rid: String = s.recipes_of("moinho")[0]
+	ok(s.is_workshop("moinho"), "moinho é oficina")
+	ok(not s.is_workshop("silo"), "silo não é oficina")
+	for k: String in D.RECIPES[rid]["in"]:
+		s.res[k] = 90
+	eq(s.craft(id, rid), "", "produzir " + rid)
+	eq(s.take(id), "nada", "nada pronto")
+	s.tick(s.now + s.craft_time(s.items[id], rid) + 1.0)
+	eq(s.items[id]["shelf"].size(), 1, "na prateleira")
+	eq(s.take(id), "", "retirar")
+	eq(s.res[rid], D.RECIPES[rid]["out"], "produto no estoque")
+	var full: = 0
+	while s.craft(id, rid) == "":
+		full += 1
+	eq(full, s.slots_of(s.items[id]), "fila enche nos slots")
+
+
+func test_decrees() -> void:
+	var s: = fresh()
+	var d: Dictionary = s.decrees[0]
+	ok(not s.decree_text(d).is_empty(), "texto do decreto")
+	eq(s.claim(7), "invalido", "índice inválido")
+	var tpl: Dictionary = D.DECREES[d["tpl"]]
+	if tpl["type"] == "deliver":
+		s.res[tpl["item"]] = 0
+	else:
+		s.counters[tpl["key"]] = d["base"]
+	eq(s.claim(0), "incompleto", "decreto incompleto")
+	if tpl["type"] == "deliver":
+		s.res[tpl["item"]] = d["need"]
+	else:
+		s.counters[tpl["key"]] = d["base"] + d["need"]
+	ok(s.decree_done(d), "decreto cumprido")
+	s.res["moedas"] = 0
+	eq(s.claim(0), "", "resgatar")
+	eq(s.res["moedas"], int(d["reward"].get("moedas", 0)), "recompensa paga")
+	eq(s.counters["decrees"], 1, "contador decrees")
+	eq(s.decrees.size(), 3, "novo decreto gerado")
+
+
+func test_helpers() -> void:
+	var s: = fresh()
+	eq(s.buy_helper("xyz"), "invalido", "ajudante inválido")
+	eq(s.buy_helper("cachorro"), "bloqueado", "exige palácio 2")
+	s.palace()["level"] = 2
+	s.res["moedas"] = 1000
+	s.res["ovos"] = 10
+	eq(s.buy_helper("cachorro"), "", "comprar cachorro")
+	eq(s.buy_helper("cachorro"), "limite", "só um")
+	ok(is_equal_approx(s.bonus_mul("animal_speed"), 0.8), "bônus multiplicativo")
+
+
+# ---------------------------------------------------------------- tempo / offline
+
+func test_tick_spawn_and_offline() -> void:
+	var s: = fresh()
+	var n0: int = s.items.size()
+	s.tick(s.now + D.SPAWN_EVERY * 3.0 + 1.0)
+	ok(s.items.size() >= n0, "obstáculos podem surgir")
+	var c: = free_spot(s, "canteiro")
+	s.buy("canteiro", c.x, c.y, 0)
+	var r: Dictionary = s.offline_report(s.now + 3600.0)
+	eq(r["away"], 3600.0, "tempo fora")
+	eq(r["obras"], 1, "uma obra terminou fora")
+
+
+# ---------------------------------------------------------------- energia do festival
+
+func test_energy_max() -> void:
+	var s: = fresh()
+	eq(s.mg_energy_max(), 5, "energia máx = 5 sem barraca")
+	var c: = free_spot(s, "festival")
+	eq(s.buy("festival", c.x, c.y, 0), "", "comprar barraca")
+	eq(s.mg_energy_max(), 5, "barraca em obra não conta")
+	s.tick(s.now + 100.0)
+	eq(s.festivals_built(), 1, "uma barraca")
+	eq(s.mg_energy_max(), 5 + 1, "energia máx = 5 + 1")
+	s.islands["pantano"] = {"items": [{"kind": "festival", "job": ""}, {"kind": "festival", "job": "build"}]}
+	s._fest_other = -1
+	eq(s.mg_energy_max(), 5 + 2, "barraca de outra ilha conta, em obra não")
+	eq(D.MG_ENERGY_MAX, 5, "constante base")
+	eq(D.MG_FESTIVAL_BONUS, 1, "bônus por barraca")
+
+
+func test_energy_regen_and_start() -> void:
+	var s: = fresh()
+	var info: = {"cost": {"energia": 1}}
+	eq(s.mg_can(info), "sem_festival", "sem barraca na central")
+	eq(s.mg_can(info, true), "", "open_all ignora barraca")
+	eq(s.mg_can({"level": 3}, false), "sem_festival", "barraca vem antes do nível")
+	build(s, "festival")
+	eq(s.mg_can({"level": 3}), "bloqueado", "nível do palácio")
+	eq(s.mg_can({"island": "pantano"}), "outra_ilha", "outra ilha")
+	eq(s.mg_start("dado", info), "", "iniciar")
+	eq(s.mg_energy, 4, "energia 5 - 1 (máx 6, começa em 5)")
+	eq(s.mg_stats["dado"]["plays"], 1, "plays")
+	s.mg_energy = 0
+	eq(s.mg_can(info), "sem_energia", "sem energia")
+	eq(s.mg_can({"cost": {"moedas": 999999}}), "falta_moedas", "custo em moedas")
+	s.mg_energy_at = s.now
+	s.tick(s.now + D.MG_ENERGY_EVERY * 2.0 + 5.0)
+	eq(s.mg_energy, 2, "regenera 1 a cada 15 min")
+	ok(s.mg_energy_left() > 0.0 and s.mg_energy_left() <= D.MG_ENERGY_EVERY, "tempo até a próxima")
+	s.tick(s.now + D.MG_ENERGY_EVERY * 100.0)
+	eq(s.mg_energy, s.mg_energy_max(), "não passa do máximo")
+	eq(s.mg_energy_left(), 0.0, "cheia: nada a esperar")
+
+
+# ---------------------------------------------------------------- progresso de minigame
+
+func test_mg_finish_rewards() -> void:
+	var s: = fresh()
+	s.res["moedas"] = 0
+	var got: Dictionary = s.mg_finish("dado", {"win": true, "score": 50, "rewards": {"moedas": 30, "inexistente": 5}})
+	eq(got, {"moedas": 30}, "só recursos válidos")
+	eq(s.res["moedas"], 30, "moedas somadas")
+	eq(s.mg_stats["dado"]["wins"], 1, "vitória contada")
+	eq(s.mg_stats["dado"]["best"], 50, "recorde")
+	var got2: Dictionary = s.mg_finish("dado", {"win": false, "score": 10, "rewards": {"moedas": 30}}, true)
+	eq(got2["moedas"], 60, "evento da semana dobra")
+	eq(s.mg_stats["dado"]["best"], 50, "recorde mantido")
+	eq(s.mg_stats["dado"]["wins"], 1, "derrota não conta")
+
+
+func test_mg_progress_tickets() -> void:
+	var s: = fresh()
+	s.mg_finish("combo", {"win": true, "level": 1, "stars": 3, "score": 100})
+	eq(s.mg_stars("combo", 1), 3, "3 estrelas")
+	eq(s.mg_tickets("combo"), 3 * State.MG_TICKETS_STAR + State.MG_TICKETS_WIN, "fichas: estrelas + vitória")
+	eq(s.mg_last["new_stars"], 3, "estrelas novas")
+	ok(not s.mg_last["record"], "primeira vez não é recorde")
+	s.mg_finish("combo", {"win": true, "level": 1, "stars": 2, "score": 200})
+	eq(s.mg_stars("combo", 1), 3, "estrelas não caem")
+	eq(s.mg_last["tickets"], State.MG_TICKETS_RECORD + State.MG_TICKETS_WIN, "recorde + vitória")
+	ok(s.mg_last["record"], "recorde marcado")
+	s.mg_finish("combo", {"win": false, "level": 2, "stars": 3, "score": 5, "tickets": 99})
+	eq(s.mg_stars("combo", 2), 0, "derrota não dá estrela")
+	eq(s.mg_last["tickets"], State.MG_TICKETS_GAME_MAX, "fichas do jogo limitadas a 10")
+	eq(s.mg_stars_total("combo"), 3, "total de estrelas")
+	s.mg_finish("combo", {"win": true, "level": 0, "score": 5})
+	eq(s.mg_last["tickets"], State.MG_TICKETS_WIN, "sem fase: só vitória")
+
+
+func test_mg_ticket_packs() -> void:
+	var s: = fresh()
+	eq(State.MG_COIN_PACKS.size(), 3, "três pacotes de moedas")
+	var want: = [[1, 400], [5, 1800], [12, 4000]]
+	for i in 3:
+		eq(int(State.MG_COIN_PACKS[i]["n"]), want[i][0], "pacote %d: quantidade" % i)
+		eq(int(State.MG_COIN_PACKS[i]["price"]), want[i][1], "pacote %d: preço" % i)
+	s.res["moedas"] = 400 + 1800 + 4000
+	eq(s.mg_buy_tickets_with_coins("pesca", 0), "", "pacote 1 por índice")
+	eq(s.mg_tickets("pesca"), 1, "+1")
+	eq(s.res["moedas"], 1800 + 4000, "400 moedas")
+	eq(s.mg_buy_tickets_with_coins("pesca", "saquinho"), "", "pacote 5 por id")
+	eq(s.mg_tickets("pesca"), 6, "+5")
+	eq(s.res["moedas"], 4000, "1800 moedas")
+	eq(s.mg_buy_tickets_with_coins("pesca", 2), "", "pacote 12")
+	eq(s.mg_tickets("pesca"), 18, "+12")
+	eq(s.res["moedas"], 0, "4000 moedas")
+	eq(s.mg_buy_tickets_with_coins("pesca", 0), "falta_moedas", "sem moedas")
+	eq(s.mg_tickets("pesca"), 18, "nada mudou")
+	eq(s.mg_buy_tickets_with_coins("pesca", 7), "nada", "pacote inválido")
+	eq(s.mg_buy_tickets_with_coins("pesca", "xx"), "nada", "id inválido")
+	eq(s.mg_iap_credit("pesca", "iap_sacola"), "", "crédito IAP")
+	eq(s.mg_tickets("pesca"), 18 + 25, "+25")
+	eq(s.mg_iap_credit("pesca", "xx"), "nada", "IAP inválido")
+
+
+func test_mg_shop_and_equip() -> void:
+	var s: = fresh()
+	var shop: = [{"id": "isca", "kind": "boost", "price": 2, "n": 3}, {"id": "vara", "kind": "perm", "price": 5},
+		{"id": "chapeu", "kind": "skin", "slot": "cabeca", "price": 1}]
+	eq(s.mg_shop_buy("pesca", "vara", shop), "sem_fichas", "sem fichas")
+	s.mg_prog("pesca")["tickets"] = 20
+	eq(s.mg_shop_buy("pesca", "nada", shop), "nada", "item inexistente")
+	eq(s.mg_shop_buy("pesca", "isca", shop), "", "reforço")
+	eq(s.mg_shop_buy("pesca", "isca", shop), "", "reforço de novo")
+	eq(s.mg_inv("pesca", "isca"), 6, "inventário 2x3")
+	eq(s.mg_shop_buy("pesca", "vara", shop), "", "permanente")
+	eq(s.mg_shop_buy("pesca", "vara", shop), "ja_tem", "já tem")
+	eq(s.mg_shop_buy("pesca", "chapeu", shop), "", "visual")
+	eq(s.mg_prog("pesca")["equip"].get("cabeca", ""), "chapeu", "visual equipado")
+	eq(s.mg_tickets("pesca"), 20 - 2 - 2 - 5 - 1, "fichas gastas")
+	eq(s.mg_equip("pesca", "cabeca", "coroa"), "bloqueado", "equipar sem ter")
+	eq(s.mg_equip("pesca", "cabeca", ""), "", "desequipar")
+	ok(not s.mg_prog("pesca")["equip"].has("cabeca"), "slot vazio")
+	s.mg_finish("pesca", {"win": true, "level": 1, "used": {"isca": 4}})
+	eq(s.mg_inv("pesca", "isca"), 2, "itens usados saem do inventário")
+	s.mg_finish("pesca", {"win": true, "level": 1, "used": {"isca": 9}})
+	eq(s.mg_inv("pesca", "isca"), 0, "inventário não fica negativo")
+	ok(not s.mg_prog("pesca")["meta"]["inv"].has("isca"), "item zerado some")
+
+
+func test_mg_progress_sanitize() -> void:
+	var s: = fresh()
+	s.mg_progress_from({"pesca": {"stars": {"1": 9, "0": 2, "2": -1, "03": 2}, "best": {"1": 40, "-1": 3}, "tickets": -5,
+		"unlocked": ["vara", "vara"], "equip": {"cabeca": "coroa", "mao": "vara"}, "meta": {"inv": {"isca": 0, "boia": 2}, "x": 1}},
+		"lixo": 5})
+	var p: Dictionary = s.mg_progress["pesca"]
+	eq(p["stars"], {"1": 3, "3": 2}, "estrelas limpas")
+	eq(p["best"], {"1": 40}, "recordes limpos")
+	eq(p["tickets"], 0, "fichas não negativas")
+	eq(p["unlocked"], ["vara"], "desbloqueios sem duplicata")
+	eq(p["equip"], {"mao": "vara"}, "equipamento só do que tem")
+	eq(p["meta"]["inv"], {"boia": 2}, "inventário sem zeros")
+	eq(p["meta"]["x"], 1, "meta preservada")
+	ok(not s.mg_progress.has("lixo"), "entrada inválida ignorada")
+	s.mg_stats = {"combo": {"plays": 3, "wins": 3, "best": 1}}
+	s.mg_progress_from({})
+	eq(s.mg_stars_total("combo"), 3, "migração: vitórias antigas do combo viram estrelas")
+
+
+# ---------------------------------------------------------------- ilhas
+
+func test_bridges_and_travel() -> void:
+	var s: = fresh()
+	ok(D.ISLAND_ORDER.size() > 1, "pacotes de ilhas carregados")
+	eq(s.open_bridge("central"), "invalido", "central não tem ponte")
+	eq(s.open_bridge("pantano"), "bloqueado", "palácio baixo")
+	eq(s.open_bridge("alien"), "longe", "pai fechado")
+	eq(s.travel("pantano"), "sem_ponte", "sem ponte")
+	s.palace()["level"] = D.PALACE.size()
+	s.sandbox = true
+	s.tick(s.now)
+	eq(s.open_bridge("pantano"), "", "ponte do pântano")
+	ok(s.bridge_open("pantano"), "ponte aberta")
+	ok("pantano" in s.neighbors("central"), "vizinho da central")
+	ok(s.islands.has("pantano"), "ilha pré-gerada")
+	eq(s.open_bridge("pantano"), "invalido", "ponte repetida")
+	var items_c: int = s.items.size()
+	eq(s.travel("pantano"), "", "viajar")
+	eq(s.island, "pantano", "no pântano")
+	eq(s.centre()["kind"], "posto", "posto imperial")
+	ok(s.last_arrival["first"], "primeira visita")
+	eq(s.palace_level(), D.PALACE.size(), "nível do palácio vale fora da central")
+	ok(s.islands.has("central"), "central guardada")
+	var peek: RefCounted = s.peek("central")
+	eq(peek.items.size(), items_c, "peek vê a central")
+	eq(s.travel("central"), "", "voltar")
+	eq(s.island, "central", "na central")
+	eq(s.items.size(), items_c, "itens da central restaurados")
+	eq(s.travel("central"), "invalido", "já está aqui")
+
+
+func test_save_roundtrip() -> void:
+	var s: = fresh()
+	rich(s)
+	var cid: = build(s, "canteiro")
+	s.plant(cid, "trigo")
+	build(s, "galinheiro")
+	s.buy_animal("galinha")
+	var mid: = build(s, "moinho")
+	s.res["graos"] = 90
+	s.craft(mid, s.recipes_of("moinho")[0])
+	s.stash["flores"] = 2
+	s.mg_finish("pesca", {"win": true, "level": 2, "stars": 2, "score": 77, "progress_meta": {"diario": [1, 2]}})
+	s.mg_prog("pesca")["unlocked"].append("vara")
+	s.mg_prog("pesca")["equip"]["mao"] = "vara"
+	s.helpers["cachorro"] = true
+	s.tips["mapa"] = true
+	s.palace()["level"] = D.PALACE.size()
+	s.sandbox = true
+	s.tick(s.now)
+	s.open_bridge("pantano")
+	s.travel("pantano")
+	s.travel("central")
+	s.sandbox = false
+	var a: = JSON.stringify(s.to_dict())
+	var parsed: Variant = JSON.parse_string(a)
+	ok(parsed is Dictionary, "JSON válido")
+	var t: RefCounted = State.new()
+	ok(t.from_dict(parsed), "from_dict aceita")
+	var b: = JSON.stringify(t.to_dict())
+	eq(diff(JSON.parse_string(a), JSON.parse_string(b)), "", "ida e volta preserva o save")
+	var u: RefCounted = State.new()
+	u.from_dict(JSON.parse_string(b))
+	eq(JSON.stringify(u.to_dict()), b, "segundo carregamento é idêntico ao primeiro")
+	eq(t.mg_stars("pesca", 2), 2, "progresso de minigame salvo")
+	eq(t.mg_prog("pesca")["equip"], {"mao": "vara"}, "equipamento salvo")
+	ok(t.bridges.has("pantano"), "ponte salva")
+	ok(t.islands.has("pantano"), "ilha salva")
+	eq(t.travel("pantano"), "", "viajar depois de carregar")
+	ok(not t.from_dict({"v": 2}), "versão desconhecida rejeitada")
+	t.tick(t.now + 10000.0)
+	var c: RefCounted = State.new()
+	ok(c.from_dict(JSON.parse_string(JSON.stringify(t.to_dict()))), "salvar de novo")
+
+
+func test_save_ignores_unknown() -> void:
+	var s: = fresh()
+	var d: Dictionary = JSON.parse_string(JSON.stringify(s.to_dict()))
+	d["items"].append({"id": 999, "kind": "coisa_removida", "x": 0, "y": 0, "rot": 0, "job": "", "job_end": 0, "level": 1, "crop": "", "planted": 0})
+	d["helpers"].append("dragao")
+	d["bridges"].append("atlantida")
+	d["island"] = "atlantida"
+	var t: RefCounted = State.new()
+	ok(t.from_dict(d), "carrega save com lixo")
+	eq(t.items.size(), s.items.size(), "item desconhecido ignorado")
+	ok(not t.helpers.has("dragao"), "ajudante desconhecido ignorado")
+	ok(t.bridges.is_empty(), "ponte desconhecida ignorada")
+	eq(t.island, "central", "ilha desconhecida vira central")
+
+
+# ---------------------------------------------------------------- registro
+
+func test_registry_ids() -> void:
+	var ids: Array = MG.ids()
+	eq(ids.size(), 11, "11 minigames")
+	for id: String in ids:
+		ok(MG.TICKETS.has(id), "%s tem ficha em TICKETS" % id)
+		ok(id in Park.ORDER, "%s tem barraca no parque" % id)
+	eq(MG.TICKETS.size(), ids.size(), "TICKETS sem sobra")
+	eq(Park.ORDER.size(), ids.size(), "parque sem sobra")
+	ok(MG.OPEN_ALL, "OPEN_ALL ligado")
+
+
+func test_registry_decls() -> void:
+	for id: String in MG.ids():
+		var sc: GDScript = MG.script_of(id)
+		ok(sc != null and sc.can_instantiate(), "%s: script carrega" % id)
+		var inf: Dictionary = MG.info(id)
+		for k: String in ["name", "genre", "desc"]:
+			ok(str(inf.get(k, "")) != "", "%s: INFO.%s" % [id, k])
+		ok(int(inf.get("level", 1)) >= 1 and int(inf.get("level", 1)) <= D.PALACE.size(), "%s: nível válido" % id)
+		for k: String in inf.get("cost", {}):
+			ok(k == "energia" or k in D.RES, "%s: custo %s conhecido" % [id, k])
+		var tk: Dictionary = MG.ticket(id)
+		ok(str(tk.get("name", "")) != "" and str(tk.get("plural", "")) != "" and tk.get("color") is Color, "%s: ficha completa" % id)
+		var lv: Array = MG.levels(id)
+		ok(lv.size() >= 1, "%s: tem fases" % id)
+		eq(MG.level_count(id), lv.size(), "%s: level_count" % id)
+		var ws: Array = MG.worlds(id)
+		ok(ws.size() >= 1, "%s: tem mundos" % id)
+		var nxt: = 1
+		for w: Dictionary in ws:
+			eq(int(w["from"]), nxt, "%s: mundo %s começa onde o anterior parou" % [id, w.get("name", "?")])
+			ok(int(w["to"]) >= int(w["from"]), "%s: mundo não vazio" % id)
+			nxt = int(w["to"]) + 1
+		eq(nxt - 1, lv.size(), "%s: mundos cobrem todas as fases" % id)
+		eq(MG.world_of(id, lv.size()), ws.size() - 1, "%s: última fase no último mundo" % id)
+		var shop: Array = MG.shop(id)
+		var seen: = {}
+		for it: Dictionary in shop:
+			ok(str(it.get("id", "")) != "", "%s: item da loja com id" % id)
+			ok(not seen.has(it["id"]), "%s: id %s único" % [id, it["id"]])
+			seen[it["id"]] = true
+			ok(int(it.get("price", -1)) >= 0, "%s: %s com preço" % [id, it["id"]])
+			ok(str(it.get("kind", "perm")) in ["boost", "skin", "mecanica", "perm"], "%s: %s tipo conhecido (%s)" % [id, it["id"], it.get("kind", "perm")])
+		ok(Shell.level_open(id, lv.size(), {}, true), "%s: OPEN_ALL abre a última fase" % id)
+		if lv.size() > 1:
+			ok(not Shell.level_open(id, 2, {}, false), "%s: fase 2 trancada sem estrela" % id)
+
+
+func test_registry_shop_buy_real() -> void:
+	var s: = fresh()
+	for id: String in MG.ids():
+		var shop: Array = MG.shop(id)
+		if shop.is_empty():
+			continue
+		var it: Dictionary = shop[0]
+		s.mg_prog(id)["tickets"] = int(it.get("price", 0))
+		eq(s.mg_shop_buy(id, it["id"]), "", "%s: compra %s pela loja do registro" % [id, it["id"]])
+		eq(s.mg_tickets(id), 0, "%s: fichas gastas" % id)
+
+
+func test_registry_featured() -> void:
+	var week: = 604800.0
+	var seen: = {}
+	for i in MG.ids().size():
+		var f: String = MG.featured(i * week + 10.0)
+		ok(f in MG.ids(), "destaque é um minigame")
+		seen[f] = true
+		eq(MG.featured(i * week + 10.0), MG.featured(i * week + week - 10.0), "destaque fixo na semana")
+	eq(seen.size(), MG.ids().size(), "destaque roda por todos")
+
+
+# ---------------------------------------------------------------- simulações dos minigames
+
+func test_sim_carrocas() -> void:
+	var C: GDScript = MG.script_of("carrocas")
+	for sd in 8:
+		var cars: Array = C.gen_level(6, 8, sd + 1)
+		ok(cars.size() > 0, "carroças geradas (semente %d)" % sd)
+		ok(C.solvable(6, cars), "fase solúvel (semente %d)" % sd)
+
+
+func test_sim_resgate() -> void:
+	var R: GDScript = MG.script_of("resgate")
+	for i in R.LEVELS.size():
+		var lv: Dictionary = R.LEVELS[i]
+		eq(R.solve(lv, lv["order"]), "salvo", "resgate fase %d resolvida pela ordem do gabarito" % i)
+
+
+func test_sim_dado() -> void:
+	var Dd: GDScript = MG.script_of("dado")
+	for sd in 5:
+		var r: Dictionary = Dd.simulate(sd + 1)
+		ok(Dd.over(r["run"]), "partida termina (semente %d)" % sd)
+		for k: String in Dd.rewards_for(r["run"].get("total", {})):
+			ok(k in D.RES, "dado: prêmio %s é recurso" % k)
+
+
+func test_sim_catapulta() -> void:
+	var Cp: GDScript = MG.script_of("catapulta")
+	var wins: = 0
+	for fi in mini(3, Cp.levels().size()):
+		var r: Dictionary = Cp.play_headless(fi, 7)
+		ok(r.has("win") and int(r["used"]) >= 1, "catapulta forte %d simulado" % fi)
+		if r["win"]:
+			wins += 1
+	ok(wins >= 1, "robô vence algum dos primeiros fortes (%d)" % wins)

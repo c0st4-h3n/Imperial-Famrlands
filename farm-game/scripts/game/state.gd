@@ -1,0 +1,1727 @@
+extends RefCounted
+
+
+
+const D = preload("res://scripts/game/data.gd")
+const N: = 32
+const LO: = -14
+const HI: = 46
+
+var now: = 0.0
+var res: = {}
+var items: = {}
+var grid: = {}
+var land: = {}
+var all_land: = {}
+var opened: = {0: true}
+var animals: Array = []
+var helpers: = {}
+
+var island: = "central"
+var islands: = {}
+var bridges: = {}
+var plevel: = 1
+var sandbox: = false
+var mg_energy: = 5
+var mg_energy_at: = 0.0
+var mg_stats: = {}
+
+
+var mg_progress: = {}
+var mg_last: = {}
+var _fest_other: = -1
+var _fest_isl: = ""
+var tips: = {}
+var stash: = {}
+var decrees: Array = []
+var counters: = {"harvest": 0, "clear": 0, "decor": 0, "feed": 0, "built": 0, "decrees": 0, "collect": 0, "sold": 0, "taken": 0}
+var next_id: = 1
+var seed_v: = 7
+var last_spawn: = 0.0
+var tutorial: = 0
+var events: Array = []
+var rng: = RandomNumberGenerator.new()
+
+
+
+func new_game(t: float, world_seed: = 7) -> void :
+	now = t
+	seed_v = world_seed
+	rng.seed = world_seed
+	res = D.START.duplicate()
+	items.clear();grid.clear();animals.clear();stash.clear();decrees.clear();events.clear();helpers.clear()
+	island = "central";islands.clear();bridges.clear();plevel = 1;tips.clear()
+	mg_energy = D.MG_ENERGY_MAX;mg_energy_at = t;mg_stats.clear();mg_progress.clear();mg_last.clear();_fest_other = -1
+	next_id = 1
+	tutorial = 0
+	opened = {0: true}
+	for k: String in counters:
+		counters[k] = 0
+	last_spawn = t
+	make_land()
+	var c: = int(N / 2.0)
+	_add("palacio", c - 2, c - 2, 0)
+	_add("cabana", c - 6, c + 2, 0)
+	_add("cabana", c + 4, c + 2, 0)
+	_scatter_obstacles()
+
+	decrees.append({"tpl": 0, "need": 5, "base": 0, "reward": {"moedas": 25, "madeira": 15}})
+	while decrees.size() < 3:
+		decrees.append(_gen_decree())
+	events.clear()
+
+
+
+
+func make_land() -> void :
+	all_land.clear()
+	var r: = RandomNumberGenerator.new()
+	r.seed = seed_v * 977 + 11
+	var ph: = [r.randf() * TAU, r.randf() * TAU, r.randf() * TAU]
+	var c: = N / 2.0
+	for x in range(LO, HI):
+		for y in range(LO, HI):
+			var dx: = x + 0.5 - c
+			var dy: = y + 0.5 - c
+			var a: = atan2(dy, dx)
+			var dist: = sqrt(dx * dx + dy * dy)
+			var wob: = sin(a * 3.0 + ph[0]) * 0.8 + sin(a * 5.0 + ph[1]) * 0.6 + sin(a * 9.0 + ph[2]) * 0.35
+			if dist < 13.0 + wob:
+				all_land[Vector2i(x, y)] = 0
+			elif dist < 20.5 + wob * 0.8:
+				all_land[Vector2i(x, y)] = 1 + int(fposmod(a, TAU) / TAU * D.RING1) % D.RING1
+			elif dist < 27.5 + wob * 1.3:
+				all_land[Vector2i(x, y)] = 1 + D.RING1 + int(fposmod(a + 0.2, TAU) / TAU * D.RING2) % D.RING2
+	_refresh_land()
+
+
+func _refresh_land() -> void :
+	land.clear()
+	for c: Vector2i in all_land:
+		if opened.has(all_land[c]):
+			land[c] = true
+
+
+func region_count() -> int:
+	return 1 + D.RING1 + D.RING2
+
+
+func region_of(c: Vector2i) -> int:
+	return all_land.get(c, -1)
+
+
+func region_cells(region: int) -> Array:
+	var out: = []
+	for c: Vector2i in all_land:
+		if all_land[c] == region:
+			out.append(c)
+	return out
+
+
+
+func region_reachable(region: int) -> bool:
+	var dirs: = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+	for c: Vector2i in all_land:
+		if all_land[c] != region:
+			continue
+		for d: Vector2i in dirs:
+			if land.has(c + d):
+				return true
+	return false
+
+
+func region_cost() -> Dictionary:
+	var k: int = opened.size() - 1
+	var out: = {}
+	for key: String in D.REGION_BASE:
+		out[key] = D.REGION_BASE[key]
+	for key: String in D.REGION_STEP:
+		var v: int = D.REGION_STEP[key] * k
+		if v > 0:
+			out[key] = out.get(key, 0) + v
+	return out
+
+
+func open_region(region: int) -> String:
+	if region <= 0 or region >= region_count() or opened.has(region):
+		return "invalido"
+	if not region_reachable(region):
+		return "longe"
+	var cost: = region_cost()
+	if not can_afford(cost):
+		return "falta_" + missing(cost)
+	pay(cost)
+	opened[region] = true
+	_refresh_land()
+
+	var cells: = region_cells(region)
+	var kinds: Array = D.ISLANDS[island]["obstacles"]["start"].keys()
+	var want: = int(cells.size() / 16.0)
+	var tries: = 0
+	var placed: = 0
+	while placed < want and tries < 600:
+		tries += 1
+		var c: Vector2i = cells[rng.randi() % cells.size()]
+		var k: String = kinds[rng.randi() % kinds.size()]
+		if can_place(k, c.x, c.y, 0):
+			_add(k, c.x, c.y, 0)
+			placed += 1
+	events.append(["opened", region])
+	return ""
+
+
+func _scatter_obstacles() -> void :
+
+	var table: Dictionary = D.ISLANDS[island]["obstacles"]["start"]
+	var kinds: Array = table.keys()
+	var weights: Array = table.values()
+	var total: = 0
+	for w in weights:
+		total += w
+	var c: = N / 2.0
+	var placed: = 0
+	var tries: = 0
+	while placed < 30 and tries < 4000:
+		tries += 1
+		var roll: = rng.randi() % total
+		var k: = 0
+		while roll >= weights[k]:
+			roll -= weights[k]
+			k += 1
+		var x: = rng.randi() % N
+		var y: = rng.randi() % N
+
+		if Vector2(x + 0.5 - c, y + 0.5 - c).length() < 6.5:
+			continue
+		if can_place(kinds[k], x, y, 0):
+			_add(kinds[k], x, y, 0)
+			placed += 1
+
+
+
+func size_of(kind: String, rot: int) -> Vector2i:
+	var s: Array = D.ITEMS[kind]["size"]
+	return Vector2i(s[1], s[0]) if rot % 2 == 1 else Vector2i(s[0], s[1])
+
+
+func cells_of(kind: String, x: int, y: int, rot: int) -> Array:
+	var s: = size_of(kind, rot)
+	var out: = []
+	for i in s.x:
+		for j in s.y:
+			out.append(Vector2i(x + i, y + j))
+	return out
+
+
+func can_place(kind: String, x: int, y: int, rot: int, ignore: = 0) -> bool:
+	for c: Vector2i in cells_of(kind, x, y, rot):
+		if not land.has(c):
+			return false
+		if grid.has(c) and grid[c] != ignore:
+			return false
+	return true
+
+
+func item_at(c: Vector2i) -> int:
+	return grid.get(c, 0)
+
+
+func _occupy(it: Dictionary) -> void :
+	for c: Vector2i in cells_of(it["kind"], it["x"], it["y"], it["rot"]):
+		grid[c] = it["id"]
+
+
+func _vacate(it: Dictionary) -> void :
+	for c: Vector2i in cells_of(it["kind"], it["x"], it["y"], it["rot"]):
+		if grid.get(c, 0) == it["id"]:
+			grid.erase(c)
+
+
+func _add(kind: String, x: int, y: int, rot: int) -> Dictionary:
+	var it: = {"id": next_id, "kind": kind, "x": x, "y": y, "rot": rot, "job": "", "job_end": 0.0, "level": 1, "crop": "", "planted": 0.0, 
+		"queue": [], "shelf": [], "q_end": 0.0, "grown": false, "since": now, "by": 0, "free_at": 0.0}
+	next_id += 1
+	items[it["id"]] = it
+	_occupy(it)
+	return it
+
+
+func count(kind: String) -> int:
+	var n: = 0
+	for it: Dictionary in items.values():
+		if it["kind"] == kind:
+			n += 1
+	return n
+
+
+func count_built(kind: String) -> int:
+	var n: = 0
+	for it: Dictionary in items.values():
+		if it["kind"] == kind and it["job"] != "build":
+			n += 1
+	return n
+
+
+func palace() -> Dictionary:
+	for it: Dictionary in items.values():
+		if it["kind"] == "palacio":
+			return it
+	return {}
+
+
+
+func era() -> int:
+	var e: = 1
+	for i in D.ERAS.size():
+		if palace_level() >= D.ERAS[i]["from"]:
+			e = i + 1
+	return e
+
+
+func palace_level() -> int:
+	if island == "central":
+		plevel = palace().get("level", 1)
+	return plevel
+
+
+
+func centre() -> Dictionary:
+	for it: Dictionary in items.values():
+		if it["kind"] in ["palacio", "posto"]:
+			return it
+	return {}
+
+
+
+
+func _island_to_dict() -> Dictionary:
+	var its: = []
+	for it: Dictionary in items.values():
+		its.append(it.duplicate(true))
+	return {"items": its, "animals": animals.duplicate(true), "opened": opened.keys(), "seed": seed_v, "last_spawn": last_spawn, "rng": str(rng.state)}
+
+
+func _island_from_dict(d: Dictionary) -> void :
+	seed_v = int(d["seed"])
+
+	opened = {0: true}
+	for r: Variant in d.get("opened", []):
+		opened[int(r)] = true
+	make_land()
+	items.clear();grid.clear()
+	for raw: Dictionary in d["items"]:
+		if not D.ITEMS.has(raw["kind"]):
+			continue
+		var it: = {"id": int(raw["id"]), "kind": raw["kind"], "x": int(raw["x"]), "y": int(raw["y"]), "rot": int(raw["rot"]), "job": raw["job"], 
+			"job_end": float(raw["job_end"]), "level": int(raw["level"]), "crop": raw["crop"], "planted": float(raw["planted"]), 
+			"queue": [], "shelf": [], "q_end": float(raw.get("q_end", 0.0)), "grown": bool(raw.get("grown", false)), 
+			"since": float(raw.get("since", now)), "by": int(raw.get("by", 0)), "free_at": float(raw.get("free_at", 0.0))}
+		if not D.CROPS.has(it["crop"]):
+			it["crop"] = ""
+
+		for rid: Variant in raw.get("queue", []):
+			if D.RECIPES.has(rid):
+				it["queue"].append(rid)
+		for rid: Variant in raw.get("shelf", []):
+			if D.RECIPES.has(rid):
+				it["shelf"].append(rid)
+		items[it["id"]] = it
+		_occupy(it)
+	animals.clear()
+	for raw: Dictionary in d["animals"]:
+		if not D.ANIMALS.has(raw["kind"]):
+			continue
+		animals.append({"id": int(raw["id"]), "kind": raw["kind"], "home": int(raw["home"]), "fed": float(raw["fed"])})
+	last_spawn = float(d["last_spawn"])
+	rng.seed = seed_v
+	rng.state = int(d["rng"])
+
+
+
+func _new_island(id: String) -> void :
+	island = id
+	seed_v = D.ISLANDS[id]["seed"]
+	rng.seed = seed_v
+	opened = {0: true}
+	items.clear();grid.clear();animals.clear()
+	last_spawn = now
+	make_land()
+	var c: = int(N / 2.0)
+	_add("posto", c - 1, c - 1, 0)
+	_add("cabana", c - 5, c + 2, 0)
+	_scatter_obstacles()
+
+
+
+func rule(key: String) -> float:
+	return D.ISLANDS[island].get("rule", {}).get(key, 1.0)
+
+
+
+func available(def: Dictionary) -> bool:
+	return def.get("island", island) == island
+
+
+func bridge_open(id: String) -> bool:
+	return id == "central" or bridges.has(id)
+
+
+
+func parent_of(id: String) -> String:
+	if id == "central" or not D.ISLANDS.has(id):
+		return ""
+	return D.ISLANDS[id].get("from", "central")
+
+
+
+func neighbors(of: String) -> Array:
+	var out: = []
+	if of != "central" and bridge_open(of):
+		out.append(parent_of(of))
+	for id: String in D.ISLAND_ORDER:
+		if id != "central" and parent_of(id) == of and bridges.has(id):
+			out.append(id)
+	return out
+
+
+
+func _ensure_island(id: String) -> void :
+	if id == island or islands.has(id):
+		return
+	var keep: = _island_to_dict()
+	var cur: = island
+	_new_island(id)
+	var nd: = _island_to_dict()
+	nd["left"] = now
+	nd["stores"] = {"silo": 0, "celeiro": 0}
+	nd["visited"] = false
+	islands[id] = nd
+	_island_from_dict(keep)
+	island = cur
+
+
+
+func open_bridge(id: String) -> String:
+	if not D.ISLANDS.has(id) or id == "central" or bridges.has(id):
+		return "invalido"
+	if not bridge_open(parent_of(id)):
+		return "longe"
+	var b: Dictionary = D.ISLANDS[id]["bridge"]
+	if palace_level() < b["level"]:
+		return "bloqueado"
+
+	if res.get("chave", 0) > 0:
+		res["chave"] -= 1
+	elif not can_afford(b["cost"]):
+		return "falta_" + missing(b["cost"])
+	else:
+		pay(b["cost"])
+	bridges[id] = true
+
+	_ensure_island(id)
+	events.clear()
+	events.append(["bridge", id])
+	return ""
+
+
+
+
+func peek(id: String) -> RefCounted:
+	var o: RefCounted = get_script().new()
+	o.now = now
+	o.island = id
+	o.plevel = palace_level()
+	o.bridges = bridges
+	o._island_from_dict(islands[id])
+	return o
+
+
+
+
+var last_arrival: = {}
+var last_left: = ""
+func travel(to: String) -> String:
+	if not D.ISLANDS.has(to) or to == island:
+		return "invalido"
+	if not to in neighbors(island):
+		return "sem_ponte"
+	palace_level()
+	var d: = _island_to_dict()
+	d["left"] = now
+	d["stores"] = {"silo": store_levels("silo"), "celeiro": store_levels("celeiro")}
+	islands[island] = d
+	var away: = 0.0
+	var first: = not islands.has(to)
+	if first:
+		_new_island(to)
+	else:
+		first = not bool(islands[to].get("visited", true))
+		away = now - float(islands[to].get("left", now))
+		_island_from_dict(islands[to])
+		islands.erase(to)
+	last_left = island
+	island = to
+	events.clear()
+	var before_jobs: = builders_busy()
+	tick(now)
+	var ripe: = 0
+	var ready: = 0
+	for it: Dictionary in items.values():
+		if crop_stage(it) == 2:
+			ripe += 1
+		ready += it["shelf"].size()
+	for a: Dictionary in animals:
+		if animal_state(a) == "pronto":
+			ready += 1
+	last_arrival = {"first": first, "away": away, "obras": before_jobs - builders_busy(), "maduros": ripe, "produtos": ready}
+	events.clear()
+	events.append(["travel", to])
+	return ""
+
+
+func limit(kind: String) -> int:
+	var def: Dictionary = D.ITEMS[kind]
+	if not def.has("limit"):
+		return -1
+	return def["limit"][palace_level() - 1]
+
+
+
+func cap(name: String) -> int:
+	if name == "moedas":
+		return 9999999
+	if sandbox:
+		return 9999
+
+	var kind: = "silo" if name in D.SILO_ITEMS else "celeiro"
+	var stores: = store_levels(kind)
+	for id: String in islands:
+		stores += int(islands[id].get("stores", {}).get(kind, 0))
+	return D.BASE_CAP + D.CAP_PER_STORE * stores + int(bonus_add("cap"))
+
+
+
+func store_levels(kind: String) -> int:
+	var n: = 0
+	for it: Dictionary in items.values():
+		if it["kind"] == kind and it["job"] == "":
+			n += it["level"]
+	return n
+
+
+func room_for(out: Dictionary) -> bool:
+	for k: String in out:
+		if res[k] + out[k] > cap(k):
+			return false
+	return true
+
+
+func add_res(name: String, n: int, src: = 0) -> int:
+	var before: int = res[name]
+	res[name] = clampi(before + n, 0, cap(name))
+	var d: int = res[name] - before
+	if d != 0:
+		events.append(["res", name, d, src])
+	return d
+
+
+func can_afford(cost: Dictionary) -> bool:
+	for k: String in cost:
+		if res[k] < cost[k]:
+			return false
+	return true
+
+
+func missing(cost: Dictionary) -> String:
+	for k: String in cost:
+		if res[k] < cost[k]:
+			return k
+	return ""
+
+
+func pay(cost: Dictionary) -> void :
+	for k: String in cost:
+		add_res(k, - cost[k])
+
+
+
+func builders_total() -> int:
+	return count_built("cabana")
+
+
+func builders_busy() -> int:
+	var n: = 0
+	for it: Dictionary in items.values():
+
+		if it["job"] != "" and it["by"] == 0:
+			n += 1
+	return n
+
+
+
+func work_speed() -> float:
+	var extra: = 0
+	for it: Dictionary in items.values():
+		if it["kind"] == "cabana" and it["job"] == "":
+			extra += it["level"] - 1
+	return max(0.6, 1.0 - D.UP_BEAVER * extra) * bonus_mul("work_speed")
+
+
+func builder_free() -> bool:
+	return builders_busy() < builders_total()
+
+
+
+
+func buy(kind: String, x: int, y: int, rot: int) -> String:
+	var def: Dictionary = D.ITEMS[kind]
+	if def["cat"] == "obs" or def["cat"] == "base":
+		return "invalido"
+	if not available(def):
+		return "outra_ilha"
+	if not can_place(kind, x, y, rot):
+		return "ocupado"
+	var from_stash: bool = stash.get(kind, 0) > 0
+	if not from_stash:
+		var lim: = limit(kind)
+		if lim >= 0 and count(kind) >= lim:
+			return "limite"
+		if not can_afford(def["cost"]):
+			return "falta_" + missing(def["cost"])
+		if def.get("time", 0) > 0 and not builder_free():
+			return "castores"
+		pay(def["cost"])
+	else:
+		stash[kind] -= 1
+	var it: = _add(kind, x, y, rot)
+	if not from_stash and def.get("time", 0) > 0:
+		it["job"] = "build"
+		it["job_end"] = now + def["time"] * rule("build_time") * work_speed()
+	if def["cat"] == "decor":
+		counters["decor"] += 1
+	events.append(["placed", it["id"]])
+	return ""
+
+
+func move(id: int, x: int, y: int, rot: int) -> String:
+	if not items.has(id):
+		return "invalido"
+	var it: Dictionary = items[id]
+	if D.ITEMS[it["kind"]]["cat"] == "obs":
+		return "invalido"
+	if not can_place(it["kind"], x, y, rot, id):
+		return "ocupado"
+	_vacate(it)
+	it["x"] = x;it["y"] = y;it["rot"] = rot
+	_occupy(it)
+	events.append(["moved", id])
+	return ""
+
+
+
+
+func price_of(name: String) -> int:
+	if D.PRICE.has(name):
+		return D.PRICE[name]
+	if not D.RECIPES.has(name):
+		return 0
+	var r: Dictionary = D.RECIPES[name]
+	var cost: = 0.0
+	for k: String in r["in"]:
+		cost += price_of(k) * r["in"][k]
+	return int(round((cost * D.CRAFT_MARGIN + r["t"] / 60.0 * D.CRAFT_PER_MIN) / r["out"]))
+
+
+
+func recipes_of(kind: String) -> Array:
+	var out: = []
+	for rid: String in D.RECIPE_ORDER:
+		if D.RECIPES[rid]["at"] == kind:
+			out.append(rid)
+	return out
+
+
+func is_workshop(kind: String) -> bool:
+	return not recipes_of(kind).is_empty()
+
+
+func slots_of(it: Dictionary) -> int:
+	return D.SLOTS + it["level"] - 1
+
+
+func slots_free(it: Dictionary) -> int:
+	return slots_of(it) - it["queue"].size() - it["shelf"].size()
+
+
+
+func craft_time(it: Dictionary, rid: String) -> float:
+	return D.RECIPES[rid]["t"] * pow(D.UP_SPEED, it["level"] - 1)
+
+
+
+func craft(id: int, rid: String) -> String:
+	if not items.has(id) or not D.RECIPES.has(rid):
+		return "invalido"
+	var it: Dictionary = items[id]
+	var r: Dictionary = D.RECIPES[rid]
+	if it["kind"] != r["at"]:
+		return "invalido"
+	if it["job"] != "":
+		return "em_obra"
+	if it["level"] < r.get("lvl", 1):
+		return "nivel_baixo"
+	if slots_free(it) <= 0:
+		return "fila_cheia"
+	if not can_afford(r["in"]):
+		return "falta_" + missing(r["in"])
+	pay(r["in"])
+	if it["queue"].is_empty():
+		it["q_end"] = now + craft_time(it, rid)
+	it["queue"].append(rid)
+	events.append(["crafted", id, rid])
+	return ""
+
+
+func craft_left(it: Dictionary) -> float:
+	return max(0.0, it["q_end"] - now) if not it["queue"].is_empty() else 0.0
+
+
+
+func take(id: int) -> String:
+	if not items.has(id):
+		return "invalido"
+	var it: Dictionary = items[id]
+	if it["job"] != "":
+		return "em_obra"
+	if it["shelf"].is_empty():
+		return "nada"
+	var got: = 0
+	while not it["shelf"].is_empty():
+		var rid: String = it["shelf"][0]
+		var out: = {rid: D.RECIPES[rid]["out"]}
+		if not room_for(out):
+			break
+		add_res(rid, out[rid], id)
+		it["shelf"].remove_at(0)
+		got += 1
+		counters["taken"] += 1
+	if got == 0:
+		return "cheio"
+	events.append(["taken", id, got])
+	return ""
+
+
+func _tick_workshops() -> void :
+	for it: Dictionary in items.values():
+
+		while not it["queue"].is_empty() and it["q_end"] <= now:
+			var rid: String = it["queue"].pop_front()
+			it["shelf"].append(rid)
+			events.append(["made", it["id"], rid])
+			if not it["queue"].is_empty():
+				it["q_end"] += craft_time(it, it["queue"][0])
+
+
+
+func sell(name: String, n: int) -> String:
+	if price_of(name) <= 0 or n <= 0:
+		return "invalido"
+	if count_built("banca") < 1:
+		return "sem_banca"
+	if res[name] < n:
+		return "falta_" + name
+	add_res(name, - n)
+	add_res("moedas", n * price_of(name))
+	counters["sold"] += 1
+	events.append(["sold", name, n])
+	return ""
+
+
+
+func buy_price(name: String) -> int:
+	return price_of(name) * D.BUY_MARKUP
+
+
+func buy_res(name: String, n: int) -> String:
+	if not name in D.BUY_ITEMS or n <= 0:
+		return "invalido"
+	if count_built("banca") < 1:
+		return "sem_banca"
+	if res["moedas"] < n * buy_price(name):
+		return "falta_moedas"
+	if res[name] + n > cap(name):
+		return "cheio"
+	add_res("moedas", - n * buy_price(name))
+	add_res(name, n)
+	events.append(["bought", name, n])
+	return ""
+
+
+func refund_of(kind: String) -> Dictionary:
+	var out: = {}
+	var cost: Dictionary = D.ITEMS[kind].get("cost", {})
+	for k: String in cost:
+		var v: = int(cost[k] * D.REFUND)
+		if v > 0:
+			out[k] = v
+	return out
+
+
+
+func demolish(id: int) -> String:
+	if not items.has(id):
+		return "invalido"
+	var it: Dictionary = items[id]
+	if D.ITEMS[it["kind"]]["cat"] != "build" or it["kind"] in ["cabana", "posto"]:
+		return "invalido"
+	if not animals_in(id).is_empty():
+		return "tem_bichos"
+	_vacate(it)
+	items.erase(id)
+	events.append(["removed", id, it["kind"], it["x"], it["y"]])
+	var back: = refund_of(it["kind"])
+	for k: String in back:
+		add_res(k, back[k], id)
+	return ""
+
+
+func stash_item(id: int) -> String:
+	if not items.has(id):
+		return "invalido"
+	var it: Dictionary = items[id]
+	if D.ITEMS[it["kind"]]["cat"] != "decor":
+		return "invalido"
+	_vacate(it)
+	items.erase(id)
+	stash[it["kind"]] = stash.get(it["kind"], 0) + 1
+	events.append(["removed", id, it["kind"], it["x"], it["y"]])
+	return ""
+
+
+func clear(id: int) -> String:
+	if not items.has(id):
+		return "invalido"
+	var it: Dictionary = items[id]
+	var def: Dictionary = D.ITEMS[it["kind"]]
+	if def["cat"] != "obs" or it["job"] != "":
+		return "invalido"
+	if not can_afford(def["cost"]):
+		return "falta_" + missing(def["cost"])
+	if not builder_free():
+		return "castores"
+	pay(def["cost"])
+	it["job"] = "clear"
+	it["job_end"] = now + def["time"] * work_speed()
+	events.append(["job", id])
+	return ""
+
+
+func upgrade_palace() -> String:
+	var p: = palace()
+	if p.is_empty():
+		return "invalido"
+	if p["job"] != "":
+		return "invalido"
+	if p["level"] >= D.PALACE.size():
+		return "maximo"
+	var up: Dictionary = D.PALACE[p["level"]]
+	if not can_afford(up["cost"]):
+		return "falta_" + missing(up["cost"])
+	if not builder_free():
+		return "castores"
+	pay(up["cost"])
+	p["job"] = "upgrade"
+	p["job_end"] = now + up["time"]
+	events.append(["job", p["id"]])
+	return ""
+
+
+
+func _tick_jobs() -> void :
+	for id: int in items.keys():
+		var it: Dictionary = items[id]
+		if it["job"] == "" or it["job_end"] > now:
+			continue
+		match it["job"]:
+			"build":
+				it["job"] = ""
+				it["since"] = it["job_end"]
+				counters["built"] += 1
+				events.append(["built", id])
+			"upgrade":
+				it["job"] = ""
+				it["since"] = it["job_end"]
+				it["level"] += 1
+				events.append(["levelup", id, it["level"]])
+			"clear":
+				var def: Dictionary = D.ITEMS[it["kind"]]
+				_vacate(it)
+				items.erase(id)
+				counters["clear"] += 1
+				events.append(["removed", id, it["kind"], it["x"], it["y"]])
+				for k: String in def["yield"]:
+					add_res(k, def["yield"][k], id)
+
+
+
+func _assign_auto() -> bool:
+	var more: = false
+	for cab: Dictionary in items.values():
+		if not D.ITEMS[cab["kind"]].has("auto") or cab["job"] != "":
+			continue
+		var busy: = false
+		for it: Dictionary in items.values():
+			if it["by"] == cab["id"]:
+				busy = true
+		if busy:
+			continue
+
+		var best: = {}
+		var best_d: = 1000000000.0
+		for it: Dictionary in items.values():
+			if D.ITEMS[it["kind"]]["cat"] != "obs" or it["job"] != "":
+				continue
+			var d: float = Vector2(it["x"] - cab["x"], it["y"] - cab["y"]).length()
+			if d < best_d:
+				best_d = d
+				best = it
+		if best.is_empty():
+			continue
+		var start: float = clamp(cab["free_at"], cab["since"], now) if cab["free_at"] > 0.0 else now
+		var dur: float = D.ITEMS[best["kind"]]["time"] * D.ITEMS[cab["kind"]]["auto"]["slow"] / (1.0 + D.UP_MAKES * (cab["level"] - 1))
+		best["job"] = "clear"
+		best["by"] = cab["id"]
+		best["job_end"] = start + dur
+		cab["free_at"] = best["job_end"]
+		events.append(["job", best["id"]])
+		if best["job_end"] <= now:
+			more = true
+	return more
+
+
+
+
+func makes_ready(it: Dictionary) -> int:
+	var mk: Dictionary = D.ITEMS[it["kind"]].get("makes", {})
+	if mk.is_empty() or it["job"] != "":
+		return 0
+	var mul: float = 1.0 + D.UP_MAKES * (it["level"] - 1)
+	return int(min(mk["hold"] * mul, floor((now - it["since"]) / mk["every"]) * mk["n"] * mul))
+
+
+func collect_made(id: int) -> String:
+	if not items.has(id) or not D.ITEMS[items[id]["kind"]].has("makes"):
+		return "invalido"
+	var it: Dictionary = items[id]
+	if it["job"] != "":
+		return "em_obra"
+	var n: = makes_ready(it)
+	if n <= 0:
+		return "nada"
+	var r: String = D.ITEMS[it["kind"]]["makes"]["res"]
+	var got: = add_res(r, n, id)
+	if got <= 0:
+		return "cheio"
+	it["since"] = now
+	counters["collect"] += 1
+	events.append(["collected", id])
+	return ""
+
+
+
+func unlock_level(kind: String) -> int:
+	var lim: Array = D.ITEMS[kind].get("limit", [1])
+	for i in lim.size():
+		if lim[i] > 0:
+			return i + 1
+	return 1
+
+
+func up_palace(kind: String, level: int) -> int:
+	return min(D.PALACE.size(), max(unlock_level(kind) + level - 1, D.UP_PALACE[level - 1]))
+
+
+func up_cost(kind: String, level: int) -> Dictionary:
+	var out: = {}
+	var base: Dictionary = D.ITEMS[kind]["cost"]
+	for k: String in base:
+		out[k] = int(ceil(base[k] * D.UP_COST[level - 2]))
+	return out
+
+
+func up_time(kind: String, level: int) -> float:
+	return max(30.0, D.ITEMS[kind].get("time", 0) * D.UP_TIME[level - 2]) * work_speed()
+
+
+
+func upgrade(id: int) -> String:
+	if not items.has(id):
+		return "invalido"
+	var it: Dictionary = items[id]
+	if not it["kind"] in D.UPGRADABLE or it["job"] != "":
+		return "invalido"
+	if it["level"] >= D.UP_MAX:
+		return "limite"
+	var to: int = it["level"] + 1
+	if palace_level() < up_palace(it["kind"], to):
+		return "bloqueado"
+	var cost: = up_cost(it["kind"], to)
+	if not can_afford(cost):
+		return "falta_" + missing(cost)
+	if not builder_free():
+		return "castores"
+	pay(cost)
+	it["job"] = "upgrade"
+	it["job_end"] = now + up_time(it["kind"], to)
+	events.append(["job", id])
+	return ""
+
+func tick(t: float) -> void :
+	now = t
+
+	var emax: = mg_energy_max()
+	if mg_energy >= emax:
+		mg_energy_at = now
+	else:
+		var gain: = int((now - mg_energy_at) / D.MG_ENERGY_EVERY)
+		if gain > 0:
+			mg_energy = min(emax, mg_energy + gain)
+			mg_energy_at += gain * D.MG_ENERGY_EVERY
+	_tick_jobs()
+
+	var guard_auto: = 0
+	while _assign_auto() and guard_auto < 60:
+		guard_auto += 1
+		_tick_jobs()
+	if sandbox:
+		for k: String in D.RES:
+			res[k] = max(res[k], 99999 if k == "moedas" else 2000)
+
+	if bonus_add("auto_collect") > 0.0:
+		var homes: = {}
+		for a: Dictionary in animals:
+			if animal_state(a) == "pronto":
+				homes[a["home"]] = true
+		for h: int in homes:
+			collect(h)
+	_tick_workshops()
+
+
+	var every: float = D.SPAWN_EVERY * (0.6 if era() >= 2 else 1.0)
+	var guard: = 0
+	while now - last_spawn >= every and guard < 12:
+		last_spawn += every
+		guard += 1
+		_spawn_obstacle()
+	if now - last_spawn >= every:
+		last_spawn = now
+
+
+func _spawn_obstacle() -> void :
+	var n: = 0
+	for it: Dictionary in items.values():
+		if D.ITEMS[it["kind"]]["cat"] == "obs":
+			n += 1
+	if n >= D.MAX_OBSTACLES:
+		return
+	var obs: Dictionary = D.ISLANDS[island]["obstacles"]
+	var kinds: Array = obs["spawn"]
+	if era() >= 2 and obs.has("spawn_vila"):
+
+		kinds = obs["spawn_vila"]
+	for i in 30:
+		var k: String = kinds[rng.randi() % kinds.size()]
+		var x: = rng.randi_range(LO, HI - 1)
+		var y: = rng.randi_range(LO, HI - 1)
+		if can_place(k, x, y, 0):
+			var it: = _add(k, x, y, 0)
+			events.append(["placed", it["id"]])
+			return
+
+
+
+
+func crop_time(it: Dictionary) -> float:
+	var c: Dictionary = D.CROPS[it["crop"]]
+	return (c["regrow"] if it["grown"] and c.get("perennial", false) else c["t"]) * rule("crop_time") * bonus_mul("crop_speed")
+
+
+func crop_stage(it: Dictionary) -> int:
+	if it["crop"] == "":
+		return -1
+	var f: float = (now - it["planted"]) / crop_time(it)
+	if f >= 1.0:
+		return 2
+
+	if it["grown"]:
+		return 1
+	return 1 if f >= 0.4 else 0
+
+
+func crop_left(it: Dictionary) -> float:
+	if it["crop"] == "":
+		return 0.0
+	return max(0.0, it["planted"] + crop_time(it) - now)
+
+
+func plant(id: int, crop: String) -> String:
+	if not items.has(id) or not D.CROPS.has(crop):
+		return "invalido"
+	var it: Dictionary = items[id]
+	if it["kind"] != "canteiro" or it["job"] != "" or it["crop"] != "":
+		return "invalido"
+	var c: Dictionary = D.CROPS[crop]
+	if not available(c):
+		return "outra_ilha"
+	if c["level"] > palace_level():
+		return "bloqueado"
+	if res["moedas"] < c["seed"]:
+		return "falta_moedas"
+	add_res("moedas", - c["seed"])
+	it["crop"] = crop
+	it["planted"] = now
+	it["grown"] = false
+	events.append(["planted", id])
+	return ""
+
+
+func harvest(id: int) -> String:
+	if not items.has(id):
+		return "invalido"
+	var it: Dictionary = items[id]
+	if it["job"] != "":
+		return "em_obra"
+	if crop_stage(it) != 2:
+		return "verde"
+	var out: = crop_out(it)
+	if not room_for(out):
+		return "cheio"
+	for k: String in out:
+		add_res(k, out[k], id)
+	if D.CROPS[it["crop"]].get("perennial", false):
+
+		it["planted"] = now
+		it["grown"] = true
+	else:
+		it["crop"] = ""
+		it["planted"] = 0.0
+	counters["harvest"] += 1
+	events.append(["harvested", id])
+	return ""
+
+
+
+func crop_out(it: Dictionary) -> Dictionary:
+	var out: = {}
+	var base: Dictionary = D.CROPS[it["crop"]]["out"]
+	for k: String in base:
+		out[k] = int(ceil(base[k] * (1.0 + D.UP_YIELD * (it["level"] - 1))))
+	return out
+
+
+
+func uproot(id: int) -> String:
+	if not items.has(id) or items[id]["crop"] == "":
+		return "invalido"
+	items[id]["crop"] = ""
+	items[id]["planted"] = 0.0
+	items[id]["grown"] = false
+	events.append(["uprooted", id])
+	return ""
+
+
+
+func animals_in(home: int) -> Array:
+	var out: = []
+	for a: Dictionary in animals:
+		if a["home"] == home:
+			out.append(a)
+	return out
+
+
+func animal_state(a: Dictionary) -> String:
+	if a["fed"] <= 0.0:
+		return "fome"
+	return "pronto" if now >= a["fed"] + animal_time(a["kind"], a["home"]) else "produzindo"
+
+
+
+func animal_time(kind: String, home: = 0) -> float:
+	var t: float = D.ANIMALS[kind]["t"] * bonus_mul("animal_speed") * rule("animal_time")
+	if items.has(home):
+		t *= pow(D.UP_SPEED, items[home]["level"] - 1)
+	return t
+
+
+
+func house_cap(home: int) -> int:
+	var it: Dictionary = items[home]
+	for k: String in D.ANIMALS:
+		if D.ANIMALS[k]["home"] == it["kind"]:
+			return D.ANIMALS[k]["cap"] + D.UP_HOUSE_CAP * (it["level"] - 1)
+	return 0
+
+
+
+func bonus_mul(key: String) -> float:
+	var m: = 1.0
+	for h: String in helpers:
+		m *= D.HELPERS[h]["effect"].get(key, 1.0)
+	return m
+
+
+func bonus_add(key: String) -> float:
+	var v: = 0.0
+	for h: String in helpers:
+		v += D.HELPERS[h]["effect"].get(key, 0.0)
+	return v
+
+
+func buy_helper(kind: String) -> String:
+	if not D.HELPERS.has(kind):
+		return "invalido"
+	var def: Dictionary = D.HELPERS[kind]
+	if helpers.has(kind):
+		return "limite"
+	if def["level"] > palace_level():
+		return "bloqueado"
+	if not can_afford(def["cost"]):
+		return "falta_" + missing(def["cost"])
+	pay(def["cost"])
+	helpers[kind] = true
+	events.append(["helper", kind])
+	return ""
+
+
+func buy_animal(kind: String) -> String:
+	var def: Dictionary = D.ANIMALS[kind]
+	var home: = 0
+	for it: Dictionary in items.values():
+		if it["kind"] == def["home"] and it["job"] == "" and animals_in(it["id"]).size() < house_cap(it["id"]):
+			home = it["id"]
+			break
+	if home == 0:
+		return "sem_casa"
+	if not can_afford(def["cost"]):
+		return "falta_" + missing(def["cost"])
+	pay(def["cost"])
+	var a: = {"id": next_id, "kind": kind, "home": home, "fed": 0.0}
+	next_id += 1
+	animals.append(a)
+	events.append(["animal", a["id"]])
+	return ""
+
+
+func house_status(home: int) -> Dictionary:
+	var s: = {"fome": 0, "produzindo": 0, "pronto": 0, "left": 0.0}
+	for a: Dictionary in animals_in(home):
+		var st: = animal_state(a)
+		s[st] += 1
+		if st == "produzindo":
+			var left: float = a["fed"] + animal_time(a["kind"], a["home"]) - now
+			s["left"] = left if s["left"] == 0.0 else min(s["left"], left)
+	return s
+
+
+func feed(home: int) -> String:
+	if items.has(home) and items[home]["job"] != "":
+		return "em_obra"
+	var fed: = 0
+	var lack: = ""
+	for a: Dictionary in animals_in(home):
+		if animal_state(a) != "fome":
+			continue
+		var f: Dictionary = D.ANIMALS[a["kind"]]["feed"]
+		if not can_afford(f):
+			lack = missing(f)
+			break
+		pay(f)
+		a["fed"] = now
+		fed += 1
+		counters["feed"] += 1
+	if fed > 0:
+		events.append(["fed", home, fed])
+		return ""
+	return "falta_" + lack if lack != "" else "nada"
+
+
+func collect(home: int) -> String:
+	if items.has(home) and items[home]["job"] != "":
+		return "em_obra"
+	var got: = 0
+	var full: = false
+	for a: Dictionary in animals_in(home):
+		if animal_state(a) != "pronto":
+			continue
+		var out: Dictionary = D.ANIMALS[a["kind"]]["out"]
+		if not room_for(out):
+			full = true
+			break
+		for k: String in out:
+			add_res(k, out[k], home)
+		a["fed"] = 0.0
+		got += 1
+		counters["collect"] += 1
+	if got > 0:
+		events.append(["collected", home, got])
+		return ""
+	return "cheio" if full else "nada"
+
+
+
+func _gen_decree() -> Dictionary:
+	var lvl: = palace_level()
+	var pool: = []
+	for i in D.DECREES.size():
+		var t: Dictionary = D.DECREES[i]
+		if t["level"] > lvl:
+			continue
+
+		if t.has("needs") and count_built(t["needs"]) < 1:
+			continue
+		var dup: = false
+		for other: Dictionary in decrees:
+			if other["tpl"] == i:
+				dup = true
+		if not dup:
+			pool.append(i)
+	var pick: int = pool[rng.randi() % pool.size()]
+	var tpl: Dictionary = D.DECREES[pick]
+
+
+	var n: int = 0
+	if tpl["level"] <= 3:
+		n = int(tpl["n"][min(lvl - 1, 2)] * (1.0 + 0.5 * max(0, lvl - 3)))
+	else:
+		n = tpl["n"][clamp(lvl - 4, 0, 2)]
+	var d: = {"tpl": pick, "need": n, "base": 0, "reward": {}}
+	if tpl["type"] == "deliver":
+		var unit: float = D.VALUE[tpl["item"]] if D.VALUE.has(tpl["item"]) else price_of(tpl["item"]) * 1.3
+		d["reward"] = {"moedas": int(unit * n * 1.6) + 10}
+	else:
+		d["base"] = counters[tpl["key"]]
+		d["reward"] = {"moedas": 20 + n * 6}
+
+
+	if rng.randi() % 3 == 0:
+		d["reward"]["pedra"] = 6 + lvl * 8
+	else:
+		d["reward"]["madeira"] = 12 + lvl * 12
+	return d
+
+
+func decree_text(d: Dictionary) -> String:
+	return D.DECREES[d["tpl"]]["text"] %d["need"]
+
+
+func decree_have(d: Dictionary) -> int:
+	var tpl: Dictionary = D.DECREES[d["tpl"]]
+	if tpl["type"] == "deliver":
+		return min(res[tpl["item"]], d["need"])
+	return min(counters[tpl["key"]] - d["base"], d["need"])
+
+
+func decree_done(d: Dictionary) -> bool:
+	return decree_have(d) >= d["need"]
+
+
+func claim(i: int) -> String:
+	if i < 0 or i >= decrees.size():
+		return "invalido"
+	var d: Dictionary = decrees[i]
+	if not decree_done(d):
+		return "incompleto"
+	var tpl: Dictionary = D.DECREES[d["tpl"]]
+	if tpl["type"] == "deliver":
+		add_res(tpl["item"], - d["need"])
+	for k: String in d["reward"]:
+		add_res(k, d["reward"][k])
+	decrees[i] = {"tpl": -1}
+	decrees[i] = _gen_decree()
+	counters["decrees"] += 1
+	events.append(["decree", i])
+	return ""
+
+
+
+func to_dict() -> Dictionary:
+
+	var d: = _island_to_dict()
+	d.merge({"v": 1, "now": now, "res": res.duplicate(), "stash": stash.duplicate(), 
+		"decrees": decrees.duplicate(true), "counters": counters.duplicate(), "next_id": next_id, 
+		"tutorial": tutorial, "helpers": helpers.keys(), 
+		"island": island, "islands": islands.duplicate(true), "bridges": bridges.keys(), "plevel": palace_level(), "tips": tips.keys(), 
+		"mg_energy": mg_energy, "mg_energy_at": mg_energy_at, "mg_stats": mg_stats.duplicate(true), 
+		"mg_progress": mg_progress.duplicate(true)})
+	return d
+
+
+func from_dict(d: Dictionary) -> bool:
+	if int(d.get("v", 0)) != 1:
+		return false
+	now = d["now"]
+	res = {}
+	for k: String in D.RES:
+		res[k] = int(d["res"].get(k, 0))
+	_island_from_dict(d)
+
+	island = d.get("island", "central")
+	if not D.ISLANDS.has(island):
+		island = "central"
+	islands.clear()
+	var saved: Dictionary = d.get("islands", {})
+	for id: String in saved:
+		if D.ISLANDS.has(id) and id != island:
+			islands[id] = saved[id]
+	bridges.clear()
+	for b: Variant in d.get("bridges", []):
+		if D.ISLANDS.has(b):
+			bridges[b] = true
+	plevel = int(d.get("plevel", 1))
+	mg_energy = int(d.get("mg_energy", D.MG_ENERGY_MAX))
+	mg_energy_at = float(d.get("mg_energy_at", now))
+	mg_stats = {}
+	var ms: Dictionary = d.get("mg_stats", {})
+	for k: String in ms:
+		mg_stats[k] = {"plays": int(ms[k].get("plays", 0)), "wins": int(ms[k].get("wins", 0)), "best": int(ms[k].get("best", 0))}
+	_fest_other = -1
+	mg_last = {}
+	mg_progress_from(d.get("mg_progress", {}))
+	tips.clear()
+	for tp: Variant in d.get("tips", []):
+		tips[str(tp)] = true
+	helpers.clear()
+	for h: Variant in d.get("helpers", []):
+		if D.HELPERS.has(h):
+			helpers[h] = true
+	stash = {}
+	for k: String in d["stash"]:
+		stash[k] = int(d["stash"][k])
+	decrees.clear()
+	for raw: Dictionary in d["decrees"]:
+		var rw: = {}
+		for k: String in raw["reward"]:
+			rw[k] = int(raw["reward"][k])
+		decrees.append({"tpl": int(raw["tpl"]), "need": int(raw["need"]), "base": int(raw["base"]), "reward": rw})
+	for k: String in counters:
+		counters[k] = int(d["counters"].get(k, 0))
+	next_id = int(d["next_id"])
+	tutorial = int(d["tutorial"])
+	palace_level()
+	events.clear()
+	return true
+
+
+
+func offline_report(t: float) -> Dictionary:
+	var before_jobs: = builders_busy()
+	var away: = t - now
+	tick(t)
+	var ripe: = 0
+	for it: Dictionary in items.values():
+		if crop_stage(it) == 2:
+			ripe += 1
+	var ready: = 0
+	for a: Dictionary in animals:
+		if animal_state(a) == "pronto":
+			ready += 1
+	for it: Dictionary in items.values():
+		ready += it["shelf"].size()
+	return {"away": away, "obras": before_jobs - builders_busy(), "maduros": ripe, "produtos": ready}
+
+
+
+
+
+func mg_can(info: Dictionary, open_all: = false) -> String:
+	if not open_all and count_built("festival") < 1 and island == "central":
+		return "sem_festival"
+	if not open_all and palace_level() < info.get("level", 1):
+		return "bloqueado"
+	if not open_all and info.get("island", "") != "" and info["island"] != island:
+		return "outra_ilha"
+	var cost: Dictionary = info.get("cost", {})
+	if mg_energy < cost.get("energia", 0):
+		return "sem_energia"
+	var res_cost: = cost.duplicate()
+	res_cost.erase("energia")
+	if not can_afford(res_cost):
+		return "falta_" + missing(res_cost)
+	return ""
+
+
+func mg_start(id: String, info: Dictionary, open_all: = false) -> String:
+	var err: = mg_can(info, open_all)
+	if err != "":
+		return err
+	var cost: Dictionary = info.get("cost", {}).duplicate()
+	if cost.has("energia"):
+		if mg_energy >= mg_energy_max():
+			mg_energy_at = now
+		mg_energy -= cost["energia"]
+		cost.erase("energia")
+	pay(cost)
+	var s: Dictionary = mg_stats.get(id, {"plays": 0, "wins": 0, "best": 0})
+	s["plays"] += 1
+	mg_stats[id] = s
+	events.append(["mg_start", id])
+	return ""
+
+
+
+
+
+
+func mg_finish(id: String, result: Dictionary, featured: = false) -> Dictionary:
+	var got: = {}
+	var s: Dictionary = mg_stats.get(id, {"plays": 1, "wins": 0, "best": 0})
+	if result.get("win", false):
+		s["wins"] += 1
+	s["best"] = max(s["best"], int(result.get("score", 0)))
+	mg_stats[id] = s
+	var rw: Dictionary = result.get("rewards", {})
+	for k: String in rw:
+		if not k in D.RES:
+			continue
+		var n: int = int(rw[k]) * (2 if featured else 1)
+		var added: = add_res(k, n)
+		if added > 0:
+			got[k] = added
+	_mg_apply_progress(id, result)
+	events.append(["mg_done", id, got])
+	return got
+
+
+func mg_energy_left() -> float:
+	if mg_energy >= mg_energy_max():
+		return 0.0
+	return max(0.0, mg_energy_at + D.MG_ENERGY_EVERY - now)
+
+
+
+const MG_TICKETS_STAR: = 2
+const MG_TICKETS_WIN: = 1
+const MG_TICKETS_RECORD: = 1
+const MG_TICKETS_GAME_MAX: = 10
+
+const MG_COIN_PACKS: = [
+	{"id": "punhado", "name": "Punhado", "n": 1, "price": 400}, 
+	{"id": "saquinho", "name": "Saquinho", "n": 5, "price": 1800}, 
+	{"id": "bau", "name": "Baú", "n": 12, "price": 4000}, 
+]
+
+
+const MG_IAP_PACKS: = [
+	{"id": "iap_sacola", "name": "Sacola de fichas", "n": 25, "price": "R$ 4,90"}, 
+	{"id": "iap_carroca", "name": "Carroça de fichas", "n": 80, "price": "R$ 12,90"}, 
+	{"id": "iap_celeiro", "name": "Celeiro de fichas", "n": 250, "price": "R$ 29,90"}, 
+]
+
+
+static func mg_blank() -> Dictionary:
+	return {"stars": {}, "best": {}, "tickets": 0, "unlocked": [], "equip": {}, "meta": {}}
+
+
+
+func mg_prog(id: String) -> Dictionary:
+	if not mg_progress.has(id):
+		mg_progress[id] = mg_blank()
+	return mg_progress[id]
+
+
+func mg_tickets(id: String) -> int:
+	return int(mg_progress.get(id, {}).get("tickets", 0))
+
+
+func mg_stars(id: String, lvl: int) -> int:
+	return int(mg_progress.get(id, {}).get("stars", {}).get(str(lvl), 0))
+
+
+func mg_stars_total(id: String) -> int:
+	var n: = 0
+	for k: String in mg_progress.get(id, {}).get("stars", {}):
+		n += int(mg_progress[id]["stars"][k])
+	return n
+
+
+func mg_inv(id: String, item: String) -> int:
+	return int(mg_progress.get(id, {}).get("meta", {}).get("inv", {}).get(item, 0))
+
+
+func _mg_apply_progress(id: String, result: Dictionary) -> void :
+	var p: = mg_prog(id)
+	var win: bool = result.get("win", false)
+	var lvl: = int(result.get("level", 0))
+	var last: = {"level": lvl, "stars": 0, "old_stars": 0, "new_stars": 0, "record": false, "tickets": 0, "total": 0}
+	var t: = 0
+	if lvl > 0:
+		var key: = str(lvl)
+		var ns: = clampi(int(result.get("stars", 1 if win else 0)), 0, 3)
+		if not win:
+			ns = 0
+		var old: = int(p["stars"].get(key, 0))
+		last["stars"] = ns
+		last["old_stars"] = old
+		if ns > old:
+			p["stars"][key] = ns
+			last["new_stars"] = ns - old
+			t += (ns - old) * MG_TICKETS_STAR
+		var sc: = int(result.get("score", 0))
+		if sc > int(p["best"].get(key, 0)):
+			if p["best"].has(key) and win:
+				last["record"] = true
+				t += MG_TICKETS_RECORD
+			p["best"][key] = sc
+	if win:
+		t += MG_TICKETS_WIN
+	t += clampi(int(result.get("tickets", 0)), 0, MG_TICKETS_GAME_MAX)
+	p["tickets"] = int(p["tickets"]) + t
+	last["tickets"] = t
+
+	var used: Dictionary = result.get("used", {})
+	if not used.is_empty():
+		var inv: Dictionary = p["meta"].get("inv", {})
+		for k: String in used:
+			inv[k] = maxi(0, int(inv.get(k, 0)) - int(used[k]))
+			if inv[k] == 0:
+				inv.erase(k)
+		p["meta"]["inv"] = inv
+	var pm: Dictionary = result.get("progress_meta", {})
+	for k: String in pm:
+		if k != "inv":
+			p["meta"][k] = pm[k]
+	last["total"] = int(p["tickets"])
+	mg_last = last
+
+
+
+func mg_buy_tickets_with_coins(id: String, pack: Variant) -> String:
+	var pk: = {}
+	for i in MG_COIN_PACKS.size():
+		if (pack is int and i == pack) or (pack is String and MG_COIN_PACKS[i]["id"] == pack):
+			pk = MG_COIN_PACKS[i]
+	if pk.is_empty():
+		return "nada"
+	var cost: = {"moedas": int(pk["price"])}
+	if not can_afford(cost):
+		return "falta_moedas"
+	pay(cost)
+	var p: = mg_prog(id)
+	p["tickets"] = int(p["tickets"]) + int(pk["n"])
+	events.append(["mg_tickets", id, int(pk["n"])])
+	return ""
+
+
+
+func mg_iap_credit(id: String, pack_id: String) -> String:
+	for pk: Dictionary in MG_IAP_PACKS:
+		if pk["id"] == pack_id:
+			var p: = mg_prog(id)
+			p["tickets"] = int(p["tickets"]) + int(pk["n"])
+			events.append(["mg_tickets", id, int(pk["n"])])
+			return ""
+	return "nada"
+
+
+
+
+func mg_shop_buy(id: String, item_id: String, shop: Array = []) -> String:
+	if shop.is_empty():
+		shop = load("res://scripts/minigames/registry.gd").shop(id)
+	var item: = {}
+	for it: Dictionary in shop:
+		if it["id"] == item_id:
+			item = it
+	if item.is_empty():
+		return "nada"
+	var p: = mg_prog(id)
+	var kind: String = item.get("kind", "perm")
+	if kind != "boost" and item_id in p["unlocked"]:
+		return "ja_tem"
+	var price: = int(item.get("price", 0))
+	if int(p["tickets"]) < price:
+		return "sem_fichas"
+	p["tickets"] = int(p["tickets"]) - price
+	if kind == "boost":
+		var inv: Dictionary = p["meta"].get("inv", {})
+		inv[item_id] = int(inv.get(item_id, 0)) + int(item.get("n", 1))
+		p["meta"]["inv"] = inv
+	else:
+		p["unlocked"].append(item_id)
+		if kind == "skin":
+			p["equip"][String(item.get("slot", "skin"))] = item_id
+	events.append(["mg_buy", id, item_id])
+	return ""
+
+
+
+func mg_equip(id: String, slot: String, item: String) -> String:
+	var p: = mg_prog(id)
+	if item == "":
+		p["equip"].erase(slot)
+		return ""
+	if not item in p["unlocked"]:
+		return "bloqueado"
+	p["equip"][slot] = item
+	return ""
+
+
+
+
+func mg_progress_from(raw: Variant) -> void :
+	mg_progress = {}
+	if raw is Dictionary:
+		for id: Variant in raw:
+			var src: Variant = raw[id]
+			if not src is Dictionary:
+				continue
+			var p: = mg_blank()
+			for k: Variant in src.get("stars", {}):
+				var v: = clampi(int(src["stars"][k]), 0, 3)
+				if int(str(k)) > 0 and v > 0:
+					p["stars"][str(int(str(k)))] = v
+			for k: Variant in src.get("best", {}):
+				if int(str(k)) > 0:
+					p["best"][str(int(str(k)))] = int(src["best"][k])
+			p["tickets"] = maxi(0, int(src.get("tickets", 0)))
+			for u: Variant in src.get("unlocked", []):
+				if not str(u) in p["unlocked"]:
+					p["unlocked"].append(str(u))
+			var eq: Variant = src.get("equip", {})
+			if eq is Dictionary:
+				for k: Variant in eq:
+					if str(eq[k]) in p["unlocked"]:
+						p["equip"][str(k)] = str(eq[k])
+			var meta: Variant = src.get("meta", {})
+			if meta is Dictionary:
+				p["meta"] = (meta as Dictionary).duplicate(true)
+				var inv: Variant = p["meta"].get("inv", {})
+				var clean: = {}
+				if inv is Dictionary:
+					for k: Variant in inv:
+						if int(inv[k]) > 0:
+							clean[str(k)] = int(inv[k])
+				p["meta"]["inv"] = clean
+			mg_progress[str(id)] = p
+	var cw: = int(mg_stats.get("combo", {}).get("wins", 0))
+	if cw > 0 and mg_stars_total("combo") == 0:
+		var p: = mg_prog("combo")
+		for i in range(1, mini(cw, 60) + 1):
+			p["stars"][str(i)] = 1
+
+
+
+
+func festivals_built() -> int:
+	if _fest_other < 0 or _fest_isl != island:
+		_fest_isl = island
+		_fest_other = 0
+		for isl: String in islands:
+			for it: Variant in islands[isl].get("items", []):
+				if it is Dictionary and it.get("kind", "") == "festival" and it.get("job", "") != "build":
+					_fest_other += 1
+	return count_built("festival") + _fest_other
+
+
+func mg_energy_max() -> int:
+	return D.MG_ENERGY_MAX + festivals_built() * D.MG_FESTIVAL_BONUS

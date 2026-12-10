@@ -1,0 +1,5 @@
+.godot/
+farm-game/.godot/
+farm-game/build/
+*.apk
+*.idsig

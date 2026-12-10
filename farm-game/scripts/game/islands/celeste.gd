@@ -1,0 +1,72 @@
+extends RefCounted
+
+
+
+
+const PACK: = {
+	"id": "celeste", 
+	"island": {"name": "Ilha Celeste", "seed": 73, "dir": Vector2(0, -1), 
+		"bridge": {"level": 5, "cost": {"moedas": 1300, "madeira": 450, "pedra": 350, "queijo": 6}}, 
+		"decree": "DECRETO ESPECIAL: construam uma ponte até o céu. Coroa eu já tenho; falta a auréola. Ninguém olha para baixo.", 
+		"theme": {"ground": Color(0.66, 0.88, 0.6), "cloud": Color(1.0, 0.86, 0.5), "ambient": Color(0.86, 0.8, 0.72), "sun": Color(1.0, 0.9, 0.7), 
+			"sky_top": Color(0.56, 0.8, 1.0), "sky_horizon": Color(0.92, 0.97, 1.0), "puddles": 0}, 
+		"obstacles": {"start": {"obs_nuvem": 7, "obs_arco_iris": 3, "obs_pena": 5, "obs_pedra_flutuante": 5, "obs_ninho": 5}, 
+			"spawn": ["obs_nuvem", "obs_nuvem", "obs_pena", "obs_ninho", "obs_ninho", "obs_pedra_flutuante", "obs_pedra_flutuante", "obs_arco_iris"]}, 
+		"rule": {"crop_time": 0.9, "build_time": 1.1}, 
+		"rule_text": "Vento leve: as plantas crescem 10% mais rápido, mas as obras balançam e demoram 10% a mais."}, 
+	"res": {
+		"mel": {"name": "Mel", "store": "celeiro", "price": 22, "color": Color(1.0, 0.72, 0.12), "sell_after": "plumas", 
+			"how": "alimente as abelhas da Colmeia, na Ilha Celeste", "use": "bolo de mel na Cozinha, o Beija-flor, e venda"}, 
+		"la_nuvem": {"name": "Lã de Nuvem", "store": "celeiro", "price": 40, "value": 52, "color": Color(0.9, 0.94, 1.0), "sell_after": "mel", 
+			"how": "alimente as ovelhas-nuvem do Curral das Nuvens, na Ilha Celeste", "use": "vender; vale muito (é macia demais para tricotar)"}, 
+		"algodao_doce": {"name": "Algodão-doce", "store": "silo", "price": 7, "color": Color(1.0, 0.68, 0.86), "sell_after": "pimenta", 
+			"how": "desfaça as nuvens presas no chão da Ilha Celeste", "use": "vender; as crianças da vila agradecem"}, 
+		"bolo_mel": {"name": "Bolo de Mel", "store": "celeiro", "color": Color(0.86, 0.56, 0.22), "sell_after": "la_nuvem", 
+			"how": "asse farinha, mel e ovo na Cozinha", "use": "vender; vale bem"}, 
+	}, 
+	"items": {
+		"colmeia": {"name": "Colmeia", "size": [2, 2], "cat": "build", "cost": {"madeira": 90, "pedra": 30}, "time": 90, "limit": [0, 0, 0, 0, 2, 3], "island": "celeste", "after": "terreiro", "upgradable": true, 
+			"desc": "Casa de até 4 abelhas. Só existe na Ilha Celeste."}, 
+		"curral_nuvens": {"name": "Curral das Nuvens", "size": [3, 3], "cat": "build", "cost": {"madeira": 160, "pedra": 80}, "time": 150, "limit": [0, 0, 0, 0, 1, 2], "island": "celeste", "after": "colmeia", "upgradable": true, 
+			"desc": "Casa de até 3 ovelhas-nuvem. Fica um palmo acima do chão."}, 
+		"rochedo": {"name": "Rochedo das Cabras", "size": [3, 3], "cat": "build", "cost": {"madeira": 60, "pedra": 150}, "time": 150, "limit": [0, 0, 0, 0, 1, 2], "island": "celeste", "after": "curral_nuvens", "upgradable": true, 
+			"desc": "Casa de até 3 cabras-aladas. Elas preferem o andar de cima."}, 
+		"obs_nuvem": {"name": "Nuvem presa", "size": [2, 2], "cat": "obs", "cost": {}, "time": 10, "yield": {"algodao_doce": 3}}, 
+		"obs_arco_iris": {"name": "Arco-íris quebrado", "size": [2, 1], "cat": "obs", "cost": {"moedas": 25}, "time": 35, "yield": {"pedra": 22}}, 
+		"obs_pena": {"name": "Pena gigante", "size": [2, 1], "cat": "obs", "cost": {}, "time": 8, "yield": {"madeira": 8, "plumas": 1}}, 
+		"obs_pedra_flutuante": {"name": "Pedra flutuante", "size": [1, 1], "cat": "obs", "cost": {"moedas": 15}, "time": 30, "yield": {"pedra": 15}}, 
+		"obs_ninho": {"name": "Ninho abandonado", "size": [2, 2], "cat": "obs", "cost": {"moedas": 10}, "time": 20, "yield": {"madeira": 20}}, 
+	}, 
+	"crops": {}, 
+	"animals": {
+		"abelha": {"name": "Abelha", "home": "colmeia", "cap": 4, "cost": {"graos": 80, "moedas": 150}, "feed": {"girassol": 1}, "t": 300, "out": {"mel": 1}, "after": "sapo", 
+			"look": {"body": "alado", "color": Color(1.0, 0.8, 0.14), "color2": Color(0.9, 0.62, 0.08), "stripes": Color(0.16, 0.11, 0.1), "stinger": true, 
+				"face": Color(0.24, 0.17, 0.14), "antennae": Color(0.16, 0.11, 0.1), "wings": "inseto", "wing_color": Color(0.86, 0.95, 1.0), "wing": 1.15, 
+				"fat": 0.24, "len": 1.25, "head": 0.17, "eye": 0.52, "hover": 0.9, "says": ["BZZZ", "bzz?", "Zum zum."], "quirk": "looping", "speed": 1.8}}, 
+		"ovelha_nuvem": {"name": "Ovelha-nuvem", "home": "curral_nuvens", "cap": 3, "cost": {"graos": 100, "moedas": 250}, "feed": {"alface": 2}, "t": 420, "out": {"la_nuvem": 1}, "after": "abelha", 
+			"look": {"body": "quadrupede", "color": Color(1.0, 1.0, 1.0), "color2": Color(0.9, 0.93, 1.0), "pat": "mescla", "face": Color(0.62, 0.7, 0.92), 
+				"wool": true, "tuft": true, "float": 0.22, "fat": 0.38, "len": 0.42, "leg": 0.2, "head": 0.19, "ears": "lateral", "ear": Color(0.62, 0.7, 0.92), "tail": "toco", 
+				"says": ["MÉÉÉ~", "fuuu...", "Mé. Nuvem."], "quirk": "pulo", "speed": 1.0}}, 
+		"cabra_alada": {"name": "Cabra-alada", "home": "rochedo", "cap": 3, "cost": {"graos": 90, "moedas": 200}, "feed": {"repolho": 1}, "t": 300, "out": {"leite": 1}, "after": "ovelha_nuvem", 
+			"look": {"body": "quadrupede", "color": Color(0.97, 0.93, 0.85), "color2": Color(0.72, 0.56, 0.42), "pat": "malhas", "pat_s": 2.2, "face": Color(0.97, 0.93, 0.85), 
+				"muzzle": Color(1.0, 0.98, 0.95), "nose": Color(0.45, 0.32, 0.32), "snout": "nariz", "fat": 0.26, "len": 0.4, "leg": 0.32, "head": 0.2, "ears": "lateral", 
+				"ear": Color(0.72, 0.56, 0.42), "tail": "toco", "wings": "asinha", "wing_color": Color(1.0, 0.98, 0.92), "wing": 1.35, 
+				"horns": Color(0.55, 0.45, 0.38), "beard": Color(0.72, 0.56, 0.42), 
+				"says": ["BÉÉÉ!", "bé?", "Méh."], "quirk": "bater", "speed": 1.9}}, 
+	}, 
+	"helpers": {
+		"beija_flor": {"name": "Beija-flor", "level": 5, "cost": {"moedas": 800, "mel": 4}, "effect": {"animal_speed": 0.9}, 
+			"desc": "Poliniza e anima: bichos 10% mais rápidos.", "near": "bichos", 
+			"look": {"body": "alado", "color": Color(0.16, 0.74, 0.56), "color2": Color(0.08, 0.48, 0.44), "belly": Color(0.97, 0.97, 0.9), "face": Color(0.16, 0.74, 0.56), 
+				"wings": "pena", "wing_color": Color(0.1, 0.55, 0.5), "flap": 46.0, "beak": Color(0.16, 0.12, 0.12), "beak_len": 0.34, "tail": "tesoura", 
+				"fat": 0.18, "len": 1.2, "head": 0.15, "eye": 0.5, "hover": 1.1, "says": ["vrrrr", "tic!", "..."], "quirk": "disparada", "speed": 3.4}}, 
+	}, 
+	"recipes": {
+		"bolo_mel": {"at": "cozinha", "in": {"farinha": 1, "mel": 2, "ovos": 1}, "t": 200, "out": 1, "after": "geleia"}, 
+	}, 
+	"decrees": [
+		{"type": "deliver", "item": "mel", "n": [2, 4, 6], "level": 5, "needs": "colmeia", "text": "Quero %d potes de mel. A voz imperial anda rouca de tanto decretar."}, 
+		{"type": "deliver", "item": "bolo_mel", "n": [1, 2, 3], "level": 5, "needs": "colmeia", "text": "Tragam %d bolos de mel. É aniversário de alguém. Meu, provavelmente."}, 
+	], 
+	"models": "res://scripts/game/islands/celeste_models.gd", 
+}

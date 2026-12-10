@@ -1,0 +1,62 @@
+extends RefCounted
+
+
+const PACK: = {
+	"id": "central_extra", 
+	"res": {
+		"ervilha": {"name": "Ervilha", "store": "silo", "price": 5, "color": Color(0.55, 0.85, 0.35), "sell_after": "feijao", 
+			"how": "plante ervilha", "use": "vender; mais tarde, sopa na Cozinha"}, 
+		"alho": {"name": "Alho", "store": "silo", "price": 6, "color": Color(0.96, 0.92, 0.9), "sell_after": "ervilha", 
+			"how": "plante alho (Palácio nível 2)", "use": "vender; espanta corvo nas receitas futuras"}, 
+		"melancia": {"name": "Melancia", "store": "silo", "price": 14, "color": Color(0.3, 0.6, 0.25), "sell_after": "abobora", 
+			"how": "plante melancia (Palácio nível 3)", "use": "vender; vale bem"}, 
+		"limao": {"name": "Limão", "store": "silo", "price": 7, "color": Color(0.95, 0.92, 0.25), "sell_after": "maca", 
+			"how": "plante um limoeiro (Palácio nível 3)", "use": "vender; mais tarde, limonada"}, 
+		"ovo_pata": {"name": "Ovo de Pata", "store": "celeiro", "price": 20, "color": Color(0.82, 0.92, 0.88), "sell_after": "ovos", 
+			"how": "alimente os patos com milho (Palácio nível 2)", "use": "vender; é um ovo, só que maior e mais orgulhoso"}, 
+		"leite_cabra": {"name": "Leite de Cabra", "store": "celeiro", "price": 38, "color": Color(0.98, 0.97, 0.9), "sell_after": "leite", 
+			"how": "alimente as cabras com alface (Palácio nível 3)", "use": "queijo de cabra na Queijaria, e venda"}, 
+		"queijo_cabra": {"name": "Queijo de Cabra", "store": "celeiro", "color": Color(0.98, 0.95, 0.85), "sell_after": "queijo", 
+			"how": "cure leite de cabra na Queijaria", "use": "vender; vale muito"}, 
+	}, 
+	"items": {
+		"laguinho": {"name": "Laguinho dos Patos", "size": [3, 3], "cat": "build", "cost": {"madeira": 50, "pedra": 20}, "time": 60, "limit": [0, 1, 1, 2, 2, 3], "after": "galinheiro", "upgradable": true, "desc": "Casa de até 3 patos. Água, uma casinha e muita opinião."}, 
+		"cabril": {"name": "Cabril", "size": [3, 3], "cat": "build", "cost": {"madeira": 90, "pedra": 60}, "time": 120, "limit": [0, 0, 1, 2, 2, 2], "after": "redil", "upgradable": true, "desc": "Casa de até 2 cabras. Tem pedras para escalar, senão elas escalam o Palácio."}, 
+	}, 
+	"crops": {
+		"ervilha": {"name": "Ervilha", "t": 600, "seed": 3, "out": {"ervilha": 3}, "level": 1, "after": "feijao", 
+			"look": {"form": "arbusto", "leaf": Color(0.35, 0.72, 0.3), "fruit": Color(0.55, 0.85, 0.35), "pod": "vagem"}}, 
+		"alho": {"name": "Alho", "t": 900, "seed": 4, "out": {"alho": 3}, "level": 2, "after": "repolho", 
+			"look": {"form": "raiz", "leaf": Color(0.45, 0.7, 0.4), "fruit": Color(0.96, 0.92, 0.9)}}, 
+		"limoeiro": {"name": "Limoeiro", "t": 2700, "seed": 50, "out": {"limao": 4}, "level": 3, "perennial": true, "regrow": 900, "after": "macieira", 
+			"look": {"form": "arvore", "leaf": Color(0.25, 0.62, 0.3), "fruit": Color(0.95, 0.92, 0.25)}}, 
+		"melancia": {"name": "Melancia", "t": 5400, "seed": 20, "out": {"melancia": 2}, "level": 3, "after": "abobora", 
+			"look": {"form": "rasteira", "head": "melancia", "leaf": Color(0.36, 0.7, 0.28), "fruit": Color(0.3, 0.6, 0.25)}}, 
+	}, 
+	"animals": {
+		"pato": {"name": "Pato", "home": "laguinho", "cap": 3, "cost": {"graos": 35, "moedas": 30}, "feed": {"milho": 2}, "t": 150, "out": {"ovo_pata": 1}, "after": "galinha", 
+			"look": {"body": "ave", "color": Color(0.99, 0.98, 0.94), "color2": Color(0.9, 0.9, 0.86), "face": Color(0.99, 0.98, 0.94), "beak": Color(1.0, 0.62, 0.12), 
+				"bill": "largo", "fat": 0.3, "leg": 0.13, "head": 0.17, "eye": 0.4, "says": ["QUÁ!", "quá quá", "Quá?"], "quirk": "bater", "speed": 1.3}}, 
+		"cabra": {"name": "Cabra", "home": "cabril", "cap": 2, "cost": {"graos": 70, "moedas": 90}, "feed": {"alface": 2}, "t": 280, "out": {"leite_cabra": 1}, "after": "ovelha", 
+			"look": {"body": "quadrupede", "color": Color(0.96, 0.94, 0.9), "color2": Color(0.62, 0.48, 0.36), "pat": "malhas", "pat_s": 1.8, "face": Color(0.96, 0.94, 0.9), 
+				"muzzle": Color(1, 0.97, 0.95), "nose": Color(0.95, 0.6, 0.62), "fat": 0.26, "len": 0.4, "leg": 0.32, "head": 0.19, "eye": 0.42, "ears": "lateral", "tail": "toco", 
+				"snout": "nariz", "horns": "curvo", "horn": Color(0.7, 0.62, 0.52), "beard": true, "tip": Color(0.62, 0.48, 0.36), 
+				"says": ["MÉÉÉH", "béh!", "(come uma placa)"], "quirk": "pulo", "speed": 1.8}}, 
+	}, 
+	"helpers": {
+		"cavalo": {"name": "Cavalo de Obra", "level": 3, "cost": {"moedas": 500, "maca": 10}, "effect": {"work_speed": 0.9}, 
+			"desc": "Puxa tábua e pedra para os castores: todas as obras ficam 10% mais rápidas.", "near": "bichos", 
+			"look": {"body": "quadrupede", "color": Color(0.55, 0.33, 0.18), "color2": Color(0.32, 0.2, 0.12), "face": Color(0.55, 0.33, 0.18), "muzzle": Color(0.4, 0.26, 0.16), 
+				"nose": Color(0.15, 0.1, 0.1), "fat": 0.32, "len": 0.56, "leg": 0.5, "head": 0.23, "ears": "pontuda", "ear_in": Color(0.4, 0.25, 0.15), "tuft": true, 
+				"tail": "pendente", "tip": Color(0.2, 0.13, 0.1), "snout": "nariz", "says": ["IIIRRRÍ!", "(bufa)", "Rinch?"], "quirk": "pinote", "speed": 2.4}}, 
+		"capivara": {"name": "Capivara Zen", "level": 2, "cost": {"moedas": 300, "alface": 8}, "effect": {"animal_speed": 0.9}, 
+			"desc": "Acalma a bicharada só de existir: todos os bichos produzem 10% mais rápido.", "near": "bichos", 
+			"look": {"body": "quadrupede", "color": Color(0.62, 0.44, 0.3), "color2": Color(0.5, 0.35, 0.24), "pat": "mescla", "pat_s": 3.0, "face": Color(0.6, 0.42, 0.28), 
+				"muzzle": Color(0.5, 0.34, 0.22), "nose": Color(0.2, 0.14, 0.12), "fat": 0.34, "len": 0.5, "leg": 0.16, "head": 0.24, "eye": 0.28, "ears": "lateral", 
+				"snout": "nariz", "says": ["...", "tranquilo.", "(nada acontece, em paz)"], "quirk": "soneca", "speed": 0.9}}, 
+	}, 
+	"recipes": {
+		"queijo_cabra": {"at": "queijaria", "in": {"leite_cabra": 2}, "t": 300, "out": 1, "after": "manteiga"}, 
+	}, 
+	"models": "res://scripts/game/islands/central_extra_models.gd", 
+}

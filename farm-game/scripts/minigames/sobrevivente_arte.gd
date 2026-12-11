@@ -162,7 +162,7 @@ static func stage_of(level: int) -> int:
 
 
 static func hero(ci: CanvasItem, id: String, level: int, center: Vector2, k: float, t: float, flip: = 1.0,
-		moving: = false, hurt: = false, sil: = false, dir: = 0) -> void :
+		moving: = false, hurt: = false, sil: = false, dir: = 0, pop: = false) -> void :
 	_ci = ci
 	_t = t
 	_sil = sil
@@ -202,6 +202,12 @@ static func hero(ci: CanvasItem, id: String, level: int, center: Vector2, k: flo
 			mod = Color(SIL, 0.92)
 		elif _hurt:
 			mod = Color(2.2, 0.7, 0.7)
+		if pop and not sil:
+			# contorno claro (adesivo) pra destacar o herói do chão e das pragas
+			var ow: = 3.2 / maxf(k, 0.1)
+			var oc: = Color(40, 40, 36, 0.95)
+			for q in 8:
+				SP.draw(ci, spr, Vector2.RIGHT.rotated(q * TAU / 8.0) * ow, 196.0, 1.0, oc)
 		SP.draw(ci, spr, Vector2.ZERO, 196.0, 1.0, mod)
 		ci.draw_set_transform_matrix(Transform2D.IDENTITY)
 		_sil = false

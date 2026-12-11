@@ -1118,12 +1118,31 @@ func _mines(view: Rect2) -> void :
 			continue
 		var s: = _w2s(sim.p_pos[i])
 		var blink: = sim.p_life[i] < 2.0 and fmod(anim, 0.3) < 0.15
-		_xf(s, sin(anim * 3.0 + i) * 0.1, Vector2(1.0, 1.25))
-		ci.draw_circle(Vector2.ZERO, 9.5, INK)
-		ci.draw_circle(Vector2.ZERO, 7.5, Color(1, 0.4, 0.3) if blink else Color(1.0, 0.96, 0.85))
-		ci.draw_circle(Vector2(-2.5, -3), 2.2, WHITE)
+		_ell(s + Vector2(0, 10), 11.0, 4.0, Color(0, 0, 0, 0.25))
+		if blink:
+			_glow(s, 26.0, Color(1, 0.25, 0.15), 0.7)
+		_xf(s, sin(anim * 3.0 + i) * 0.12, Vector2(1.0, 1.0))
+		_egg(Vector2.ZERO, 9.0, Color(1, 0.45, 0.35) if blink else Color(1.0, 0.96, 0.86))
+		# pavio aceso
+		ci.draw_line(Vector2(0, -12), Vector2(4, -19), INK, 4.0)
+		ci.draw_line(Vector2(0, -12), Vector2(4, -19), Color(0.6, 0.45, 0.3), 2.0)
 		_xf(Vector2.ZERO)
-		ci.draw_line(s + Vector2(0, -12), s + Vector2(3, -17), Color(1, 0.7, 0.2), 2.0)
+		var tip: = s + Vector2(4, -19)
+		for q in 4:
+			var h: = _hash(q + i * 7, int(anim * 24.0))
+			var o: = Vector2((h % 13) - 6.0, - (h / 13 % 9)) * 0.9
+			ci.draw_circle(tip + o, 1.5 + (h % 3), Color(1.0, 0.55 + (h % 40) / 100.0, 0.15))
+		ci.draw_circle(tip, 2.5, Color(1, 1, 0.8))
+
+
+# ovo com contorno grosso, pintinhas e brilho (centro em c)
+func _egg(c: Vector2, r: float, col: Color) -> void :
+	_ell(c, r * 0.95 + 2.5, r * 1.22 + 2.5, INK)
+	_ell(c, r * 0.95, r * 1.22, col)
+	_ell(c + Vector2(r * 0.15, r * 0.35), r * 0.7, r * 0.75, col.darkened(0.1))
+	ci.draw_circle(c + Vector2(r * 0.35, - r * 0.1), r * 0.12, Color(0.75, 0.6, 0.45, 0.8))
+	ci.draw_circle(c + Vector2( - r * 0.1, r * 0.5), r * 0.1, Color(0.75, 0.6, 0.45, 0.8))
+	_ell(c + Vector2( - r * 0.38, - r * 0.5), r * 0.2, r * 0.32, Color(1, 1, 1, 0.95))
 
 
 func _charge_warn(i: int) -> void :
@@ -1184,15 +1203,19 @@ func _flames() -> void :
 	for b in nb:
 		var dir: = Vector2.RIGHT.rotated(sim.pim_a + TAU * b / nb)
 		var side: = Vector2( - dir.y, dir.x)
-		var pts: = PackedVector2Array([c + side * 6.0, c + dir * ln + side * 22.0, c + dir * (ln + 14.0), c + dir * ln - side * 22.0, c - side * 6.0])
-		ci.draw_colored_polygon(pts, Color(1.0, 0.35, 0.05, 0.35))
-		for q in 14:
-			var u: = fmod(anim * 3.2 + q * 0.0714, 1.0)
+		var pts: = PackedVector2Array([c + side * 6.0, c + dir * ln + side * 24.0, c + dir * (ln + 16.0), c + dir * ln - side * 24.0, c - side * 6.0])
+		ci.draw_colored_polygon(pts, Color(1.0, 0.3, 0.05, 0.22))
+		var core: = PackedVector2Array([c + side * 3.0, c + dir * ln * 0.85 + side * 10.0, c + dir * ln * 0.95, c + dir * ln * 0.85 - side * 10.0, c - side * 3.0])
+		ci.draw_colored_polygon(core, Color(1.0, 0.85, 0.3, 0.3))
+		for q in 16:
+			var u: = fmod(anim * 3.2 + q * 0.0625, 1.0)
 			var p: = c + dir * ln * u + side * sin(q * 2.3 + anim * 9.0) * 14.0 * u
-			var r: = 5.0 + 11.0 * u
-			ci.draw_circle(p, r, Color(1.0, 0.25 + 0.6 * (1.0 - u), 0.05, 0.75 * (1.0 - u * 0.6)))
-		ci.draw_circle(c + dir * 20.0, 9.0, Color(0.9, 0.12, 0.08))
-		ci.draw_arc(c + dir * 20.0, 9.0, 0.0, TAU, 12, INK, 2.0)
+			_flame_puff(p, 5.0 + 11.0 * u, u)
+		var m: = c + dir * 20.0
+		_ell(m, 11.0, 7.0, INK)
+		_ell(m, 9.0, 5.5, Color(0.9, 0.12, 0.08))
+		ci.draw_line(m - dir * 9.0, m - dir * 14.0, Color(0.3, 0.6, 0.2), 3.0)
+		ci.draw_circle(m + Vector2(-3, -2), 1.8, Color(1, 0.7, 0.6))
 
 
 func _ground(view: Rect2) -> void :
@@ -1216,7 +1239,12 @@ func _ground(view: Rect2) -> void :
 
 const CHAO_IA: = ["chao_horta", "chao_milharal", "chao_cemiterio"]
 const CHAO_ESC: = 2.0
-const HERO_IA_ESC: = 1.3
+const HERO_IA_ESC: = 1.65
+const GEM: = [Vector2(0, -1.35), Vector2(0.88, -0.45), Vector2(0.75, 0.55), Vector2(0, 1.15), Vector2(-0.75, 0.55), Vector2(-0.88, -0.45)]
+const KERNEL: = [Vector2(8, 0), Vector2(3, -5.5), Vector2(-4.5, -5), Vector2(-7, 0), Vector2(-4.5, 5), Vector2(3, 5.5)]
+const KERNEL_OUT: = [Vector2(11, 0), Vector2(4, -8), Vector2(-6, -7.5), Vector2(-9.5, 0), Vector2(-6, 7.5), Vector2(4, 8)]
+const FEATHER: = [Vector2(12, 0), Vector2(4, -4.5), Vector2(-6, -5), Vector2(-12, -1.5), Vector2(-9, 0), Vector2(-12, 2), Vector2(-6, 5), Vector2(4, 4.5)]
+const FEATHER_OUT: = [Vector2(15, 0), Vector2(5, -6.5), Vector2(-7, -7), Vector2(-15, -2.5), Vector2(-12, 0), Vector2(-15, 3), Vector2(-7, 7), Vector2(5, 6.5)]
 # props IA por mapa: [sprite, altura]
 const PROP_IA: = [[["prop_5", 80.0], ["prop_1", 64.0], ["prop_8", 66.0], ["prop_7", 46.0]],
 	[["prop_0", 120.0], ["prop_6", 70.0], ["prop_3", 64.0], ["prop_0", 110.0]],
@@ -1388,21 +1416,64 @@ func _crop_patch(s: Vector2) -> void :
 
 
 func _gems(view: Rect2) -> void :
+	var many: = sim.g_pos.size() > 160
 	for i in sim.g_pos.size():
 		var p: Vector2 = sim.g_pos[i]
 		if not view.has_point(p):
 			continue
 		var s: = _w2s(p)
 		var v: int = sim.g_val[i]
-		var bob: = sin(anim * 5.0 + i) * 2.0
+		var fly: = sim.g_fly[i] != 0
+		var bob: = 0.0 if fly else sin(anim * 4.0 + i * 0.7) * 3.0
+		var pul: = 0.5 + 0.5 * sin(anim * 5.0 + i * 1.3)
 		if v >= 5:
-			_cob(s + Vector2(0, bob), 0.6, 1.0)
-		else:
-			var r: = 5.0 if v < 3 else 7.0
-			var col: = Color(1.0, 0.84, 0.2) if v < 3 else Color(1.0, 0.6, 0.15)
-			ci.draw_colored_polygon(PackedVector2Array([s + Vector2( - r - 2.5, bob - 1), s + Vector2(0, bob - r * 1.6 - 3), s + Vector2(r + 2.5, bob - 1), s + Vector2(0, bob + r + 2.5)]), INK)
-			ci.draw_colored_polygon(PackedVector2Array([s + Vector2( - r, bob - 1), s + Vector2(0, bob - r * 1.6), s + Vector2(r, bob - 1), s + Vector2(0, bob + r)]), col)
-			ci.draw_circle(s + Vector2( - r * 0.3, bob - r * 0.5), r * 0.28, Color(1, 1, 0.85))
+			if not many:
+				_glow(s + Vector2(0, bob - 4), 30.0, Color(1.0, 0.82, 0.25), 0.3 + 0.2 * pul)
+			_ell(s + Vector2(0, 10), 14.0, 4.5, Color(0, 0, 0, 0.22))
+			_cob(s + Vector2(0, bob - 4), 0.8, 1.0)
+			_twinkle(s + Vector2(10, bob - 14), i, 9.0)
+			continue
+		var big: = v >= 3
+		var r: = 8.5 if not big else 11.0
+		var col: = Color(0.36, 0.9, 0.42) if not big else Color(0.3, 0.72, 1.0)
+		var c: = s + Vector2(0, bob - r * 0.6)
+		if not many:
+			_glow(c, r * 2.6, col, 0.25 + 0.2 * pul)
+		if not fly:
+			_ell(s + Vector2(0, r * 0.7), r * 0.9, r * 0.32, Color(0, 0, 0, 0.22))
+		_gem_shape(c, r, col)
+		if not many:
+			_twinkle(c + Vector2(r * 0.6, - r * 1.1), i, r)
+
+
+func _gem_shape(c: Vector2, r: float, col: Color) -> void :
+	var out: = PackedVector2Array()
+	for q in GEM.size():
+		out.append(c + GEM[q] * (r + 2.6))
+	ci.draw_colored_polygon(out, INK)
+	var body: = PackedVector2Array()
+	for q in GEM.size():
+		body.append(c + GEM[q] * r)
+	ci.draw_colored_polygon(body, col)
+	ci.draw_colored_polygon(PackedVector2Array([body[0], body[1], body[2], body[3], c + Vector2(0, r * 0.1)]), col.darkened(0.28))
+	ci.draw_colored_polygon(PackedVector2Array([body[0], c + Vector2(0, r * 0.1), body[4], body[5]]), col.lightened(0.35))
+	ci.draw_colored_polygon(PackedVector2Array([c + Vector2( - r * 0.42, - r * 0.62), c + Vector2( - r * 0.12, - r * 0.95), c + Vector2( - r * 0.2, - r * 0.3)]), Color(1, 1, 1, 0.9))
+
+
+func _glow(c: Vector2, r: float, col: Color, a: float) -> void :
+	ci.draw_circle(c, r, Color(col, a * 0.35))
+	ci.draw_circle(c, r * 0.62, Color(col, a * 0.55))
+
+
+# brilho em estrela que pisca de vez em quando (fase pelo índice)
+func _twinkle(c: Vector2, i: int, r: float) -> void :
+	var tw: = fmod(anim * 0.7 + i * 0.377, 1.0)
+	if tw > 0.18:
+		return
+	var k: = sin(tw / 0.18 * PI) * r
+	var w: = k * 0.22
+	ci.draw_colored_polygon(PackedVector2Array([c + Vector2(0, - k), c + Vector2(w, 0), c + Vector2(0, k), c + Vector2( - w, 0)]), Color(1, 1, 0.9))
+	ci.draw_colored_polygon(PackedVector2Array([c + Vector2( - k, 0), c + Vector2(0, - w), c + Vector2(k, 0), c + Vector2(0, w)]), Color(1, 1, 0.9))
 
 
 func _cob(s: Vector2, scale: float, alpha: float, ang: = -0.6) -> void :
@@ -1957,8 +2028,18 @@ func _hero(s: Vector2) -> void :
 	if sim.invis_t > 0.0:
 		_ell(s + Vector2(0, -6), 34, 30, Color(0.7, 0.7, 0.75, 0.35 + 0.1 * sin(anim * 9.0)))
 	var blink: = sim.invuln_t > 0.0 and sim.dash_t <= 0.0 and sim.invis_t <= 0.0 and fmod(anim, 0.16) < 0.08
+	var hk: = 0.42 * HERO_IA_ESC if SPR.enabled else 0.42
+	# anel no chão marcando o jogador
+	var ft: = s + Vector2(0, -6 + 88.0 * hk)
+	var pu: = 0.5 + 0.5 * sin(anim * 4.0)
+	_ell(ft, 46.0 * hk + 8.0, 16.0 * hk + 4.0, Color(1.0, 0.95, 0.55, 0.16 + 0.08 * pu))
+	var ring: = PackedVector2Array()
+	for q in 33:
+		var a: = q * TAU / 32.0
+		ring.append(ft + Vector2(cos(a) * (46.0 * hk + 8.0), sin(a) * (16.0 * hk + 4.0)))
+	ci.draw_polyline(ring, Color(1.0, 0.92, 0.45, 0.65 + 0.25 * pu), 3.0, true)
 	if not blink:
-		ART.hero(ci, sim.hero, hero_lv_, s + Vector2(0, -6), 0.42 * HERO_IA_ESC if SPR.enabled else 0.42, anim, flip, moving, hurt, false, dir)
+		ART.hero(ci, sim.hero, hero_lv_, s + Vector2(0, -6), hk, anim, flip, moving, hurt, false, dir, true)
 	if sim.invis_t > 0.0:
 		# fumaça do Pato-Ninja por cima
 		for q in 6:
@@ -1972,24 +2053,32 @@ func _forks() -> void :
 		return
 	var c: = _w2s(sim.pos)
 	var fr: = sim.fork_r()
-	ci.draw_arc(c, fr, 0.0, TAU, 48, Color(1, 1, 1, 0.12), 14.0, true)
+	ci.draw_arc(c, fr, 0.0, TAU, 56, Color(1, 1, 1, 0.1), 18.0, true)
 	for f in l:
 		var a: float = sim.fork_a + TAU * f / l
 		var fp: = c + Vector2.RIGHT.rotated(a) * fr
 		var tang: = Vector2.RIGHT.rotated(a + PI * 0.5)
 		var rad: = Vector2.RIGHT.rotated(a)
-		ci.draw_arc(c, fr, a - 0.7, a - 0.05, 10, Color(1, 1, 1, 0.3), 6.0, true)
-		var h0: = fp - tang * 22.0
+		# rastro de vento atrás do garfo
+		for q in 4:
+			var a1: = a - 0.08 - q * 0.16
+			ci.draw_arc(c, fr + (q - 1.5) * 3.0, a1 - 0.2, a1, 6, Color(0.85, 0.95, 1.0, 0.45 - q * 0.1), 10.0 - q * 2.0, true)
+		var h0: = fp - tang * 24.0
 		var h1: = fp + tang * 8.0
-		ci.draw_line(h0, h1, INK, 7.0)
-		ci.draw_line(h0, h1, Color(0.72, 0.5, 0.28), 4.0)
-		var metal: = Color(0.82, 0.85, 0.9)
-		ci.draw_line(h1 - rad * 9.0, h1 + rad * 9.0, INK, 6.0)
-		ci.draw_line(h1 - rad * 8.0, h1 + rad * 8.0, metal, 3.0)
+		ci.draw_line(h0, h1, INK, 8.0)
+		ci.draw_line(h0, h1, Color(0.72, 0.5, 0.28), 4.5)
+		ci.draw_line(h0 + rad * 1.2, h1 + rad * 1.2, Color(0.88, 0.68, 0.42), 1.5)
+		var metal: = Color(0.8, 0.84, 0.9)
+		ci.draw_line(h1 - rad * 10.0, h1 + rad * 10.0, INK, 7.0)
+		ci.draw_line(h1 - rad * 9.0, h1 + rad * 9.0, metal, 3.5)
 		for k in 3:
-			var b: = h1 + rad * (k - 1) * 8.0
-			ci.draw_line(b, b + tang * 16.0, INK, 5.0)
-			ci.draw_line(b, b + tang * 15.0, metal, 2.5)
+			var b: = h1 + rad * (k - 1) * 8.5
+			ci.draw_line(b, b + tang * 18.0, INK, 6.0)
+			ci.draw_line(b, b + tang * 17.0, metal, 3.0)
+			ci.draw_line(b + tang * 3.0 - rad * 0.6, b + tang * 14.0 - rad * 0.6, Color(1, 1, 1, 0.85), 1.0)
+		var gl: = fmod(anim * 1.5 + f * 0.31, 1.0)
+		if gl < 0.12:
+			_twinkle(h1 + tang * 18.0, 0, 10.0)
 
 
 func _spray() -> void :
@@ -2001,19 +2090,32 @@ func _spray() -> void :
 	var pts: = PackedVector2Array([c])
 	for k in 9:
 		pts.append(c + d.rotated(-0.55 + k * 0.1375) * rr)
-	ci.draw_colored_polygon(pts, Color(1.0, 0.5, 0.15, 0.28))
-	for k in 22:
+	ci.draw_colored_polygon(pts, Color(1.0, 0.45, 0.1, 0.18))
+	var pts2: = PackedVector2Array([c])
+	for k in 9:
+		pts2.append(c + d.rotated(-0.3 + k * 0.075) * rr * 0.8)
+	ci.draw_colored_polygon(pts2, Color(1.0, 0.75, 0.2, 0.2))
+	for k in 26:
 		var h: = _hash(k, int(anim * 20.0))
 		var a: = (h % 100) / 100.0 * 1.1 - 0.55
 		var dist: = fmod(anim * 400.0 + k * 37.0, rr)
 		var u: = dist / rr
-		var p: = c + d.rotated(a) * dist
-		_disc(p, 3.0 + (h % 4) + u * 5.0, Color(1.0, 0.85 - 0.6 * u, 0.2 - 0.15 * u, 0.9 - 0.4 * u), 0.0)
+		var p: = c + d.rotated(a * (0.4 + u * 0.6)) * dist
+		_flame_puff(p, 4.0 + (h % 4) + u * 9.0, u)
 	var hp_: = c + d * 26.0 + Vector2(0, -6)
-	_disc(hp_, 9.0, Color(0.85, 0.3, 0.15), 2.0)
-	ci.draw_line(hp_, hp_ + d * 16.0, INK, 5.0)
-	ci.draw_line(hp_, hp_ + d * 15.0, Color(0.85, 0.3, 0.15), 2.5)
+	_disc(hp_, 9.0, Color(0.3, 0.55, 0.85), 2.5)
+	ci.draw_line(hp_, hp_ + d * 18.0, INK, 6.0)
+	ci.draw_line(hp_, hp_ + d * 17.0, Color(0.3, 0.55, 0.85), 3.0)
 
+
+# bola de fogo em camadas: fumaça no fim, vermelho por fora, amarelo no miolo
+func _flame_puff(p: Vector2, r: float, u: float) -> void :
+	if u > 0.8:
+		ci.draw_circle(p + Vector2(0, - u * 10.0), r * 1.1, Color(0.35, 0.3, 0.3, 0.35 * (1.0 - u) * 5.0))
+		return
+	ci.draw_circle(p, r * 1.25, Color(0.95, 0.22, 0.08, 0.55 * (1.0 - u * 0.5)))
+	ci.draw_circle(p, r * 0.85, Color(1.0, 0.55, 0.1, 0.85 * (1.0 - u * 0.4)))
+	ci.draw_circle(p, r * 0.42, Color(1.0, 0.95, 0.55, 0.95 * (1.0 - u)))
 
 
 func _seeds(view: Rect2) -> void :
@@ -2022,9 +2124,9 @@ func _seeds(view: Rect2) -> void :
 		if not view.has_point(p):
 			continue
 		var s: = _w2s(p)
-		ci.draw_circle(s, 13.0, Color(0.85, 0.35, 1.0, 0.35))
-		ci.draw_circle(s, 9.0, Color(1.0, 0.6, 0.2, 0.5))
-		_ell(s, 7.0, 5.5, Color(0.98, 0.92, 0.7), 2.0)
+		_glow(s, 17.0, Color(0.75, 0.3, 1.0), 0.55 + 0.2 * sin(anim * 12.0 + i))
+		_disc(s, 7.5, Color(0.6, 0.25, 0.85), 2.5)
+		ci.draw_circle(s + Vector2(-2, -2), 3.0, Color(0.95, 0.8, 1.0))
 
 
 func _shots(view: Rect2) -> void :
@@ -2049,26 +2151,45 @@ func _shots(view: Rect2) -> void :
 		if not view.has_point(p):
 			continue
 		var s: = _w2s(p)
+		var vel: Vector2 = sim.p_vel[i]
+		var d: = vel.normalized() if vel.length() > 1.0 else Vector2.RIGHT
 		match sim.p_kind[i]:
 			0:
-				_disc(s, 5.5, Color(1.0, 0.84, 0.2), 2.0)
-				ci.draw_circle(s + Vector2(-1.5, -1.5), 1.5, WHITE)
+				# grão do bodoque: rastro + grão de milho brilhante
+				ci.draw_line(s - d * 26.0, s, Color(1, 0.85, 0.35, 0.22), 10.0)
+				ci.draw_line(s - d * 16.0, s, Color(1, 0.95, 0.7, 0.5), 5.0)
+				_xf(s, d.angle(), Vector2(1.1, 1.1))
+				ci.draw_colored_polygon(KERNEL_OUT, INK)
+				ci.draw_colored_polygon(KERNEL, Color(1.0, 0.8, 0.18))
+				ci.draw_colored_polygon(PackedVector2Array([Vector2(-5, 1), Vector2(6, 1), Vector2(2.5, 4.5), Vector2(-4, 4)]), Color(0.92, 0.6, 0.1))
+				ci.draw_circle(Vector2(1.5, -2.0), 1.8, Color(1, 1, 0.9))
+				_xf(Vector2.ZERO)
 			1:
 				var u: float = 1.0 - sim.p_life[i] / sim.p_max[i]
-				var hgt: = sin(u * PI) * 80.0
-				_ell(s + Vector2(0, 6), 8.0 * (1.0 - u * 0.3 + 0.3), 3.5, Color(0, 0, 0, 0.2))
-				_xf(s + Vector2(0, - hgt), u * 9.0, Vector2(1.0, 1.25))
-				ci.draw_circle(Vector2.ZERO, 9.0, INK)
-				ci.draw_circle(Vector2.ZERO, 7.0, Color(1.0, 0.97, 0.88))
-				ci.draw_circle(Vector2(-2.5, -2.5), 2.0, WHITE)
+				var hgt: = sin(u * PI) * 90.0
+				_ell(s + Vector2(0, 6), 9.0 * (0.6 + u * 0.4), 3.5, Color(0, 0, 0, 0.15 + 0.15 * u))
+				_xf(s + Vector2(0, - hgt), u * 9.0, Vector2(1.0, 1.0))
+				_egg(Vector2.ZERO, 8.0, Color(1.0, 0.97, 0.88))
 				_xf(Vector2.ZERO)
 			2:
-				_cob(s, 0.85, 1.0, (sim.p_vel[i] as Vector2).angle())
+				# espiga-foguete: chama e fumaça saindo de trás
+				for q in 6:
+					var h: = _hash(q + i * 5, int(anim * 30.0))
+					var back: = s - d * (16.0 + q * 6.0) + Vector2(d.y, - d.x) * ((h % 9) - 4.0)
+					if q < 3:
+						_flame_puff(back, 7.0 - q * 1.2, q * 0.2)
+					else:
+						ci.draw_circle(back, 4.0 + q, Color(0.8, 0.78, 0.75, 0.35 - (q - 3) * 0.1))
+				_ell(s + Vector2(0, 14), 12.0, 3.5, Color(0, 0, 0, 0.18))
+				_cob(s, 0.95, 1.0, d.angle())
 			4:
 				var a: = anim * 18.0 + i
-				_xf(s, a, Vector2(1.2, 1.2))
-				ci.draw_line(Vector2(0, 0), Vector2(0, 14), INK, 5.0)
-				ci.draw_line(Vector2(0, 0), Vector2(0, 13), Color(0.6, 0.4, 0.22), 2.5)
+				# borrão do giro
+				for q in 3:
+					ci.draw_arc(s, 24.0 - q * 3.0, a + 1.6 - q * 0.5, a + 3.0 - q * 0.5, 10, Color(0.85, 0.92, 1.0, 0.45 - q * 0.12), 7.0 - q * 1.5, true)
+				_xf(s, a, Vector2(1.3, 1.3))
+				ci.draw_line(Vector2(0, 0), Vector2(0, 15), INK, 6.0)
+				ci.draw_line(Vector2(0, 0), Vector2(0, 14), Color(0.6, 0.4, 0.22), 3.0)
 				var bl: = PackedVector2Array()
 				for q in 9:
 					var u: = q / 8.0
@@ -2076,30 +2197,53 @@ func _shots(view: Rect2) -> void :
 				for q in 9:
 					var u: = 1.0 - q / 8.0
 					bl.append(Vector2(-10 * sin(u * PI * 0.8), -u * 17 + 1))
-				ci.draw_colored_polygon(bl, Color(0.85, 0.88, 0.95))
-				bl.append(bl[0])
-				ci.draw_polyline(bl, INK, 1.8, true)
+				var ol: = bl.duplicate()
+				ol.append(ol[0])
+				ci.draw_polyline(ol, INK, 5.0, true)
+				ci.draw_colored_polygon(bl, Color(0.82, 0.86, 0.94))
+				var edge: = PackedVector2Array()
+				for q in 7:
+					var u: = 0.1 + q / 8.0
+					edge.append(Vector2(-18 * sin(u * PI * 0.8) - 1, -u * 20 + 2))
+				ci.draw_polyline(edge, Color(1, 1, 1), 2.0, true)
 				_xf(Vector2.ZERO)
-				ci.draw_arc(s, 24.0, a + 2.0, a + 3.2, 8, Color(0.7, 0.85, 1.0, 0.5), 4.0)
 			6:
-				var a: float = (sim.p_vel[i] as Vector2).angle()
-				_xf(s, a, Vector2.ONE)
-				ci.draw_colored_polygon(PackedVector2Array([Vector2(-12, 0), Vector2(0, -4), Vector2(10, 0), Vector2(0, 4)]), INK)
-				ci.draw_colored_polygon(PackedVector2Array([Vector2(-10, 0), Vector2(0, -2.5), Vector2(8, 0), Vector2(0, 2.5)]), Color(0.95, 0.92, 1.0))
-				ci.draw_line(Vector2(-12, 0), Vector2(8, 0), Color(0.6, 0.4, 0.9), 1.2)
+				# pena da Coruja
+				ci.draw_line(s - d * 22.0, s, Color(0.85, 0.75, 1.0, 0.35), 6.0)
+				_xf(s, d.angle(), Vector2(1.2, 1.2))
+				ci.draw_colored_polygon(FEATHER_OUT, INK)
+				ci.draw_colored_polygon(FEATHER, Color(0.96, 0.93, 1.0))
+				ci.draw_colored_polygon(PackedVector2Array([Vector2(-10, 0), Vector2(-2, 3.5), Vector2(8, 1), Vector2(10, 0)]), Color(0.75, 0.62, 0.95))
+				ci.draw_line(Vector2(-14, 0), Vector2(11, 0), Color(0.5, 0.35, 0.75), 1.4)
 				_xf(Vector2.ZERO)
 			3:
 				var r: float = sim.p_r[i]
 				var roll: float = sim.p_life[i] * 8.0
-				_ell(s + Vector2(0, r * 0.8), r, r * 0.3, Color(0, 0, 0, 0.2))
-				_disc(s, r, Color(0.98, 0.55, 0.15), 3.0)
-				for k in 3:
-					var o: = sin(roll + k * 2.1) * r * 0.55
-					ci.draw_line(s + Vector2(o, - r * 0.85), s + Vector2(o, r * 0.85), Color(0.82, 0.4, 0.08), 2.5)
-				ci.draw_circle(s + Vector2( - r * 0.35, - r * 0.4), r * 0.18, Color(1, 0.8, 0.5))
-				var stem: = s + Vector2(cos(roll), sin(roll)) * r * 0.9
-				ci.draw_line(s + Vector2(cos(roll), sin(roll)) * r * 0.6, stem, INK, 6.0)
-				ci.draw_line(s + Vector2(cos(roll), sin(roll)) * r * 0.6, stem, Color(0.36, 0.6, 0.22), 3.5)
+				for q in 3:
+					var h: = _hash(q + i * 3, int(anim * 8.0))
+					var du: = fmod(anim * 3.0 + q * 0.33, 1.0)
+					ci.draw_circle(s - d * (r + 6.0 + du * 18.0) + Vector2((h % 11) - 5.0, r * 0.6 - du * 8.0), 4.0 + du * 6.0, Color(0.7, 0.58, 0.4, 0.5 * (1.0 - du)))
+				_ell(s + Vector2(0, r * 0.85), r * 1.05, r * 0.3, Color(0, 0, 0, 0.22))
+				_pumpkin(s, r, roll)
+
+
+func _pumpkin(s: Vector2, r: float, roll: float) -> void :
+	var col: = Color(0.98, 0.55, 0.15)
+	_ell(s, r * 1.08 + 3.0, r * 0.95 + 3.0, INK)
+	_ell(s, r * 1.08, r * 0.95, col)
+	_ell(s + Vector2(r * 0.25, r * 0.2), r * 0.8, r * 0.7, col.darkened(0.08))
+	var sh: = sin(roll) * r * 0.18
+	for k in 3:
+		var x: = (k - 1) * r * 0.48 + sh
+		var rib: = PackedVector2Array()
+		for q in 9:
+			var v: = -0.85 + q * 0.2125
+			rib.append(s + Vector2(x * cos(v * 1.2), v * r * 0.92))
+		ci.draw_polyline(rib, Color(0.78, 0.33, 0.05), 2.5, true)
+	_ell(s + Vector2( - r * 0.4, - r * 0.42), r * 0.2, r * 0.12, Color(1, 0.85, 0.6, 0.9))
+	var sa: = Vector2(cos(roll), sin(roll))
+	ci.draw_line(s + sa * r * 0.6, s + sa * r * 1.1, INK, 7.0)
+	ci.draw_line(s + sa * r * 0.6, s + sa * r * 1.05, Color(0.36, 0.6, 0.22), 4.0)
 
 
 func _effects() -> void :
@@ -2113,14 +2257,26 @@ func _effects() -> void :
 					var a: = k * 1.05 + r
 					var p: = s + Vector2(cos(a), sin(a)) * (6.0 + u * r * 1.6)
 					ci.draw_circle(p, 5.0 * (1.0 - u), Color(1, 1, 1, 0.85 * (1.0 - u)))
+				for k in 4:
+					var a: = k * 1.571 + r * 0.7
+					var dv: = Vector2(cos(a), sin(a))
+					ci.draw_line(s + dv * (4.0 + u * 14.0), s + dv * (10.0 + u * 22.0), Color(1, 0.95, 0.6, 1.0 - u), 3.0 * (1.0 - u) + 0.5)
 				ci.draw_circle(s + Vector2(0, - u * 20.0), 4.0 * (1.0 - u), Color(1, 0.84, 0.2, 1.0 - u))
 			1:
-				ci.draw_circle(s, r * (0.4 + u * 0.6), Color(1, 0.95, 0.6, 0.5 * (1.0 - u)))
-				ci.draw_arc(s, r * (0.4 + u * 0.6), 0.0, TAU, 32, Color(1, 0.8, 0.2, 1.0 - u), 6.0 * (1.0 - u) + 1.0, true)
+				if u < 0.25:
+					ci.draw_circle(s, r * (0.5 + u * 1.5), Color(1, 1, 0.9, 0.8 * (1.0 - u * 4.0)))
+				ci.draw_circle(s, r * (0.4 + u * 0.6), Color(1, 0.7, 0.2, 0.35 * (1.0 - u)))
+				for k in 7:
+					var a: = k * 0.9 + r
+					var rp: = s + Vector2(cos(a), sin(a) * 0.8) * r * 0.45 * (0.3 + u) - Vector2(0, u * 18.0)
+					var rr2: = r * 0.32 * (1.0 - u * 0.6)
+					ci.draw_circle(rp, rr2, Color(0.95, 0.3, 0.08, 0.8 * (1.0 - u)))
+					ci.draw_circle(rp, rr2 * 0.6, Color(1, 0.75, 0.25, 0.9 * (1.0 - u)))
+				ci.draw_arc(s, r * (0.4 + u * 0.75), 0.0, TAU, 36, Color(1, 0.95, 0.75, 1.0 - u), 7.0 * (1.0 - u) + 1.0, true)
 				for k in 8:
-					var a: = k * 0.785
-					ci.draw_circle(s + Vector2(cos(a), sin(a)) * r * u * 0.9, 6.0 * (1.0 - u), Color(1, 1, 1, 1.0 - u))
-				_disc(s, 10.0 * (1.0 - u), Color(1, 0.8, 0.15, 1.0 - u), 0.0)
+					var a: = k * 0.785 + 0.3
+					var dp: = s + Vector2(cos(a), sin(a)) * r * u * 1.05 - Vector2(0, sin(u * PI) * 16.0)
+					_disc(dp, 4.5 * (1.0 - u) + 0.5, Color(0.45, 0.32, 0.2, 1.0 - u), 0.0)
 			2:
 				ci.draw_circle(s, 9.0 * (1.0 - u), Color(1, 1, 0.8, 1.0 - u))
 			3:

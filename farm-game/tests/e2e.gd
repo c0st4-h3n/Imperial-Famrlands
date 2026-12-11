@@ -2627,3 +2627,17 @@ func sc_perf3d() -> void:
 			await P.sample("ilha_vizinha", 60)
 	P.report()
 
+
+
+# Fase 7 (arte da pesca): vitrine da pesca com os sprites de IA (abas e itens
+# que vinham do shop_art genérico). FARM_E2E=pesca_arte, fotos com FARM_OUT.
+func sc_pesca_arte() -> void:
+	await secs(0.5)
+	var shop: = await _loja_open("pesca")
+	await _loja_tabs("pesca", shop, "ia")
+	for it: String in ["vara_mestre", "barco_balao", "isca_lula", "boia_patinho", "minhocao"]:
+		if not LojaShop.find_item(MG.shop("pesca"), it).is_empty():
+			await _loja_pick("pesca", it)
+			await secs(0.3)
+			await shot("pesca_loja_" + it)
+	await _loja_close("pesca", shop)

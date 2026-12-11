@@ -2559,3 +2559,19 @@ func test_esp_pimenta() -> void:
 	ok(bool(fraco["won"]), "herói nível 1 vence na Pimenta 0")
 	ok(fraco["clock"] >= 240.0 and fraco["clock"] <= 600.0, "partida de 4 a 10 min (%.0fs)" % fraco["clock"])
 	eq(fraco["bosses"].size(), 2, "vence chefe do meio e final")
+
+
+# Fase 7 (arte da pesca): todo peixe, herói sem vara e item da loja tem sprite
+const PescaSPR = preload("res://scripts/minigames/sprites.gd")
+
+
+func test_pesca_sprites_ia() -> void:
+	for f: Dictionary in PSC.all_fish():
+		ok(PescaSPR.tex("pesca", "f_" + String(f["id"])) != null, "sprite do peixe %s" % f["id"])
+	for hid: String in ["pato", "urso", "lontra", "garca", "pinguim", "gato", "capivara"]:
+		for st in 5:
+			ok(PescaSPR.tex("pesca", "h_%s_%d_sv" % [hid, st]) != null, "herói sem vara %s_%d" % [hid, st])
+	for it: String in ["vara_bambu", "vara_fibra", "vara_carbono", "vara_telescopica", "vara_mestre", "vara_arpao", "isca_minhoca",
+			"isca_milho", "isca_camarao", "isca_grilo", "isca_queijo", "isca_brilho", "isca_lula", "isca_dourada", "barco_canoa",
+			"barco_traineira", "barco_gelo", "barco_balao", "molinete", "rede", "vara_reforcada", "boia_sino", "minhocao", "linha_aco", "boia_patinho"]:
+		ok(PescaSPR.tex("pesca", "loja_" + it) != null, "sprite da loja %s" % it)

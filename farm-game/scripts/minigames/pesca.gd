@@ -14,6 +14,7 @@ extends "res://scripts/minigames/base.gd"
 
 const PD = preload("res://scripts/minigames/pesca_dados.gd")
 const ART = preload("res://scripts/minigames/pesca_arte.gd")
+const SPR = preload("res://scripts/minigames/sprites.gd")
 
 const INFO: = {"name": "Pescaria", "genre": "pesca de timing", "level": 1, "island": "",
 	"desc": "Viaje por lagos, rios, mares e águas mágicas, fisgue na hora certa e pesque o chefe no fim.",
@@ -246,8 +247,10 @@ func build() -> void:
 	for i in 70:
 		drops_rain.append([deco.randf(), deco.randf(), deco.randf_range(0.7, 1.3)])
 	bgl = add_layer(_paint_bg)
+	bgl.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	resized.connect(bgl.queue_redraw)
 	canvas = Control.new()
+	canvas.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	canvas.mouse_filter = Control.MOUSE_FILTER_STOP
 	canvas.draw.connect(_paint)
@@ -757,6 +760,23 @@ const WATER: = [
 
 
 
+# Sprite de IA centrado em p, cabendo em w x h (flip < 0 espelha, rot em
+# radianos). Devolve false se o sprite não existe (aí vale o desenho antigo).
+func _spr(cv: CanvasItem, nome: String, p: Vector2, w: float, h: float, flip: = 1.0, rot: = 0.0, mod: = Color.WHITE) -> bool:
+	var sp: = SPR.tex("pesca", nome)
+	if sp == null:
+		return false
+	var sz: = sp.get_size()
+	var sc: = sz * minf(w / sz.x, h / sz.y)
+	if flip >= 0.0 and rot == 0.0:
+		cv.draw_texture_rect(sp, Rect2(p - sc * 0.5, sc), false, mod)
+	else:
+		cv.draw_set_transform(p, rot, Vector2(-1.0 if flip < 0.0 else 1.0, 1.0))
+		cv.draw_texture_rect(sp, Rect2(-sc * 0.5, sc), false, mod)
+		cv.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	return true
+
+
 func _paint_bg() -> void :
 	var ext: = _ext()
 	var c: CanvasItem = bgl
@@ -800,6 +820,8 @@ func _grass_fill(c: CanvasItem, ext: Rect2, r: RandomNumberGenerator, gcol: Colo
 
 
 func _bush(c: CanvasItem, p: Vector2, s: float, col: Color) -> void :
+	if _spr(c, "moita", p + Vector2(0, -4) * s, 70.0 * s, 60.0 * s, 1.0, 0.0, Color(0.78, 0.85, 0.55) if wi == 6 else Color.WHITE):
+		return
 	for b: Vector3 in [Vector3(-18, 4, 20), Vector3(14, 2, 22), Vector3(-2, -12, 24)]:
 		c.draw_circle(p + Vector2(b.x, b.y) * s, (b.z + 3.0) * s, INK)
 	for b: Vector3 in [Vector3(-18, 4, 20), Vector3(14, 2, 22), Vector3(-2, -12, 24)]:
@@ -833,6 +855,8 @@ func _pond_water(c: CanvasItem, rim: Color, rimw: float) -> void :
 func _reeds(c: CanvasItem, angles: Array) -> void :
 	for a: float in angles:
 		var base: = POND_C + Vector2(cos(a) * POND_R.x, sin(a) * POND_R.y) * 1.06
+		if _spr(c, "taboa", base + Vector2(0, -30), 46.0, 66.0, 1.0 if cos(a) < 0.0 else -1.0):
+			continue
 		for k in 3:
 			var b: = base + Vector2((k - 1) * 9, 0)
 			var tip: = b + Vector2((k - 1) * 3.0, -48 - k * 8)
@@ -859,8 +883,9 @@ func _bg_lago(c: CanvasItem, ext: Rect2, r: RandomNumberGenerator) -> void :
 	_side_bushes(c, ext, r, Color(0.3, 0.6, 0.25))
 
 	var bp: = Vector2(330, 60)
-	_blob(PackedVector2Array([bp + Vector2(-40, 0), bp + Vector2(0, -34), bp + Vector2(40, 0), bp + Vector2(40, 46), bp + Vector2(-40, 46)]), Color(0.82, 0.28, 0.2), INK, 3.0, c)
-	c.draw_rect(Rect2(bp + Vector2(-12, 18), Vector2(24, 28)), Color(0.98, 0.92, 0.8))
+	if not _spr(c, "celeiro", bp + Vector2(0, 4), 100.0, 96.0):
+		_blob(PackedVector2Array([bp + Vector2(-40, 0), bp + Vector2(0, -34), bp + Vector2(40, 0), bp + Vector2(40, 46), bp + Vector2(-40, 46)]), Color(0.82, 0.28, 0.2), INK, 3.0, c)
+		c.draw_rect(Rect2(bp + Vector2(-12, 18), Vector2(24, 28)), Color(0.98, 0.92, 0.8))
 	_pond_water(c, Color(0.95, 0.86, 0.6), 4.0)
 	_reeds(c, [2.6, 2.9, 3.3, 0.2, 0.5, 5.9, 3.9])
 	_pier(c, Color(0.74, 0.52, 0.3))
@@ -896,6 +921,8 @@ func _bg_rio(c: CanvasItem, ext: Rect2, r: RandomNumberGenerator) -> void :
 	c.draw_polyline(bot, INK, 3.0, true)
 
 	for p: Vector2 in [Vector2(380, 130), Vector2(900, 160), Vector2(330, 430), Vector2(960, 420), Vector2(520, 110)]:
+		if _spr(c, "pedra", p + Vector2(0, -6), 64.0, 44.0):
+			continue
 		_blob(_ellipse(p, Vector2(26, 15)), Color(0.6, 0.6, 0.64), INK, 3.0, c)
 		c.draw_arc(p + Vector2(-6, -4), 12, PI * 1.1, PI * 1.6, 8, Color(1, 1, 1, 0.5), 3.0, true)
 	_side_bushes(c, ext, r, Color(0.26, 0.52, 0.24))
@@ -910,10 +937,11 @@ func _bg_mar(c: CanvasItem, ext: Rect2, r: RandomNumberGenerator) -> void :
 		PackedColorArray([Color(0.45, 0.72, 0.98), Color(0.45, 0.72, 0.98), Color(0.85, 0.94, 1.0), Color(0.85, 0.94, 1.0)]))
 
 	var ip: = Vector2(1000, hz)
-	_blob(_ellipse(ip, Vector2(70, 18), 20), Color(0.95, 0.85, 0.55), INK, 2.5, c)
-	c.draw_line(ip, ip + Vector2(10, -46), Color(0.5, 0.33, 0.18), 5.0, true)
-	for a: float in [-2.6, -2.0, -1.2, -0.5]:
-		c.draw_line(ip + Vector2(10, -46), ip + Vector2(10, -46) + Vector2(cos(a), sin(a) * 0.6 + 0.4) * 30.0, Color(0.3, 0.6, 0.25), 5.0, true)
+	if not _spr(c, "ilha", ip + Vector2(0, -26), 150.0, 84.0):
+		_blob(_ellipse(ip, Vector2(70, 18), 20), Color(0.95, 0.85, 0.55), INK, 2.5, c)
+		c.draw_line(ip, ip + Vector2(10, -46), Color(0.5, 0.33, 0.18), 5.0, true)
+		for a: float in [-2.6, -2.0, -1.2, -0.5]:
+			c.draw_line(ip + Vector2(10, -46), ip + Vector2(10, -46) + Vector2(cos(a), sin(a) * 0.6 + 0.4) * 30.0, Color(0.3, 0.6, 0.25), 5.0, true)
 	var bands: Array = WATER[2]
 	var ys: = [hz, 150.0, 260.0, 380.0, 500.0]
 	for b in bands.size():
@@ -931,6 +959,8 @@ func _bg_mar(c: CanvasItem, ext: Rect2, r: RandomNumberGenerator) -> void :
 		c.draw_line(Vector2(566 - i * 2, y), Vector2(726 + i * 2, y), Color(0.6, 0.42, 0.24), 2.0)
 
 	for p: Vector2 in [Vector2(320, 140), Vector2(980, 330)]:
+		if _spr(c, "boia_mar", p + Vector2(0, -8), 46.0, 54.0):
+			continue
 		_blob(_ellipse(p, Vector2(14, 18)), Ui.RED, INK, 3.0, c)
 		c.draw_rect(Rect2(p + Vector2(-14, -2), Vector2(28, 6)), Color(1, 1, 1))
 
@@ -951,11 +981,15 @@ func _bg_palacio(c: CanvasItem, ext: Rect2, r: RandomNumberGenerator) -> void :
 
 	for k in 2:
 		var px: = 646.0 + (k * 2 - 1) * 250.0
+		if _spr(c, "pagode", Vector2(px, 30), 110.0, 104.0):
+			continue
 		var roof: = PackedVector2Array([Vector2(px - 90, 50), Vector2(px - 60, 18), Vector2(px + 60, 18), Vector2(px + 90, 50)])
 		_blob(roof, Color(0.75, 0.2, 0.25), INK, 3.0, c)
 		c.draw_rect(Rect2(px - 60, 50, 120, 20), Color(0.95, 0.85, 0.5))
 
 	for p: Vector2 in [Vector2(300, 590), Vector2(990, 590), Vector2(-60, 300), Vector2(1340, 300)]:
+		if _spr(c, "lanterna_p", p + Vector2(0, 18), 60.0, 100.0, 1.0 if p.x < 646.0 else -1.0):
+			continue
 		c.draw_line(p + Vector2(0, 30), p + Vector2(0, 70), INK, 6.0)
 		_blob(_ellipse(p, Vector2(18, 24)), Color(1.0, 0.45, 0.3), INK, 3.0, c)
 		c.draw_circle(p, 9, Color(1, 0.9, 0.5, 0.8))
@@ -980,13 +1014,16 @@ func _bg_gelo(c: CanvasItem, ext: Rect2, r: RandomNumberGenerator) -> void:
 		var p: = POND_C + Vector2(cos(a) * POND_R.x, sin(a) * POND_R.y) * 1.2
 		c.draw_line(p, p + Vector2(cos(a + 0.6), sin(a + 0.6)) * 26.0, Color(1, 1, 1, 0.8), 2.5, true)
 	for tp: Vector2 in [Vector2(330, 120), Vector2(990, 140), Vector2(300, 470), Vector2(1000, 470), Vector2(-40, 260), Vector2(1330, 300)]:
+		if _spr(c, "pinheiro", tp + Vector2(0, -20), 84.0, 100.0):
+			continue
 		_blob(PackedVector2Array([tp + Vector2(0, -62), tp + Vector2(34, 10), tp + Vector2(-34, 10)]), Color(0.2, 0.45, 0.35), INK, 3.0, c)
 		_blob(PackedVector2Array([tp + Vector2(0, -62), tp + Vector2(18, -26), tp + Vector2(-18, -26)]), Color(1, 1, 1), INK, 2.0, c)
 		c.draw_rect(Rect2(tp + Vector2(-5, 10), Vector2(10, 14)), Color(0.45, 0.3, 0.2))
 	var ig: = Vector2(400, 40)
-	_blob(_ellipse(ig, Vector2(54, 40), 24).slice(12, 25), Color(0.96, 0.98, 1.0), INK, 3.0, c)
-	for k in 3:
-		c.draw_arc(ig, 18.0 + k * 12.0, PI, TAU, 12, Color(0.7, 0.8, 0.92), 2.0, true)
+	if not _spr(c, "iglu", ig + Vector2(0, -12), 120.0, 80.0):
+		_blob(_ellipse(ig, Vector2(54, 40), 24).slice(12, 25), Color(0.96, 0.98, 1.0), INK, 3.0, c)
+		for k in 3:
+			c.draw_arc(ig, 18.0 + k * 12.0, PI, TAU, 12, Color(0.7, 0.8, 0.92), 2.0, true)
 	_pond_water(c, Color(0.92, 0.97, 1.0), 4.0)
 	_pier(c, Color(0.7, 0.78, 0.86))
 
@@ -1000,9 +1037,12 @@ func _bg_caverna(c: CanvasItem, ext: Rect2, r: RandomNumberGenerator) -> void:
 	var x: = ext.position.x
 	while x < ext.end.x:
 		var h: = r.randf_range(30, 80)
-		_blob(PackedVector2Array([Vector2(x, ext.position.y), Vector2(x + 34, ext.position.y), Vector2(x + 17, ext.position.y + 20 + h)]), Color(0.32, 0.25, 0.42), INK, 2.5, c)
+		if not _spr(c, "estalactite", Vector2(x + 17, ext.position.y + (20 + h) * 0.5), 40.0, 20 + h, 1.0 if int(x) % 2 == 0 else -1.0):
+			_blob(PackedVector2Array([Vector2(x, ext.position.y), Vector2(x + 34, ext.position.y), Vector2(x + 17, ext.position.y + 20 + h)]), Color(0.32, 0.25, 0.42), INK, 2.5, c)
 		x += r.randf_range(40, 80)
 	for cp: Vector2 in [Vector2(320, 500), Vector2(980, 520), Vector2(300, 160), Vector2(1000, 180), Vector2(-50, 420), Vector2(1330, 420)]:
+		if _spr(c, "cristais", cp + Vector2(0, -28), 96.0, 84.0):
+			continue
 		for k in 3:
 			var b: = cp + Vector2((k - 1) * 18, 0)
 			var ht: = 40.0 + (8 - k * 10) * (1 if k != 1 else -2)
@@ -1020,6 +1060,9 @@ func _bg_pantano(c: CanvasItem, ext: Rect2, r: RandomNumberGenerator) -> void:
 		var p: = Vector2(r.randf_range(ext.position.x, ext.end.x), r.randf_range(ext.position.y, ext.end.y))
 		_blob(_ellipse(p, Vector2(r.randf_range(18, 40), r.randf_range(8, 16)), 12), Color(0.38, 0.3, 0.18), Color(0, 0, 0, 0), 0.0, c)
 	for tp: Vector2 in [Vector2(330, 90), Vector2(970, 110), Vector2(-40, 330), Vector2(1330, 330), Vector2(320, 520), Vector2(990, 540)]:
+		if _spr(c, "mangue", tp + Vector2(0, -8), 116.0, 110.0, 1.0 if tp.x < 646.0 else -1.0):
+			_spr(c, "cogumelo", tp + Vector2(40, 40), 28.0, 28.0)
+			continue
 		for k in 4:
 			var rt: = tp + Vector2(-30 + k * 20, 40)
 			c.draw_line(tp + Vector2(0, -10), rt, INK, 7.0, true)
@@ -1049,6 +1092,8 @@ func _bg_nuvens(c: CanvasItem, ext: Rect2, r: RandomNumberGenerator) -> void:
 
 
 func _cloud(c: CanvasItem, p: Vector2, s: float, col: Color) -> void:
+	if _spr(c, "nuvem", p, 96.0 * s, 60.0 * s, 1.0, 0.0, Color(1, 1, 1, col.a)):
+		return
 	for b: Vector3 in [Vector3(-26, 4, 18), Vector3(0, -6, 24), Vector3(26, 4, 18), Vector3(10, 8, 16), Vector3(-12, 8, 16)]:
 		c.draw_circle(p + Vector2(b.x, b.y) * s, b.z * s, col)
 
@@ -1102,12 +1147,15 @@ func _scene_live() -> void:
 			var gx: = fmod(time * 40.0, ext.size.x + 200.0) + ext.position.x - 100.0
 			var gy: = 30.0 + sin(time) * 6.0
 			var fl: = sin(time * 8.0) * 6.0
-			canvas.draw_polyline(PackedVector2Array([Vector2(gx - 16, gy - fl), Vector2(gx, gy), Vector2(gx + 16, gy - fl)]), INK, 3.0, true)
+			if not _spr(canvas, "gaivota", Vector2(gx, gy), 48.0, 40.0, 1.0, fl * 0.012):
+				canvas.draw_polyline(PackedVector2Array([Vector2(gx - 16, gy - fl), Vector2(gx, gy), Vector2(gx + 16, gy - fl)]), INK, 3.0, true)
 		4:
 			# placas de gelo boiando
 			for i in 6:
 				var a: = i * 1.7 + time * 0.08
 				var p: = POND_C + Vector2(cos(a) * POND_R.x * 0.62, sin(a * 1.2) * POND_R.y * 0.55)
+				if _spr(canvas, "gelo_placa", p, 58.0 + (i % 3) * 6.0, 40.0, 1.0 if i % 2 == 0 else -1.0):
+					continue
 				var pts: = PackedVector2Array()
 				for k in 6:
 					var aa: = TAU * k / 6.0 + i
@@ -1189,6 +1237,8 @@ func _weather(ext: Rect2) -> void:
 
 func _pad(c: Vector2, r: float, cut: float, flower: bool) -> void :
 	canvas.draw_colored_polygon(_ellipse(c + Vector2(3, 4), Vector2(r, r * 0.8), 16), Color(0.05, 0.2, 0.35, 0.25))
+	if _spr(canvas, "vitoria_flor" if flower else "vitoria", c, r * 2.3, r * 2.0, 1.0 if cos(cut) >= 0.0 else -1.0):
+		return
 	var pts: = PackedVector2Array([c])
 	for i in 15:
 		var a: = cut + 0.4 + (TAU - 0.8) * i / 14.0
@@ -1207,9 +1257,10 @@ func _pad(c: Vector2, r: float, cut: float, flower: bool) -> void :
 func _bucket() -> void :
 	var bc: = Vector2(612, 592)
 	canvas.draw_colored_polygon(_ellipse(bc + Vector2(3, 18), Vector2(22, 8), 16), Color(0, 0, 0, 0.2))
-	var bucket: = PackedVector2Array([bc + Vector2(-20, -16), bc + Vector2(20, -16), bc + Vector2(15, 18), bc + Vector2(-15, 18)])
-	_blob(bucket, Color(0.55, 0.62, 0.7), INK, 3.0)
-	_blob(_ellipse(bc + Vector2(0, -16), Vector2(20, 6), 16), Color(0.25, 0.5, 0.75), INK, 2.5)
+	if not _spr(canvas, "balde", bc + Vector2(0, -2), 56.0, 50.0):
+		var bucket: = PackedVector2Array([bc + Vector2(-20, -16), bc + Vector2(20, -16), bc + Vector2(15, 18), bc + Vector2(-15, 18)])
+		_blob(bucket, Color(0.55, 0.62, 0.7), INK, 3.0)
+		_blob(_ellipse(bc + Vector2(0, -16), Vector2(20, 6), 16), Color(0.25, 0.5, 0.75), INK, 2.5)
 	for i in mini(catches.size(), 4):
 		var tp: = bc + Vector2(-10 + i * 7, -20)
 		_blob(PackedVector2Array([tp, tp + Vector2(-5, -9), tp + Vector2(5, -9)]), (catches[i]["f"]["color"] as Color), INK, 1.5)
@@ -1322,6 +1373,8 @@ func _left_panel() -> void:
 
 # carretel de linha (vida): cheio ou vazio
 func _spool(p: Vector2, full: bool) -> void:
+	if _spr(canvas, "carretel", p, 24.0, 26.0, 1.0, 0.0, Color.WHITE if full else Color(0.5, 0.5, 0.52, 0.5)):
+		return
 	var col: = Color(0.85, 0.3, 0.25) if full else Color(0.78, 0.74, 0.7)
 	_blob(PackedVector2Array([p + Vector2(-9, -10), p + Vector2(9, -10), p + Vector2(9, 10), p + Vector2(-9, 10)]), Color(0.75, 0.55, 0.32), INK, 2.0)
 	canvas.draw_rect(Rect2(p + Vector2(-6, -7), Vector2(12, 14)), col)
@@ -1340,6 +1393,8 @@ func _crown(c: Vector2, s: float) -> void:
 
 
 func _mod_icon(c: Vector2, m: String) -> void :
+	if _spr(canvas, "mod_" + (m if m in ["chuva", "noite", "cardume", "tempestade", "bonus"] else "vento"), c, 34.0, 34.0):
+		return
 	match m:
 		"chuva":
 			for b: Vector3 in [Vector3(-8, 0, 9), Vector3(4, -4, 11), Vector3(12, 2, 8)]:
@@ -1507,25 +1562,27 @@ func _bobber(p: Vector2, s: float, col: Color, sink: float, dim: bool) -> void :
 			canvas.draw_line(p + Vector2(5, -5), p + Vector2(-5, 5), Color(0.55, 0.5, 0.45), 3.0, true)
 		return
 	var c: = p + Vector2(0, r * sink * 1.2)
-	if duck:
-
-		_blob(_ellipse(c + Vector2(0, r * 0.2), Vector2(r * 1.25, r * 0.85), 18), Color(1.0, 0.86, 0.2), INK, 2.5)
-		_blob(_ellipse(c + Vector2(r * 0.55, - r * 0.75), Vector2(r * 0.62, r * 0.6), 16), Color(1.0, 0.86, 0.2), INK, 2.5)
-		_blob(PackedVector2Array([c + Vector2(r * 1.05, - r * 0.8), c + Vector2(r * 1.6, - r * 0.62), c + Vector2(r * 1.05, - r * 0.5)]), Color(1.0, 0.5, 0.15), INK, 2.0)
-		canvas.draw_circle(c + Vector2(r * 0.7, - r * 0.9), r * 0.14, INK)
-		canvas.draw_arc(c + Vector2( - r * 0.3, r * 0.1), r * 0.5, PI * 0.1, PI * 0.8, 8, Color(0.85, 0.6, 0.1), 2.0, true)
-	else:
-		canvas.draw_line(c + Vector2(0, - r * 0.8), c + Vector2(0, - r * 1.9), INK, 4.0, true)
-		canvas.draw_line(c + Vector2(0, - r * 0.8), c + Vector2(0, - r * 1.9), Color(1, 1, 1), 2.0, true)
-		canvas.draw_circle(c + Vector2(0, - r * 1.95), r * 0.28, Color(1.0, 0.85, 0.2) if not bell else Ui.GOLD.lightened(0.3))
-		canvas.draw_circle(c, r, Color(1, 1, 1))
-		var half: = PackedVector2Array()
-		for i in 13:
-			var a: = PI * i / 12.0
-			half.append(c + Vector2(cos(a), sin(a)) * r)
-		canvas.draw_colored_polygon(half, col)
-		canvas.draw_arc(c, r, 0, TAU, 24, INK, 2.5, true)
-		canvas.draw_circle(c + Vector2( - r * 0.35, - r * 0.4), r * 0.22, Color(1, 1, 1, 0.9))
+	var bnm: = "loja_boia_patinho" if duck else ("loja_boia_sino" if bell else "boia")
+	var drew: = _spr(canvas, bnm, c + Vector2(r * 0.15, -r * 0.3), r * 3.2, r * 2.8) if duck else _spr(canvas, bnm, c + Vector2(0, -r * 0.55), r * 2.6, r * 3.4)
+	if not drew:
+		if duck:
+			_blob(_ellipse(c + Vector2(0, r * 0.2), Vector2(r * 1.25, r * 0.85), 18), Color(1.0, 0.86, 0.2), INK, 2.5)
+			_blob(_ellipse(c + Vector2(r * 0.55, - r * 0.75), Vector2(r * 0.62, r * 0.6), 16), Color(1.0, 0.86, 0.2), INK, 2.5)
+			_blob(PackedVector2Array([c + Vector2(r * 1.05, - r * 0.8), c + Vector2(r * 1.6, - r * 0.62), c + Vector2(r * 1.05, - r * 0.5)]), Color(1.0, 0.5, 0.15), INK, 2.0)
+			canvas.draw_circle(c + Vector2(r * 0.7, - r * 0.9), r * 0.14, INK)
+			canvas.draw_arc(c + Vector2( - r * 0.3, r * 0.1), r * 0.5, PI * 0.1, PI * 0.8, 8, Color(0.85, 0.6, 0.1), 2.0, true)
+		else:
+			canvas.draw_line(c + Vector2(0, - r * 0.8), c + Vector2(0, - r * 1.9), INK, 4.0, true)
+			canvas.draw_line(c + Vector2(0, - r * 0.8), c + Vector2(0, - r * 1.9), Color(1, 1, 1), 2.0, true)
+			canvas.draw_circle(c + Vector2(0, - r * 1.95), r * 0.28, Color(1.0, 0.85, 0.2) if not bell else Ui.GOLD.lightened(0.3))
+			canvas.draw_circle(c, r, Color(1, 1, 1))
+			var half: = PackedVector2Array()
+			for i in 13:
+				var a: = PI * i / 12.0
+				half.append(c + Vector2(cos(a), sin(a)) * r)
+			canvas.draw_colored_polygon(half, col)
+			canvas.draw_arc(c, r, 0, TAU, 24, INK, 2.5, true)
+			canvas.draw_circle(c + Vector2( - r * 0.35, - r * 0.4), r * 0.22, Color(1, 1, 1, 0.9))
 	if sink > 0.0:
 		var water: = PackedVector2Array()
 		for i in 13:
@@ -1620,7 +1677,41 @@ func _fish_special(c: Vector2, ln: float, f: Dictionary, dir: float, wig: float,
 			canvas.draw_line(c + Vector2(dir * rx * 0.2, -ry), c + Vector2(dir * rx * 0.2, -ry * 1.4), Color(0.8, 0.92, 1.0), lw * 1.5, true)
 
 
+# Peixe com sprite de IA: de perfil virado para a direita, espelhado por dir.
+# A ondulação vira uma leve rotação + cisalhamento; silhueta = sprite escuro.
+func _fish_spr(c: Vector2, ln: float, f: Dictionary, dir: float, wig: float) -> bool:
+	var fid: String = f.get("id", "")
+	if fid == "":
+		return false
+	var sp: = SPR.tex("pesca", "f_" + fid)
+	if sp == null:
+		return false
+	var shape: String = f.get("shape", "")
+	var box: = Vector2(ln * 1.3, ln * 0.95)
+	match shape:
+		"enguia": box = Vector2(ln * 1.4, ln * 0.6)
+		"polvo": box = Vector2(ln * 1.05, ln * 1.15)
+		"baleia": box = Vector2(ln * 1.45, ln * 1.05)
+	var sz: = sp.get_size()
+	var sc: = sz * minf(box.x / sz.x, box.y / sz.y)
+	var mod: = Color.WHITE
+	if bool(f.get("sil", false)):
+		mod = Color(0.17, 0.15, 0.22, 0.92)
+	var awake: bool = shape == "baleia" and fid == "baleia_dorminhoca" and phase == "briga" and fight.get("sp", {}).get("state", "sleep") == "awake"
+	if awake:
+		var pu: = 0.7 + 0.3 * sin(time * 10.0)
+		mod = Color(1.0, pu, pu)
+	canvas.draw_set_transform_matrix(Transform2D(sin(wig) * 0.05 * dir, Vector2(-1.0 if dir < 0.0 else 1.0, 1.0), sin(wig * 1.3) * 0.1, c))
+	canvas.draw_texture_rect(sp, Rect2(-sc * 0.5, sc), false, mod)
+	canvas.draw_set_transform_matrix(Transform2D.IDENTITY)
+	if awake:
+		_text(c + Vector2(0, -sc.y * 0.55), "!", int(maxf(16.0, ln * 0.3)), Ui.RED, 0.0, 4)
+	return true
+
+
 func _fish(c: Vector2, ln: float, f: Dictionary, dir: float, wig: float) -> void :
+	if _fish_spr(c, ln, f, dir, wig):
+		return
 	var shape: String = f.get("shape", "")
 	if shape != "":
 		_fish_special(c, ln, f, dir, wig, shape)
@@ -1937,7 +2028,7 @@ func _intro_card() -> void:
 		var f: Dictionary = list[i]
 		var x: = r.get_center().x + (i - (list.size() - 1) * 0.5) * 66.0
 		var known: = dex.has(f["id"])
-		_fish(Vector2(x, y + 74 + sin(time * 3.0 + i) * 4.0), 50.0, f if known else {"color": Color(0.35, 0.33, 0.38), "color2": Color(0.25, 0.23, 0.28), "size": 1.0}, 1.0, time * 5.0 + i)
+		_fish(Vector2(x, y + 74 + sin(time * 3.0 + i) * 4.0), 50.0, f if known else {"id": f["id"], "sil": true, "color": Color(0.35, 0.33, 0.38), "color2": Color(0.25, 0.23, 0.28), "size": 1.0}, 1.0, time * 5.0 + i)
 	var line: = ""
 	if event != "":
 		line = "%s %s" % [String(PD.EVENTS[event]["name"]), String(PD.EVENTS[event]["desc"])]
@@ -2078,7 +2169,7 @@ func _dex_card() -> void:
 			canvas.draw_style_box(sbox_cached(Color(1, 0.9, 0.88) if boss else Color(1, 1, 1, 0.6), Color(0, 0, 0, 0.2), 10, 2), row)
 			var fc: = row.position + Vector2(row.size.x * 0.5, 24)
 			if got.is_empty():
-				_fish(fc, 40.0, {"color": Color(0.35, 0.33, 0.38), "color2": Color(0.25, 0.23, 0.28), "size": 1.0}, 1.0, 0.0)
+				_fish(fc, 40.0, {"id": f["id"], "sil": true, "color": Color(0.35, 0.33, 0.38), "color2": Color(0.25, 0.23, 0.28), "size": 1.0}, 1.0, 0.0)
 				_text(Vector2(fc.x, row.position.y + 58), "???" if not boss else "Chefe ???", 12, (RARITY[f["rarity"]]["color"] as Color).darkened(0.1), row.size.x)
 			else:
 				_fish(fc, 40.0, f, 1.0, time * 3.0 + i)

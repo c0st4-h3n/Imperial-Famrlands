@@ -102,7 +102,12 @@ static func draw_hero(ci: CanvasItem, hero_id: String, level: int, rect: Rect2, 
 	for at: int in [3, 5, 7, 10]:
 		if level >= at:
 			stage += 1
-	var sp: = SPR.tex("pesca", "h_%s_%d" % [hero_id, stage])
+	var sp: Texture2D = null
+	if not with_rod:
+		# variante sem vara: a cena desenha a vara grande por código
+		sp = SPR.tex("pesca", "h_%s_%d_sv" % [hero_id, stage])
+	if sp == null:
+		sp = SPR.tex("pesca", "h_%s_%d" % [hero_id, stage])
 	if sp != null:
 		SPR.hero_box(ci, sp, rect, t, 2.5, 3.0)
 		return
@@ -403,6 +408,12 @@ static func rod_color(gid: String) -> Color:
 
 
 static func draw_shop_item(ci: CanvasItem, item_id: String, rect: Rect2, t: float) -> bool:
+	# sprite de IA (cobre também os itens da pesca listados em shop_art.gd)
+	var sp: = SPR.tex("pesca", "loja_" + item_id)
+	if sp != null:
+		var r: = rect.grow(-minf(rect.size.x, rect.size.y) * 0.06)
+		SPR.draw_fit(ci, sp, Rect2(r.position + Vector2(0, sin(t * 2.4) * r.size.y * 0.02), r.size))
+		return true
 	var known: = item_id.begins_with("vara_") and ROD_COLORS.has(item_id) or item_id.begins_with("isca_") or item_id.begins_with("barco_") \
 		or item_id in ["molinete", "rede"]
 	if not known:

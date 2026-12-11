@@ -487,7 +487,10 @@ func sc_moldura_telas() -> void:
 	p.open_card("bando")
 	await secs(0.4)
 	await press("btn_park_play")
-	ok(p.mg_shell != null and p.mg_node != null, "Parque: Jogar começou a partida direto")
+	# Fase 6: Jogar do Parque abre o menu do jogo; a partida começa no JOGAR dele
+	ok(p.mg_shell != null and p.mg_node == null and shown("mg_balcao"), "Parque: Jogar abriu o menu sem começar")
+	await press("btn_balcao_play")
+	ok(p.mg_shell != null and p.mg_node != null, "Parque: JOGAR do menu começou a partida")
 	if p.mg_node != null:
 		p.mg_node.quit()
 	ok(await wait_until(func() -> bool: return shown("mg_balcao"), 5.0), "Parque: desistir mostra o balcão")
@@ -1110,3 +1113,259 @@ func sc_vilinha_passeio() -> void:
 		await hold.call(1.8)
 	print("  quadros do passeio: %d" % n[0])
 	ok(n[0] > 0 or out_dir == "", "gravou quadros")
+
+
+# ---------------------------------------------------------------- progressão (Fase 6)
+# Menu do jogo (balcão novo) sem gastar energia, Heróis, subir, equipar,
+# partida com herói/equipamento, cartão de fim com baú abrindo e Trilha.
+# Com FARM_OUT tira prints em 1280x720 e 1600x720.
+
+const PROG_ID: = "sobrevivente"
+
+
+func _prog_sizes() -> Array:
+	return [Vector2i(1280, 720), Vector2i(1600, 720)] if out_dir != "" else [Vector2i(1280, 720)]
+
+
+func _prog_state(st: RefCounted) -> void:
+	var p: Dictionary = st.mg_prog(PROG_ID)
+	p["tickets"] = 140
+	st.mg_add_xp(PROG_ID, 1400)
+	st.mg_prog(PROG_ID)["meta"]["pimenta_max"] = 2
+	st.mg_prog(PROG_ID)["meta"]["pimenta_sel"] = 1
+	st.mg_cards_add(PROG_ID, {"espantalho": 9, "heroi_vaca": 3, "heroi_pato": 2})
+	st.mg_heroes_refresh(PROG_ID)
+
+
+func sc_prog_menu() -> void:
+	var g: = game()
+	var st: RefCounted = g.st
+	await secs(0.5)
+	_prog_state(st)
+	st.mg_energy = 3
+	for w: Vector2i in _prog_sizes():
+		await _loja_window(w)
+		var tag: = "%dx%d" % [w.x, w.y]
+		var e0: int = st.mg_energy
+		ok(g.open_minigame(PROG_ID, false, true, 0, "balcao"), "abriu o menu (%s)" % tag)
+		await frames(3)
+		ok(shown("mg_balcao") and g.mg_node == null, "menu aberto, sem partida")
+		eq_e2e(st.mg_energy, e0, "abrir o menu não gasta energia")
+		for b: String in ["btn_balcao_play", "btn_balcao_herois", "btn_balcao_shop", "btn_balcao_col", "btn_balcao_missoes",
+				"btn_balcao_trilha", "btn_balcao_recorde", "btn_balcao_daily", "btn_balcao_exit", "btn_balcao_nivel",
+				"gear_slot_0", "gear_slot_1", "gear_slot_2", "balcao_heroi", "pim_1", "balcao_proximo"]:
+			ok(shown(b), "menu tem %s (%s)" % [b, tag])
+		var dock: = find("balcao_doca") as Control
+		await secs(1.0)
+		var r0: = (find("btn_balcao_play") as Control).get_global_rect()
+		ok(get_viewport().get_visible_rect().encloses(r0), "JOGAR dentro da tela (%s)" % tag)
+		ok(dock != null and get_viewport().get_visible_rect().encloses(dock.get_global_rect().grow(-1)), "doca inteira na tela (%s)" % tag)
+		await shot("prog_menu_" + tag)
+		await press("btn_balcao_play")
+		ok(g.mg_node != null, "JOGAR do menu começou a partida")
+		eq_e2e(st.mg_energy, e0 - 1, "só o JOGAR gasta energia")
+		if g.mg_node != null:
+			g.mg_node.quit()
+		ok(await wait_until(func() -> bool: return shown("mg_balcao"), 5.0), "desistir volta ao menu")
+		await press("btn_balcao_exit")
+		ok(await wait_until(func() -> bool: return g.mg_shell == null, 5.0), "saiu")
+	await _loja_window(Vector2i(1280, 720))
+	# jogos ainda sem ROSTER: mascote genérico, cenário genérico, Heróis funcionando
+	for gid: String in ["pesca", "cercadinho"]:
+		ok(g.open_minigame(gid, true, false, 0, "balcao"), "%s: menu" % gid)
+		await secs(1.0)
+		ok(shown("balcao_heroi"), "%s: herói-padrão no menu" % gid)
+		await shot("prog_menu_" + gid)
+		await press("btn_balcao_herois")
+		ok(shown("hero_card_mascote"), "%s: tela de Heróis com o mascote" % gid)
+		await press("btn_heroes_back")
+		await press("btn_balcao_exit")
+		await wait_until(func() -> bool: return g.mg_shell == null, 5.0)
+	# Parque: play(id) e play(id, "balcao") abrem o menu sem gastar
+	await press("btn_hub")
+	ok(await wait_until(func() -> bool: return park() != null and bool(park().is_built) and not Flow.busy, 90.0), "parque carregou")
+	var p: = park()
+	if p == null:
+		return
+	var e1: int = st.mg_energy
+	ok(p.play(PROG_ID, "balcao"), "Parque: play(id, \"balcao\")")
+	await frames(3)
+	ok(shown("mg_balcao") and p.mg_node == null, "Parque: balcão sem partida")
+	await press("btn_balcao_exit")
+	await wait_until(func() -> bool: return p.mg_shell == null, 5.0)
+	ok(p.play(PROG_ID), "Parque: play(id) (padrão \"play\")")
+	await frames(3)
+	ok(shown("mg_balcao") and p.mg_node == null, "Parque: \"play\" também abre o menu")
+	eq_e2e(st.mg_energy, e1, "Parque: nada de energia gasta")
+	await press("btn_balcao_play")
+	ok(p.mg_node != null, "Parque: JOGAR do menu começa")
+	eq_e2e(st.mg_energy, e1 - 1, "Parque: JOGAR gastou 1")
+	if p.mg_node != null:
+		p.mg_node.quit()
+	await wait_until(func() -> bool: return shown("mg_balcao"), 5.0)
+	p.mg_close()
+	await frames(3)
+
+
+func sc_prog_herois() -> void:
+	var g: = game()
+	var st: RefCounted = g.st
+	await secs(0.5)
+	_prog_state(st)
+	# Pato-Ninja trancado (falta a Pimenta 1) para a tela mostrar o cadeado
+	st.mg_prog(PROG_ID)["meta"]["pimenta_max"] = 0
+	st.mg_prog(PROG_ID)["meta"]["pimenta_sel"] = 0
+	st.mg_p6(PROG_ID)["heroes"]["heroi_pato"]["lv"] = 0
+	for w: Vector2i in _prog_sizes():
+		await _loja_window(w)
+		var tag: = "%dx%d" % [w.x, w.y]
+		if w.x > 1280:
+			st.mg_add_xp(PROG_ID, 900)
+			st.mg_hero_select(PROG_ID, "espantalho")
+		ok(g.open_minigame(PROG_ID, true, false, 0, "balcao"), "menu")
+		await frames(3)
+		await press("btn_balcao_herois")
+		ok(shown("mg_herois") and shown("heroes_grid"), "tela de Heróis")
+		for h: String in ["espantalho", "heroi_vaca", "heroi_pato"]:
+			ok(shown("hero_card_" + h), "carta do herói %s" % h)
+		ok(shown("hero_panel") and shown("btn_hero_up") and shown("hero_stats"), "painel com atributos e Subir")
+		await secs(0.6)
+		await shot("prog_herois_" + tag)
+		# trancado mostra o que falta
+		if st.mg_hero_lv(PROG_ID, "heroi_pato") < 1:
+			await press("hero_card_heroi_pato")
+			ok(shown("hero_lock_title") and shown("hero_falta"), "Pato trancado mostra o que falta")
+			await secs(0.3)
+			await shot("prog_heroi_trancado_" + tag)
+		# subir de nível
+		await press("hero_card_espantalho")
+		var lv0: int = st.mg_hero_lv(PROG_ID, "espantalho")
+		if st.mg_hero_info(PROG_ID, "espantalho")["can_up"]:
+			await press("btn_hero_up")
+			eq_e2e(st.mg_hero_lv(PROG_ID, "espantalho"), lv0 + 1, "Espantalho subiu (%s)" % tag)
+			await secs(0.35)
+			await shot("prog_heroi_subindo_" + tag)
+		await secs(1.0)
+		# escolher a Vaca (liberada no nível 3)
+		ok(st.mg_hero_lv(PROG_ID, "heroi_vaca") >= 1, "Vaca liberada pelo nível do jogador")
+		await press("hero_card_heroi_vaca")
+		await press("btn_hero_pick")
+		eq_e2e(st.mg_hero_sel(PROG_ID), "heroi_vaca", "Vaca escolhida")
+		await press("hero_look_10")
+		await secs(0.4)
+		await shot("prog_heroi_visual10_" + tag)
+		await press("btn_heroes_back")
+		ok(shown("mg_balcao"), "voltou ao menu")
+		# equipar: compra na loja (aba Equipamentos) e confere o espaço
+		await press("btn_balcao_shop")
+		ok(await wait_until(func() -> bool: return shown("shop_grid"), 3.0), "loja abriu")
+		await press("shop_tab_equip")
+		await press("shop_item_gear_chapeu")
+		if st.mg_gear_lv(PROG_ID, "gear_chapeu") == 0:
+			await press("shop_buy")
+			eq_e2e(st.mg_gear_lv(PROG_ID, "gear_chapeu"), 1, "Chapéu comprado (nível 1)")
+		var gl0: int = st.mg_gear_lv(PROG_ID, "gear_chapeu")
+		await press("shop_buy")
+		eq_e2e(st.mg_gear_lv(PROG_ID, "gear_chapeu"), gl0 + 1, "Chapéu subiu um nível na loja")
+		await secs(0.4)
+		await shot("prog_loja_equip_" + tag)
+		await press("shop_back")
+		await frames(3)
+		ok("gear_chapeu" in st.mg_gear_eq(PROG_ID), "equipado num espaço")
+		await press("gear_slot_0")
+		ok(shown("gear_picker") and shown("gear_row_gear_chapeu"), "seletor de equipamentos")
+		await secs(0.3)
+		await shot("prog_equip_escolher_" + tag)
+		await press("gear_pick_gear_chapeu")
+		ok(not "gear_chapeu" in st.mg_gear_eq(PROG_ID), "Tirar desequipa")
+		await press("gear_pick_gear_chapeu")
+		ok("gear_chapeu" in st.mg_gear_eq(PROG_ID), "Equipar de novo")
+		await press("gear_pick_close")
+		# Trilha
+		await press("btn_balcao_trilha")
+		ok(shown("mg_trilha") and find("trail_node_30") != null, "Trilha com 30 níveis")
+		var pend: Array = st.mg_trail_pending(PROG_ID)
+		ok(not pend.is_empty() and shown("trail_claim_%d" % int(pend[0])), "recompensa pendente com Pegar")
+		await secs(0.8)
+		await shot("prog_trilha_" + tag)
+		if 3 in pend:
+			await press("trail_claim_3")
+			ok(3 in st.mg_p6(PROG_ID)["trail_claimed"], "pegou o nível 3")
+			await secs(0.2)
+		if shown("chest_fx"):
+			await press("chest_ok")
+		if shown("trail_claim_all"):
+			await press("trail_claim_all")
+			eq_e2e(st.mg_trail_pending(PROG_ID), [], "Pegar tudo")
+		await press("btn_trail_back")
+		# baús guardados abrem no menu
+		if shown("btn_balcao_bau"):
+			var n0: int = (st.mg_p6(PROG_ID)["chests"] as Array).size()
+			await press("btn_balcao_bau")
+			ok(shown("chest_fx"), "baú guardado abrindo")
+			eq_e2e((st.mg_p6(PROG_ID)["chests"] as Array).size(), n0 - 1, "baú saiu da fila")
+			await secs(1.3)
+			await shot("prog_bau_menu_" + tag)
+			await secs(1.2)
+			await press("chest_ok")
+		await press("btn_balcao_exit")
+		await wait_until(func() -> bool: return g.mg_shell == null, 5.0)
+	await _loja_window(Vector2i(1280, 720))
+	var t: RefCounted = load("res://scripts/game/state.gd").new()
+	ok(t.from_dict(JSON.parse_string(JSON.stringify(st.to_dict()))), "save carrega")
+	eq_e2e(t.mg_hero_sel(PROG_ID), "heroi_vaca", "save: herói escolhido")
+	ok("gear_chapeu" in t.mg_gear_eq(PROG_ID), "save: equipamento")
+
+
+func sc_prog_partida() -> void:
+	var g: = game()
+	var st: RefCounted = g.st
+	await secs(0.5)
+	_prog_state(st)
+	st.mg_hero_select(PROG_ID, "heroi_vaca")
+	st.mg_p6(PROG_ID)["gear"]["gear_chapeu"] = 3
+	st.mg_gear_equip(PROG_ID, "gear_chapeu")
+	ok(g.open_minigame(PROG_ID, true, false, 0, "balcao"), "menu")
+	await frames(3)
+	await secs(0.9)
+	await press("btn_balcao_play")
+	ok(g.mg_node != null, "partida começou")
+	if g.mg_node == null:
+		return
+	var run: Dictionary = g.mg_node.ctx["run"]
+	eq_e2e(String(run["hero"]["id"]), "heroi_vaca", "ctx.run.hero.id")
+	eq_e2e(float(run["hero"]["stats"]["hp"]), 160.0 + 32.0, "vida da Vaca nível 1 + Chapéu nível 3")
+	ok({"id": "gear_chapeu", "level": 3} in run["gear"], "ctx.run.gear")
+	eq_e2e(g.mg_node.hero_id(), "heroi_vaca", "jogo usa o herói escolhido")
+	eq_e2e(int(g.mg_node.gear_level("gear_chapeu")), 3, "helper gear_level")
+	ok(is_equal_approx(float(g.mg_node.sim.max_hp), 192.0 + (25.0 if g.mg_node.has_item("perm_vida") else 0.0)), "vida aplicada na partida (%s)" % g.mg_node.sim.max_hp)
+	var xp0: int = st.mg_xp(PROG_ID)
+	var ended: = await _mg_play_to_end(g, PROG_ID)
+	ok(ended, "fim de partida")
+	ok(st.mg_xp(PROG_ID) > xp0, "ganhou XP")
+	ok(shown("end_xp") and shown("end_bau"), "cartão de fim com XP e baú")
+	await secs(2.2)
+	for w: Vector2i in _prog_sizes():
+		await _loja_window(w)
+		await secs(0.4)
+		await shot("prog_fim_%dx%d" % [w.x, w.y])
+	await _loja_window(Vector2i(1280, 720))
+	var n0: int = (st.mg_p6(PROG_ID)["chests"] as Array).size()
+	var c0: int = st.mg_hero_cards(PROG_ID, "espantalho") + st.mg_hero_cards(PROG_ID, "heroi_vaca") + st.mg_hero_cards(PROG_ID, "heroi_pato")
+	await press("btn_end_bau")
+	ok(shown("chest_fx"), "baú abrindo")
+	eq_e2e((st.mg_p6(PROG_ID)["chests"] as Array).size(), n0 - 1, "baú do fim aberto")
+	await secs(0.5)
+	await shot("prog_bau_tremendo")
+	await secs(0.75)
+	await shot("prog_bau_abrindo")
+	await secs(1.4)
+	await shot("prog_bau_cartas")
+	var c1: int = st.mg_hero_cards(PROG_ID, "espantalho") + st.mg_hero_cards(PROG_ID, "heroi_vaca") + st.mg_hero_cards(PROG_ID, "heroi_pato")
+	ok(c1 > c0 or st.mg_hero_lv(PROG_ID, "espantalho") >= 10, "cartas entraram (%d -> %d)" % [c0, c1])
+	await press("chest_ok")
+	ok(shown("end_card") and find("btn_end_bau") == null, "volta ao cartão com o baú aberto")
+	await press("btn_end_balcao")
+	ok(shown("mg_balcao"), "menu")
+	await press("btn_balcao_exit")
+	ok(await wait_until(func() -> bool: return g.mg_shell == null, 5.0), "saiu")

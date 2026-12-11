@@ -31,7 +31,8 @@ const TAB_ONE: = {"herois": "Herói", "equip": "Equipamento", "sempre": "Para se
 const TAB_OVERRIDE: = {"expedicao": {"cantil": "equip", "lanterna": "equip"}}
 const MSG: = {"sem_fichas": "Faltam %s. Ganhe jogando ou troque moedas no botão +.",
 	"falta_moedas": "Moedas insuficientes na fazenda.", "ja_tem": "Você já tem esse item.",
-	"bloqueado": "Ainda bloqueado.", "maximo": "Já está no nível máximo.", "nada": "Item não encontrado."}
+	"bloqueado": "Ainda bloqueado.", "maximo": "Já está no nível máximo.", "nada": "Item não encontrado.",
+	"sem_espaco": "Os espaços de equipamento estão cheios. Tire um no menu do jogo."}
 const NARROW_W: = 900.0
 const C_EQUIP: = Color(0.3, 0.72, 0.25)
 const C_OWNED: = Color(0.22, 0.56, 0.9)
@@ -133,6 +134,10 @@ static func slot_of(it: Dictionary) -> String:
 
 
 static func level_of(state: RefCounted, mg_id: String, item_id: String) -> int:
+	if state.has_method("mg_gear_lv") and not (load("res://scripts/minigames/prog.gd") as GDScript).gear_def(mg_id, item_id).is_empty():
+		var gl: int = state.mg_gear_lv(mg_id, item_id)
+		if gl > 0:
+			return gl
 	var up: Variant = state.mg_progress.get(mg_id, {}).get("meta", {}).get("up", {})
 	return int(up.get(item_id, 0)) if up is Dictionary else 0
 
@@ -143,7 +148,7 @@ static func max_level(it: Dictionary) -> int:
 
 
 static func price_of(state: RefCounted, mg_id: String, it: Dictionary) -> int:
-	if String(it.get("kind", "")) == "upgrade":
+	if String(it.get("kind", "")) in ["upgrade", "gear"]:
 		var lv: = level_of(state, mg_id, String(it["id"]))
 		var pr: Array = it.get("prices", [])
 		return int(pr[lv]) if lv < pr.size() else 0
@@ -160,6 +165,8 @@ static func owns(state: RefCounted, mg_id: String, item_id: String) -> bool:
 static func status(state: RefCounted, mg_id: String, it: Dictionary, list: Array = []) -> Dictionary:
 	var iid: = String(it.get("id", ""))
 	var kind: = String(it.get("kind", "perm"))
+	if kind == "gear":
+		return _gear_status(state, mg_id, it)
 	var p: Dictionary = state.mg_progress.get(mg_id, {})
 	var slot: = slot_of(it)
 	var s: = {"kind": kind, "tab": tab_of(mg_id, it), "slot": slot, "level": 0, "max": 0,
@@ -190,10 +197,25 @@ static func status(state: RefCounted, mg_id: String, it: Dictionary, list: Array
 	return s
 
 
+# Fase 6: equipamento (nível 1–5, equipa num dos 3 espaços do menu).
+static func _gear_status(state: RefCounted, mg_id: String, it: Dictionary) -> Dictionary:
+	var gi: Dictionary = state.mg_gear_info(mg_id, String(it["id"]))
+	var lv: = int(gi["lv"])
+	var price: = int(gi["price"])
+	var s: = {"kind": "gear", "tab": "equip", "slot": "gear", "level": lv, "max": int(gi["max"]), "stock": 0,
+		"owned": lv > 0, "equipped": bool(gi["equipped"]), "locked": bool(gi["locked"]),
+		"lock_text": String((gi["missing"] as Array)[0]) if not (gi["missing"] as Array).is_empty() else "",
+		"price": maxi(price, 0), "action": "max" if price < 0 else "upgrade", "rarity": String(gi["rarity"])}
+	s["afford"] = state.mg_tickets(mg_id) >= int(s["price"])
+	return s
+
+
 # Compra (ou melhora) um item. Devolve "" ou o código do erro.
 static func buy(state: RefCounted, mg_id: String, it: Dictionary, list: Array) -> String:
 	if it.is_empty():
 		return "nada"
+	if String(it.get("kind", "")) == "gear":
+		return state.mg_gear_buy(mg_id, String(it["id"]))
 	var s: = status(state, mg_id, it, list)
 	if s["locked"]:
 		return "bloqueado"
@@ -216,6 +238,9 @@ static func buy(state: RefCounted, mg_id: String, it: Dictionary, list: Array) -
 
 # Equipa o item, ou tira se ele já está equipado.
 static func toggle_equip(state: RefCounted, mg_id: String, it: Dictionary) -> String:
+	if String(it.get("kind", "")) == "gear":
+		var gid: = String(it["id"])
+		return state.mg_gear_equip(mg_id, gid, not gid in state.mg_gear_eq(mg_id))
 	var slot: = slot_of(it)
 	if slot == "":
 		return "nada"
@@ -234,8 +259,10 @@ static func changes(state: RefCounted, mg_id: String, it: Dictionary) -> Array:
 	var kind: = String(it.get("kind", "perm"))
 	var p: Dictionary = state.mg_progress.get(mg_id, {})
 	var un: Array = p.get("unlocked", [])
-	if kind == "upgrade":
+	if kind == "upgrade" or kind == "gear":
 		var lv: = level_of(state, mg_id, iid)
+		if kind == "gear":
+			lv = state.mg_gear_lv(mg_id, iid)
 		var mx: = max_level(it)
 		var eff: Array = it.get("effects", [])
 		out.append(["Nível", "%d/%d" % [lv, mx], ("%d/%d" % [lv + 1, mx]) if lv < mx else "máximo"])
@@ -654,6 +681,8 @@ func _paint_stage() -> void :
 
 
 static func _art_kind(it: Dictionary) -> String:
+	if String(it.get("kind", "")) == "gear":
+		return "gear"
 	return "heroi" if String(it.get("slot", "")) == "heroi" else String(it.get("kind", "perm"))
 
 
@@ -663,7 +692,9 @@ func _seal(s: Dictionary) -> Array:
 		return ["", Color.WHITE]
 	if s.get("locked", false):
 		return ["Bloqueado", C_LOCK]
-	if s["kind"] == "upgrade":
+	if s["kind"] == "gear" and s["equipped"]:
+		return ["Equipado · Nv %d/%d" % [s["level"], s["max"]], C_EQUIP]
+	if s["kind"] == "upgrade" or s["kind"] == "gear":
 		if s["action"] == "max":
 			return ["Nível %d/%d · máximo" % [s["level"], s["max"]], C_LEVEL]
 		return ["Nível %d/%d" % [s["level"], s["max"]], C_LEVEL]
@@ -775,8 +806,12 @@ func _paint_card(pic: Control, iid: String) -> void :
 	var w: = f.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 	pic.draw_string(f, Vector2(maxf(8.0, (sz.x - w) * 0.5), sz.y - 44), nm, HORIZONTAL_ALIGNMENT_LEFT, sz.x - 16, fs, INK)
 	# selo de canto (estoque / nível)
-	if s["kind"] == "upgrade":
+	if s["kind"] == "upgrade" or s["kind"] == "gear":
 		_draw_pill(pic, Vector2(sz.x - 8, 8), "Nv %d/%d" % [s["level"], s["max"]], C_LEVEL, 15, true)
+	if s["kind"] == "gear":
+		var rc: Color = (load("res://scripts/minigames/prog.gd") as GDScript).RARITY_COLOR.get(String(s.get("rarity", "comum")), C_OWNED)
+		pic.draw_circle(Vector2(18, 18), 9.0, INK)
+		pic.draw_circle(Vector2(18, 18), 6.5, rc)
 	elif s["kind"] == "boost" and int(s["stock"]) > 0:
 		_draw_pill(pic, Vector2(sz.x - 8, 8), "x%d" % int(s["stock"]), C_STOCK, 16, true)
 	# rodapé: preço ou estado
@@ -856,12 +891,14 @@ func _fill_info() -> void :
 	buy_btn.disabled = s["locked"]
 	if s["kind"] == "boost":
 		buy_btn.text = "Comprar +%d" % int(it.get("n", 1))
-	elif s["kind"] == "upgrade":
+	elif s["kind"] == "upgrade" or s["kind"] == "gear":
 		buy_btn.text = "Melhorar" if int(s["level"]) > 0 else "Comprar"
 	else:
 		buy_btn.text = "Comprar"
 	_btn_color(buy_btn, Ui.GREEN if s["afford"] else Color(0.55, 0.5, 0.45))
 	var can_equip: bool = s["owned"] and String(s["slot"]) != "" and s["kind"] != "upgrade"
+	if s["kind"] == "gear":
+		tag_lbl.text = "Equipamento %s · sobe até o nível %d" % [String((load("res://scripts/minigames/prog.gd") as GDScript).RARITY_NAME.get(String(s.get("rarity", "comum")), "")).to_lower(), int(s["max"])]
 	equip_btn.visible = can_equip
 	equip_btn.text = "Tirar" if s["equipped"] else "Equipar"
 	_btn_color(equip_btn, Color(0.55, 0.5, 0.45) if s["equipped"] else C_OWNED)
@@ -915,7 +952,7 @@ func do_buy(iid: String) -> void :
 			toast(MSG.get(err, err))
 		return
 	var s: = status(st, id, it, items)
-	if s["kind"] == "upgrade":
+	if s["kind"] == "upgrade" or s["kind"] == "gear":
 		toast("%s agora no nível %d!" % [String(it.get("name", iid)), int(s["level"])])
 	elif s["kind"] == "boost":
 		toast("Comprado! Estoque: %d" % int(s["stock"]))

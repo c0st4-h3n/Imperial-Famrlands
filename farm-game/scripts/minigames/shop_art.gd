@@ -45,10 +45,15 @@ const ART: = {
 	"*/up_bolso": "_bolso_fundo",
 	"*/up_cesto": "_cesto_maior",
 	"*/up_kit": "_kit_partida",
+	"*/gear_trevo": "_trevo",
+	"*/gear_lupa": "_lupa",
+	"sobrevivente/gear_chapeu": "_chapeu_couro",
+	"sobrevivente/gear_botas": "_botinas",
+	"sobrevivente/gear_ima": "_bolso_ima",
 }
 
 # genérico por tipo de item
-const GENERIC: = {"boost": "_frasco", "mecanica": "_caixa", "perm": "_coroa", "upgrade": "_coroa", "skin": "_paleta", "heroi": "_misterio"}
+const GENERIC: = {"boost": "_frasco", "mecanica": "_caixa", "perm": "_coroa", "upgrade": "_coroa", "skin": "_paleta", "heroi": "_misterio", "gear": "_caixa"}
 
 static var _ci: CanvasItem
 static var _b: = Transform2D.IDENTITY
@@ -106,6 +111,8 @@ static func draw_item(ci: CanvasItem, game_id: String, item_id: String, rect: Re
 		"_bolso_fundo": _bolso_fundo()
 		"_cesto_maior": _cesto_maior()
 		"_kit_partida": _kit_partida()
+		"_trevo": _trevo()
+		"_lupa": _lupa()
 		"_frasco": _frasco()
 		"_caixa": _caixa()
 		"_coroa": _coroa()
@@ -997,3 +1004,41 @@ static func _kit_partida() -> void :
 	_tf()
 	_sparkle(Vector2(54, -64 - hop), 12.0, _t * 3.0)
 	_sparkle(Vector2(-58, -50 - hop), 9.0, _t * 3.0 + 1.7)
+
+
+# ---------------------------------------------------------------- Fase 6: equipamentos genéricos
+
+# Trevo de 4 folhas balançando, com brilhinhos de XP.
+static func _trevo() -> void :
+	_shadow(74.0, 46.0)
+	_tf(Vector2(0, 6), sin(_t * 2.2) * 0.12)
+	_ci.draw_line(Vector2(0, 10), Vector2(10, 70), INK, 9.0, true)
+	_ci.draw_line(Vector2(0, 10), Vector2(10, 70), Color(0.3, 0.6, 0.22), 5.0, true)
+	var g: = Color(0.36, 0.78, 0.3)
+	for k in 4:
+		var a: = - PI * 0.5 + k * PI * 0.5 + PI * 0.25
+		var c: = Vector2(cos(a), sin(a)) * 30.0 + Vector2(0, -16)
+		for sx: float in [-1.0, 1.0]:
+			var off: = Vector2(cos(a + PI * 0.5), sin(a + PI * 0.5)) * 11.0 * sx
+			_disc(c + off, 17.0, g if k % 2 == 0 else g.darkened(0.08), 3.0)
+	_disc(Vector2(0, -16), 9.0, g.lightened(0.25), 2.5)
+	_tf()
+	_sparkle(Vector2(-58, -50), 12.0, 0.0)
+	_sparkle(Vector2(60, -30), 10.0, 2.0)
+	_text(Vector2(52, 66), "XP", 26, Ui.GOLD, 8)
+
+
+# Lupa em cima de um baú, com o reflexo correndo pela lente.
+static func _lupa() -> void :
+	_shadow(74.0, 66.0)
+	_tf(Vector2(0, 20))
+	_box(Rect2(-50, 0, 100, 50), Color(0.72, 0.5, 0.28))
+	_poly(PackedVector2Array([Vector2(-52, 2), Vector2(-46, -26), Vector2(46, -26), Vector2(52, 2)]), Color(0.62, 0.42, 0.22))
+	_box(Rect2(-9, -6, 18, 22), Ui.GOLD)
+	_tf(Vector2(18 + sin(_t * 1.6) * 10.0, -36), -0.5 + sin(_t * 1.6) * 0.1)
+	_ci.draw_line(Vector2(0, 34), Vector2(0, 86), INK, 16.0, true)
+	_ci.draw_line(Vector2(0, 36), Vector2(0, 84), Color(0.55, 0.3, 0.15), 10.0, true)
+	_disc(Vector2.ZERO, 38.0, Color(0.7, 0.88, 1.0, 0.75), 6.0)
+	var sh: = fposmod(_t * 0.8, 2.0) - 1.0
+	_ci.draw_line(Vector2(-20 + sh * 20.0, -20), Vector2(-4 + sh * 20.0, 22), Color(1, 1, 1, 0.8), 6.0, true)
+	_tf()

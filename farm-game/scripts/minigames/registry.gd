@@ -93,6 +93,11 @@ static func shop(id: String) -> Array:
 	for it: Dictionary in generic_ups(id):
 		if not seen.has(String(it["id"])):
 			out.append(it)
+	# Fase 6: equipamentos (nível 1–5) na aba Equipamentos da vitrine
+	var P: GDScript = load("res://scripts/minigames/prog.gd")
+	for g: Dictionary in P.gear_list(id):
+		if not seen.has(String(g["id"])):
+			out.append(P.gear_shop_item(g))
 	return out
 
 

@@ -19,6 +19,7 @@ extends "res://scripts/minigames/base.gd"
 
 const FASES = preload("res://scripts/minigames/combo_fases.gd")
 const ART = preload("res://scripts/minigames/combo_arte.gd")
+const SPR = preload("res://scripts/minigames/sprites.gd")
 const Prog = preload("res://scripts/minigames/prog.gd")
 
 const RUN_MODE: = true
@@ -1889,6 +1890,8 @@ var sb_ice2: StyleBoxFlat
 
 func build() -> void :
 	font = L.font(800)
+	# sprites IA (art/ia/combo) aparecem bem menores que o PNG: mipmaps
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	night = equipped("skin") == "skin_noite"
 	crop_skin = equipped("colheita")
 	_read_run()
@@ -2933,13 +2936,21 @@ func _paint_scene() -> void :
 	var y0: = - o.y / k - 4.0
 	var y1: = (scene.size.y - o.y) / k + 4.0
 	scene.draw_set_transform(o, 0.0, Vector2(k, k))
-	match wi:
-		0:
-			_scene_vila(x0, x1, y0, y1)
-		1:
-			_scene_porto(x0, x1, y0, y1)
-		_:
-			_scene_imperial(x0, x1, y0, y1)
+	var bgt: = SPR.tex("combo", "bg_" + ["vila", "porto", "imperial"][clampi(wi, 0, 2)])
+	if bgt != null:
+		# fundo IA cobrindo a área visível (centro calmo atrás do tabuleiro)
+		var area: = Rect2(x0, y0, x1 - x0, y1 - y0)
+		var ts: = bgt.get_size()
+		var kk: = maxf(area.size.x / ts.x, area.size.y / ts.y)
+		scene.draw_texture_rect(bgt, Rect2(area.get_center() - ts * kk * 0.5, ts * kk), false)
+	else:
+		match wi:
+			0:
+				_scene_vila(x0, x1, y0, y1)
+			1:
+				_scene_porto(x0, x1, y0, y1)
+			_:
+				_scene_imperial(x0, x1, y0, y1)
 	if night:
 		scene.draw_rect(Rect2(x0, y0, x1 - x0, y1 - y0), Color(0.05, 0.06, 0.2, 0.5))
 		var lx: = x0 + 40.0
@@ -3391,6 +3402,11 @@ func _chest(ci: CanvasItem, c: Vector2, sc: float, open: bool, next: bool) -> vo
 	ci.draw_set_transform(c, 0.0, Vector2(sc, sc))
 	if next:
 		ci.draw_circle(Vector2.ZERO, 30.0, Color(1, 0.9, 0.4, 0.45))
+	var sp: = SPR.tex("combo", "m_bau_aberto" if open else ("m_bau" if next else "m_bau_cinza"))
+	if sp != null:
+		SPR.draw_fit(ci, sp, Rect2(-28, -32, 56, 56))
+		ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		return
 	var wood: = Color(0.72, 0.45, 0.22) if (open or next) else Color(0.6, 0.55, 0.5)
 	ci.draw_rect(Rect2(-22, -4, 44, 26), INK)
 	ci.draw_rect(Rect2(-19, -1, 38, 20), wood)
@@ -3407,6 +3423,10 @@ func _chest(ci: CanvasItem, c: Vector2, sc: float, open: bool, next: bool) -> vo
 
 
 func _star(ci: CanvasItem, c: Vector2, rad: float, on: bool) -> void :
+	var sp: = SPR.tex("combo", "m_estrela")
+	if sp != null:
+		SPR.draw_fit(ci, sp, Rect2(c - Vector2(rad, rad) * 1.15, Vector2(rad, rad) * 2.3), Color.WHITE if on else Color(0.5, 0.47, 0.44, 0.75))
+		return
 	var pts: = PackedVector2Array()
 	for k in 10:
 		var a: = - PI / 2 + k * PI / 5.0
@@ -3433,6 +3453,20 @@ func _meta_icon(ci: CanvasItem, k: String, c: Vector2, sc: float) -> void :
 		ART.draw_lodo(ci, c, R * sc, tt)
 	else:
 		ci.draw_set_transform(c, 0.0, Vector2(sc, sc))
+		var mt: Texture2D = null
+		match k:
+			"gelo":
+				mt = SPR.tex("combo", "t_gelo2")
+			"ouro":
+				mt = SPR.tex("combo", "m_ouro")
+			"cadeado":
+				mt = SPR.tex("combo", "t_cadeado")
+			"relogio":
+				mt = SPR.tex("combo", "m_relogio")
+		if mt != null:
+			SPR.draw_fit(ci, mt, Rect2(-R * 1.15, -R * 1.15, R * 2.3, R * 2.3))
+			ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+			return
 		match k:
 			"gelo":
 				ci.draw_style_box(sb_ice2, Rect2( - R, - R, R * 2, R * 2))
@@ -3461,6 +3495,10 @@ func _sparkle(ci: CanvasItem, c: Vector2, r: float) -> void :
 
 func _padlock(ci: CanvasItem, c: Vector2, sc: float) -> void :
 	var s: = sc * 10.0
+	var sp: = SPR.tex("combo", "t_cadeado")
+	if sp != null:
+		SPR.draw_fit(ci, sp, Rect2(c - Vector2(s, s) * 1.6, Vector2(s, s) * 3.2))
+		return
 	ci.draw_arc(c + Vector2(0, - s * 0.5), s * 0.85, PI, TAU, 10, INK, s * 0.55, true)
 	ci.draw_arc(c + Vector2(0, - s * 0.5), s * 0.85, PI, TAU, 10, Color(0.75, 0.75, 0.8), s * 0.3, true)
 	ci.draw_rect(Rect2(c + Vector2( - s * 1.25, - s * 0.6), Vector2(s * 2.5, s * 1.9)), INK)
@@ -3471,8 +3509,9 @@ func _padlock(ci: CanvasItem, c: Vector2, sc: float) -> void :
 
 func _paint_board() -> void :
 	var hexa: = bd != null and bd.hex
+	var ice_t: = [null, SPR.tex("combo", "t_gelo1"), SPR.tex("combo", "t_gelo2")]
 	for i in N * N:
-		if dice[i] > 0:
+		if dice[i] > 0 and ice_t[mini(dice[i], 2)] == null:
 			var r: = _cell_rect(i, 3.0)
 			if hexa:
 				boardc.draw_colored_polygon(_hex_pts(r.get_center(), HEX_W * 0.5 - 3.0), Color(ICE_COL, 0.85) if dice[i] == 1 else Color(0.55, 0.8, 0.98, 0.92))
@@ -3521,6 +3560,8 @@ func _paint_board() -> void :
 			if dgold[i] and not is_pest:
 				_sparkle(boardc, p + Vector2(R * 0.75, - R * 0.75) * sc, 7.0 + 2.0 * sin(tt * 6.0 + i))
 			match dlock[i]:
+				1 when SPR.tex("combo", "t_cadeado") != null:
+					SPR.draw_fit(boardc, SPR.tex("combo", "t_cadeado"), Rect2(p + Vector2(0, R * 0.12) - Vector2(R, R) * 0.95, Vector2(R, R) * 1.9), Color(1, 1, 1, 0.9))
 				1:
 					boardc.draw_line(p + Vector2( - R, - R), p + Vector2(R, R), Color(0.45, 0.45, 0.5), 5.0, true)
 					boardc.draw_line(p + Vector2(R, - R), p + Vector2( - R, R), Color(0.45, 0.45, 0.5), 5.0, true)
@@ -3529,6 +3570,13 @@ func _paint_board() -> void :
 					ART.draw_lodo(boardc, p, R, tt + i * 0.37)
 				3:
 					ART.draw_joaninha(boardc, p + Vector2(R * 0.35, - R * 0.45), R * 0.62, tt + i * 0.5)
+	# gelo IA: bloco translúcido por cima da peça (a cor da peça continua visível)
+	for i in N * N:
+		if dice[i] > 0:
+			var it: Texture2D = ice_t[mini(dice[i], 2)]
+			if it != null:
+				var r: = _cell_rect(i, 2.0)
+				boardc.draw_texture_rect(it, r, false, Color(1, 1, 1, 0.5 if dice[i] == 1 else 0.6))
 	for f: Dictionary in fxs:
 		_paint_fx(f)
 	if word_t > 0.0:
@@ -3612,22 +3660,45 @@ func _piece(ci: CanvasItem, c: Vector2, k: int, sp: int, o: int, hp: int, sc: fl
 		if sp == S_BOMB:
 			ci.draw_circle(Vector2.ZERO, R * 1.18, Color(1.0, 0.85, 0.35, 0.35 + 0.15 * sin(tt * 5.0)))
 		if sp == S_GIRASSOL:
-			ART.draw_girassol_back(ci, R, tt)
+			var gs: = SPR.tex("combo", "s_girassol")
+			if gs != null:
+				# girassol IA girando atrás da colheita
+				ci.draw_set_transform(c, tt * 0.8, Vector2(sc, sc))
+				SPR.draw_fit(ci, gs, Rect2(-R * 1.3, -R * 1.3, R * 2.6, R * 2.6))
+				ci.draw_set_transform(c, 0.0, Vector2(sc, sc))
+			else:
+				ART.draw_girassol_back(ci, R, tt)
 		elif sp == S_MELANCIA:
 			ci.draw_circle(Vector2.ZERO, R * 1.2, Color(0.95, 0.35, 0.4, 0.3 + 0.15 * sin(tt * 6.0)))
 		var hat: = crop_skin == "visual_chapeu"
-		bake().put(ci, "c_fruta|%d|%d" % [k, int(hat)], PIECE_RECT, func(c: CanvasItem) -> void :
-			_crop(c, k)
+		var cs: Texture2D = SPR.tex("combo", "c_" + CROPS[k]) if k < CROPS.size() else null
+		if cs != null:
+			# colheita IA (PNG com mipmaps: uma draw_texture_rect por peça)
+			SPR.draw_fit(ci, cs, Rect2(-R * 1.12, -R * 1.12, R * 2.24, R * 2.24))
 			if hat:
-				ART.crop_hat(c, R, k))
+				ART.crop_hat(ci, R, k)
+		else:
+			bake().put(ci, "c_fruta|%d|%d" % [k, int(hat)], PIECE_RECT, func(c: CanvasItem) -> void :
+				_crop(c, k)
+				if hat:
+					ART.crop_hat(c, R, k))
 		if crop_skin == "visual_doce":
 			ART.crop_doce(ci, R, k, tt)
 		if sp == S_ROW or sp == S_COL:
 			_regador(ci, sp == S_ROW)
 		elif sp == S_BOMB:
-			bake().put(ci, "c_chapeu", PIECE_RECT, _hat)
+			var hs: = SPR.tex("combo", "s_chapeu")
+			if hs != null:
+				SPR.draw_fit(ci, hs, Rect2(-R * 1.0, -R * 1.42, R * 2.0, R * 1.1))
+			else:
+				bake().put(ci, "c_chapeu", PIECE_RECT, _hat)
 		elif sp == S_MELANCIA:
-			ART.draw_melancia_badge(ci, Vector2(R * 0.55, R * 0.5), R * 0.5, tt)
+			var ms: = SPR.tex("combo", "s_melancia")
+			if ms != null:
+				var mb: = 1.0 + 0.08 * sin(tt * 6.0)
+				SPR.draw_fit(ci, ms, Rect2(Vector2(R * 0.58, R * 0.55) - Vector2(R, R) * 0.62 * mb, Vector2(R, R) * 1.24 * mb))
+			else:
+				ART.draw_melancia_badge(ci, Vector2(R * 0.55, R * 0.5), R * 0.5, tt)
 	ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
@@ -3639,6 +3710,13 @@ func _piece_shadow(ci: CanvasItem) -> void :
 func _galinha(ci: CanvasItem) -> void :
 	var bob: = sin(tt * 5.0) * 1.5
 	_ell(ci, Vector2(0, R * 0.95), R * 0.8, R * 0.18, Color(0, 0, 0, 0.2))
+	var gsp: = SPR.tex("combo", "s_galinha")
+	if gsp != null:
+		SPR.draw_fit(ci, gsp, Rect2(-R * 1.1, -R * 1.15 + bob, R * 2.2, R * 2.2))
+		# faísca do pavio piscando por cima
+		var fl: = 1.0 + 0.3 * sin(tt * 20.0)
+		ci.draw_circle(Vector2(R * 0.5, -R * 0.98 + bob), 4.0 * fl, Color(1.0, 0.85, 0.3, 0.7))
+		return
 	ci.draw_circle(Vector2(0, R * 0.98 - 2), 1.0, INK)
 
 	for sx: float in [-0.3, 0.3]:
@@ -3680,6 +3758,13 @@ func _boss_art(ci: CanvasItem, kind: String, c: Vector2, sc: float, hurt: bool) 
 	ci.draw_set_transform(c, 0.0, Vector2(sc, sc))
 	var bob: = sin(tt * 3.0) * 3.0
 	_ell(ci, Vector2(0, 78), 70.0, 12.0, Color(0, 0, 0, 0.2))
+	var bs: = SPR.tex("combo", "b_" + kind)
+	if bs != null:
+		# chefe IA: pé no chão, respira (bob vira squash) e fica vermelho ao apanhar
+		var hh: = 172.0 + bob
+		SPR.draw(ci, bs, Vector2(0, 82), hh, 1.0, Color(1.0, 0.5, 0.5) if hurt else Color.WHITE)
+		ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		return
 	match kind:
 		"rato_rei", "formiga_rainha", "bode":
 			ART.draw_boss(ci, kind, bob, hurt, tt)
@@ -3866,6 +3951,10 @@ func _regador(ci: CanvasItem, row: bool) -> void :
 	ci.draw_line( - ax * R * 0.55, ax * R * 0.55, Color(1, 1, 1, 0.9), 5.0, true)
 
 	var c: = Vector2(R * 0.6, R * 0.6)
+	var sp: = SPR.tex("combo", "s_regador")
+	if sp != null:
+		SPR.draw_fit(ci, sp, Rect2(c - Vector2(R, R) * 0.55, Vector2(R, R) * 1.1))
+		return
 	ci.draw_circle(c, R * 0.42, INK)
 	ci.draw_circle(c, R * 0.36, Color(0.25, 0.58, 0.95))
 	ci.draw_rect(Rect2(c + Vector2( - R * 0.2, - R * 0.1), Vector2(R * 0.3, R * 0.25)), Color.WHITE)
@@ -3891,6 +3980,10 @@ func _tractor(ci: CanvasItem) -> void :
 	for k in 6:
 		var a: = tt * 2.0 + k * TAU / 6.0
 		ci.draw_arc(Vector2.ZERO, R * 1.15, a, a + TAU / 6.0, 6, COLS[k], 4.0, true)
+	var sp: = SPR.tex("combo", "s_trator")
+	if sp != null:
+		SPR.draw_fit(ci, sp, Rect2(-R * 1.02, -R * 1.02 + sin(tt * 9.0) * 1.0, R * 2.04, R * 2.04))
+		return
 	var red: = Color(0.88, 0.2, 0.16)
 	ci.draw_rect(Rect2( - R * 0.78, - R * 0.22, R * 1.5, R * 0.55), INK)
 	ci.draw_rect(Rect2( - R * 0.72, - R * 0.17, R * 1.38, R * 0.45), red)
@@ -3917,6 +4010,23 @@ func _eye(ci: CanvasItem, c: Vector2, rad: float, seed_: float) -> void :
 
 
 func _pest(ci: CanvasItem, o: int, hp: int) -> void :
+	var pn: String = PEST[o] if o < PEST.size() else ""
+	if o == O_CAIXOTE and hp < 2:
+		pn = "caixote2"
+	var sp: = SPR.tex("combo", "p_" + pn)
+	if sp != null:
+		if o == O_CAIXOTE:
+			SPR.draw_fit(ci, sp, Rect2(-R * 1.12, -R * 1.12, R * 2.24, R * 2.24))
+			return
+		_ell(ci, Vector2(0, R * 0.95), R * 0.75, R * 0.18, Color(0, 0, 0, 0.2))
+		var bob: = sin(tt * (5.0 if o == O_LAGARTA else 3.0) + o) * 1.5
+		var sq: = 1.0 + (0.05 * sin(tt * 5.0) if o in [O_LAGARTA, O_LESMA] else 0.0)
+		SPR.draw_fit(ci, sp, Rect2(-R * 1.12 * sq, -R * 1.12 + bob, R * 2.24 * sq, R * 2.24))
+		if o == O_TOUPEIRA and hp < 2:
+			# curativo: a toupeira já levou uma batida
+			ci.draw_rect(Rect2(-R * 0.5, -R * 0.2, R * 0.46, R * 0.16), Color.WHITE)
+			ci.draw_rect(Rect2(-R * 0.5, -R * 0.2, R * 0.46, R * 0.16), INK, false, 1.5)
+		return
 	match o:
 		O_LESMA, O_TOUPEIRA, O_FORMIGA:
 			ART.draw_pest(ci, PEST[o], hp, R, tt)

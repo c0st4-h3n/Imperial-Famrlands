@@ -1453,3 +1453,207 @@ func sc_prog_partida() -> void:
 	ok(shown("mg_balcao"), "menu")
 	await press("btn_balcao_exit")
 	ok(await wait_until(func() -> bool: return g.mg_shell == null, 5.0), "saiu")
+
+
+# ---------------------------------------------------------------- Feira do Combo (Fase 6, prefixo cmb)
+
+const CMB_ID: = "combo"
+const CMB_HEROES: = ["galinha", "vaca", "porco", "abelha", "coelho", "pato", "imperador"]
+
+
+func _cmb_state(st: RefCounted, plv_xp: int, pim: int, hero: String, hero_lv: int, gear: Dictionary) -> void:
+	var p: Dictionary = st.mg_prog(CMB_ID)
+	p["tickets"] = 400
+	st.mg_add_xp(CMB_ID, plv_xp)
+	p["meta"]["pimenta_max"] = pim
+	p["meta"]["pimenta_sel"] = pim
+	var hs: Dictionary = st.mg_p6(CMB_ID)["heroes"]
+	hs[hero] = {"lv": hero_lv, "cards": 0}
+	st.mg_heroes_refresh(CMB_ID)
+	st.mg_hero_select(CMB_ID, hero)
+	for gid: String in gear:
+		st.mg_p6(CMB_ID)["gear"][gid] = int(gear[gid])
+		st.mg_gear_equip(CMB_ID, gid)
+
+
+func _cmb_open_play(g: Node) -> Control:
+	ok(g.open_minigame(CMB_ID, true, false, 0, "balcao"), "combo: menu")
+	await frames(3)
+	await secs(0.4)
+	await press("btn_balcao_play")
+	ok(await wait_until(func() -> bool: return g.mg_node != null, 5.0), "combo: partida começou")
+	return g.mg_node
+
+
+# Joga a partida inteira no robô tirando fotos do tabuleiro, da escolha de bênção e dos chefes.
+func _cmb_play(g: Node, node: Control, tag: String, timeout: float) -> bool:
+	mg_got_result = false
+	mg_result = {}
+	node.finished.connect(_on_mg_finished)
+	node.autoplay()
+	var shots: = {}
+	var left0: = {}
+	var t0: = Time.get_ticks_msec()
+	while not mg_got_result and (Time.get_ticks_msec() - t0) / 1000.0 < timeout:
+		await frames(1)
+		if not is_instance_valid(node):
+			break
+		var ph: String = node.phase
+		var key: = ""
+		# conta os quadros jogando em cada etapa; a foto sai uns quadros depois de começar
+		if ph == "play" and node.bd != null:
+			left0[node.si] = int(left0.get(node.si, 0)) + 1
+		if ph == "play" and node.bd != null and int(left0[node.si]) >= 20:
+			if node.is_boss():
+				key = "chefe_final" if bool(node.cur_stage().get("final", false)) else "chefe_meio"
+			elif node.si == 0:
+				key = "tabuleiro"
+		elif ph == "pick":
+			key = "bencao"
+		if key != "" and not shots.has(key):
+			shots[key] = true
+			await shot("cmb_%s_%s" % [tag, key])
+	ok(mg_got_result, "%s: partida terminou (%.0fs)" % [tag, (Time.get_ticks_msec() - t0) / 1000.0])
+	for k: String in ["tabuleiro", "bencao", "chefe_meio"]:
+		ok(shots.has(k), "%s: passou por %s" % [tag, k])
+	return mg_got_result
+
+
+func sc_cmb_partida() -> void:
+	var g: = game()
+	var st: RefCounted = g.st
+	await secs(0.5)
+	_cmb_state(st, 900, 2, "galinha", 9, {"gear_chapeu": 3, "gear_regador": 3})
+	var node: = await _cmb_open_play(g)
+	if node == null:
+		return
+	ok(bool(node.RUN_MODE), "combo: modo partida")
+	eq_e2e(String(node.hero["id"]), "galinha", "herói escolhido na partida")
+	eq_e2e(int(node.run["pimenta"]), 2, "Pimenta 2")
+	ok(node.stages.size() >= 6 and String(node.stages[-1]["kind"]) == "boss", "partida com tabuleiros e chefe final")
+	ok(node.left >= int(node.stages[0]["moves"]), "Chapéu de Palha: jogadas extras")
+	var done: = await _cmb_play(g, node, "partida", 200.0)
+	if not done:
+		return
+	var r: = mg_result
+	ok(bool(r.get("win", false)), "venceu o chefe final")
+	var bosses: Array = r.get("bosses", [])
+	eq_e2e(bosses.size(), 2, "2 chefes vencidos")
+	ok(int(r.get("stars", 0)) >= 1, "estrelas")
+	print("    combo: win=%s score=%s estrelas=%s chefes=%s" % [r.get("win"), r.get("score"), r.get("stars"), bosses])
+	for b: Variant in bosses:
+		ok(st.mg_p6(CMB_ID)["bosses"].has(String(b)), "chefe %s registrado" % b)
+	ok(await wait_until(func() -> bool: return shown("end_card"), 5.0), "cartão de fim")
+	await secs(2.0)
+	await shot("cmb_partida_fim")
+	await press("btn_end_balcao")
+	await press("btn_balcao_exit")
+	ok(await wait_until(func() -> bool: return g.mg_shell == null, 5.0), "saiu")
+
+
+func sc_cmb_pimenta() -> void:
+	var g: = game()
+	var st: RefCounted = g.st
+	await secs(0.5)
+	_cmb_state(st, 5000, 5, "imperador", 10, {"gear_chapeu": 5, "gear_melancia": 4, "gear_hex": 2})
+	var node: = await _cmb_open_play(g)
+	if node == null:
+		return
+	eq_e2e(int(node.run["pimenta"]), 5, "Pimenta 5")
+	eq_e2e(node.stages.size(), 8, "10 minutos: 6 tabuleiros + 2 chefes")
+	eq_e2e(int(node.hearts0), 2 + 1, "Pimenta 5: 2 corações (+1 do Chapéu 5)")
+	ok(bool(node.bd.hex), "Tabuleiro Colmeia na partida")
+	ok(node.bd.crown, "Imperador: coroa ligada")
+	ok(int(node.stages[-1]["meta"]["chefe"]) >= 780, "chefe final forte (%d)" % int(node.stages[-1]["meta"]["chefe"]))
+	var done: = await _cmb_play(g, node, "pimenta5", 300.0)
+	if done:
+		print("    combo P5: win=%s score=%s chefes=%s" % [mg_result.get("win"), mg_result.get("score"), mg_result.get("bosses")])
+		ok(await wait_until(func() -> bool: return shown("end_card"), 5.0), "cartão de fim")
+		await secs(2.0)
+		await shot("cmb_pimenta5_fim")
+		await press("btn_end_balcao")
+	await press("btn_balcao_exit")
+	ok(await wait_until(func() -> bool: return g.mg_shell == null, 5.0), "saiu")
+
+
+func sc_cmb_tabuleiros() -> void:
+	var g: = game()
+	var st: RefCounted = g.st
+	await secs(0.5)
+	for cfg: Array in [["esburacado", "pato", {"gear_buracos": 3}], ["colmeia", "abelha", {"gear_hex": 5, "gear_girassol": 5}]]:
+		_cmb_state(st, 5000, 3, String(cfg[1]), 7, {})
+		for gid: String in st.mg_gear_eq(CMB_ID).duplicate():
+			st.mg_gear_equip(CMB_ID, gid, false)
+		for gid: String in cfg[2]:
+			st.mg_p6(CMB_ID)["gear"][gid] = int(cfg[2][gid])
+			ok(st.mg_gear_equip(CMB_ID, gid) == "", "equipou %s" % gid)
+		var node: = await _cmb_open_play(g)
+		if node == null:
+			return
+		ok(bool(node.bd.hex) == (cfg[0] == "colmeia"), "%s: forma certa" % cfg[0])
+		await secs(0.6)
+		await shot("cmb_%s_inicio" % cfg[0])
+		await press("btn_combo_play")
+		eq_e2e(String(node.phase), "play", "%s: Jogar começa o tabuleiro" % cfg[0])
+		await secs(1.2)
+		await shot("cmb_%s_tabuleiro" % cfg[0])
+		node.autoplay()
+		await secs(5.0)
+		await shot("cmb_%s_jogando" % cfg[0])
+		node.quit()
+		await wait_until(func() -> bool: return shown("mg_balcao"), 5.0)
+		await press("btn_balcao_exit")
+		await wait_until(func() -> bool: return g.mg_shell == null, 5.0)
+
+
+func sc_cmb_herois() -> void:
+	var g: = game()
+	var st: RefCounted = g.st
+	await secs(0.5)
+	_cmb_state(st, 2000, 1, "galinha", 1, {})
+	var hs: Dictionary = st.mg_p6(CMB_ID)["heroes"]
+	for lv: int in [1, 5, 10]:
+		for h: String in CMB_HEROES:
+			hs[h] = {"lv": lv, "cards": 0}
+		ok(g.open_minigame(CMB_ID, true, false, 0, "balcao"), "menu")
+		await frames(3)
+		await press("btn_balcao_herois")
+		ok(shown("mg_herois"), "tela de Heróis")
+		for h: String in CMB_HEROES:
+			ok(shown("hero_card_" + h), "carta %s" % h)
+		await secs(0.8)
+		await shot("cmb_herois_nv%d" % lv)
+		if lv == 10:
+			for h: String in CMB_HEROES:
+				await press("hero_card_" + h)
+				await secs(0.5)
+				await shot("cmb_heroi_%s_nv10" % h)
+		await press("btn_heroes_back")
+		await press("btn_balcao_exit")
+		await wait_until(func() -> bool: return g.mg_shell == null, 5.0)
+	# trancado: Imperador pede o Corvo-Rei na Pimenta 2
+	hs["imperador"] = {"lv": 0, "cards": 0}
+	ok(g.open_minigame(CMB_ID, true, false, 0, "balcao"), "menu")
+	await frames(3)
+	await press("btn_balcao_herois")
+	await press("hero_card_imperador")
+	ok(shown("hero_falta"), "Imperador trancado mostra o que falta")
+	await secs(0.5)
+	await shot("cmb_heroi_imperador_trancado")
+	await press("btn_heroes_back")
+	await press("btn_balcao_exit")
+	await wait_until(func() -> bool: return g.mg_shell == null, 5.0)
+
+
+func sc_cmb_loja() -> void:
+	var g: = game()
+	var st: RefCounted = g.st
+	await secs(0.5)
+	_cmb_state(st, 1500, 1, "galinha", 3, {"gear_regador": 2})
+	var shop: = await _loja_open(CMB_ID)
+	await _loja_tabs(CMB_ID, shop, "cmb")
+	for it: String in ["gear_girassol", "gear_melancia", "gear_buracos", "gear_hex", "visual_chapeu"]:
+		await _loja_pick(CMB_ID, it)
+		await secs(0.3)
+		await shot("cmb_loja_" + it)
+	await _loja_close(CMB_ID, shop)

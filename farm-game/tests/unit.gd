@@ -1468,3 +1468,422 @@ func test_prog_balanco() -> void:
 	ok(float(a3.get("plv10", 999)) >= 10.0 and float(a3.get("plv10", 999)) <= 22.0, "nível 10 do jogador em ~15 partidas (%s)" % a3.get("plv10", "nunca"))
 	ok(float(a3.get("plv30", 999)) >= 110.0 and float(a3.get("plv30", 999)) <= 200.0, "nível 30 em ~150 partidas (%s)" % a3.get("plv30", "nunca"))
 	ok(float(a7.get("h1@10", 999)) >= 60.0 and float(a7.get("h1@10", 999)) <= 150.0, "herói comum no 10 em ~100 partidas com 7 heróis (%s)" % a7.get("h1@10", "nunca"))
+
+
+# ---------------------------------------------------------------- Feira do Combo (Fase 6, prefixo cmb)
+
+const CMB = preload("res://scripts/minigames/combo.gd")
+const CMBF = preload("res://scripts/minigames/combo_fases.gd")
+const CMB_STAGE: = {"kind": "board", "k": 5, "pragas": {"corvo": 4, "caixote": 2}, "gelo": 6, "cadeado": 3,
+	"meta": {"tomate": 20, "corvo": 4}, "moves": 20}
+
+
+func _cmb_hero(hid: String, lv: int) -> Dictionary:
+	var h: = Prog.hero_def("combo", hid)
+	var pw: = []
+	for p: Dictionary in Prog.hero_powers(h, lv):
+		if p["on"]:
+			pw.append(p["id"])
+	return {"id": hid, "level": lv, "stats": Prog.hero_stats(h, lv), "powers": pw}
+
+
+func _cmb_specials(b: RefCounted) -> int:
+	var n: = 0
+	for i in 64:
+		if b.s[i] != CMB.S_NONE:
+			n += 1
+	return n
+
+
+func test_cmb_semente_partida() -> void:
+	ok(CMB.RUN_MODE and MG.run_mode("combo"), "combo é RUN_MODE")
+	var a: Dictionary = CMBF.make_run(4242, 1, 6)
+	var b: Dictionary = CMBF.make_run(4242, 1, 6)
+	eq(JSON.stringify(a), JSON.stringify(b), "mesma semente = mesma partida")
+	var differ: = false
+	for sd in [1, 2, 3, 4, 5]:
+		if JSON.stringify(CMBF.make_run(sd, 1, 6)["stages"]) != JSON.stringify(a["stages"]):
+			differ = true
+	ok(differ, "sementes diferentes sorteiam partidas diferentes")
+	eq((CMBF.make_run(9, 0, 5)["stages"] as Array).size(), 6, "5 minutos: 4 tabuleiros + 2 chefes")
+	eq((CMBF.make_run(9, 0, 10)["stages"] as Array).size(), 8, "10 minutos: 6 tabuleiros + 2 chefes")
+	var st: Array = a["stages"]
+	eq(String(st[-1]["kind"]), "boss", "termina no chefe")
+	ok(bool(st[-1]["final"]), "último chefe é o final")
+	var mids: = 0
+	for s: Dictionary in st.slice(0, st.size() - 1):
+		if String(s["kind"]) == "boss":
+			mids += 1
+			ok(String(s["boss"]) in CMBF.MID_BOSSES, "chefe do meio vem da lista")
+	eq(mids, 1, "um chefe intermediário")
+	ok(String(a["mid"]) != String(a["final"]), "chefes diferentes no meio e no fim")
+	# dificuldade: Pimenta sobe a vida do chefe e tira corações
+	var p0: Dictionary = CMBF.make_run(77, 0, 5)
+	var p5: Dictionary = CMBF.make_run(77, 5, 5)
+	ok(int(p5["stages"][-1]["meta"]["chefe"]) > int(p0["stages"][-1]["meta"]["chefe"]), "Pimenta 5: chefe com mais vida")
+	ok(int(p5["stages"][0]["moves"]) < int(p0["stages"][0]["moves"]), "Pimenta 5: menos jogadas")
+	eq(int(p5["hearts"]), 2, "Pimenta 5: 2 corações")
+	eq(int(p0["hearts"]), 3, "Pimenta 0: 3 corações")
+	# ao longo da partida as metas crescem (mesmo tema em etapa tardia pede mais)
+	var r: = RandomNumberGenerator.new()
+	r.seed = 1
+	var e0: Dictionary = CMBF.board_stage("gelo", 0.0, 0, r, 0)
+	var e1: Dictionary = CMBF.board_stage("gelo", 1.0, 0, r, 5)
+	ok(int(e1["meta"]["gelo"]) > int(e0["meta"]["gelo"]), "dificuldade cresce na partida")
+	# variedade: em 12 partidas aparecem vários temas e os 6 chefes
+	var themes: = {}
+	var bosses: = {}
+	for sd in 30:
+		var rr: Dictionary = CMBF.make_run(100 + sd, 3, 8)
+		for s: Dictionary in rr["stages"]:
+			themes[String(s["theme"])] = true
+			if s.has("boss"):
+				bosses[String(s["boss"])] = true
+	ok(themes.size() >= 10, "temas variados (%d)" % themes.size())
+	eq(bosses.size(), 6, "os 6 chefes aparecem")
+	# bênçãos: oferta pela semente, sem repetir as que não empilham
+	eq(CMBF.offer_for(5, 2, []), CMBF.offer_for(5, 2, []), "oferta de bênçãos pela semente")
+	eq((CMBF.offer_for(5, 2, []) as Array).size(), 3, "3 bênçãos por vez")
+	ok(not "carga" in CMBF.offer_for(5, 2, ["carga"]), "bênção que não empilha não volta")
+	var taken: = ["carga", "galinha", "bomba4", "ouro", "menos_cor", "praga_jogada", "chefe_dano", "carga_cheia"]
+	for b2: String in CMBF.offer_for(8, 1, taken):
+		ok(bool(CMBF.BENCAOS[b2].get("stack", false)), "só sobram as que empilham (%s)" % b2)
+
+
+func test_cmb_roster_gear() -> void:
+	var ids: = []
+	var rar: = {}
+	var locks: = {}
+	for h: Dictionary in CMB.ROSTER:
+		ids.append(String(h["id"]))
+		rar[h["rarity"]] = int(rar.get(h["rarity"], 0)) + 1
+		for k: Variant in h["lock"]:
+			locks[k] = true
+		ok(h["powers"].has(5) and h["powers"].has(10), "%s: poderes no 5 e no 10" % h["id"])
+		for k: String in ["carga", "forca", "jogadas"]:
+			ok(h["base"].has(k), "%s: atributo %s" % [h["id"], k])
+		var s1: Dictionary = Prog.hero_stats(h, 1)
+		var s10: Dictionary = Prog.hero_stats(h, 10)
+		ok(float(s10["carga"]) < float(s1["carga"]), "%s: barra enche mais rápido no 10" % h["id"])
+	eq(ids, ["galinha", "vaca", "porco", "abelha", "coelho", "pato", "imperador"], "os 7 heróis pedidos")
+	eq(rar, {"comum": 3, "raro": 3, "epico": 1}, "raridades misturadas")
+	ok((CMB.ROSTER[0]["lock"] as Dictionary).is_empty(), "o 1º é grátis")
+	for k: String in ["lvl", "col", "pimenta", "boss"]:
+		ok(locks.has(k), "trava por %s" % k)
+	eq(Prog.hero_def("combo", "imperador")["lock"], {"boss": "corvo_rei_p2"}, "Imperador: vencer o Corvo-Rei na Pimenta 2")
+	eq(Prog.boss_name("combo", "corvo_rei_p2"), "Corvo-Rei na Pimenta 2", "nome da trava do Imperador")
+	for b: String in ["corvo_rei", "porco", "raposa", "rato_rei", "formiga_rainha", "bode"]:
+		ok(CMB.BOSS_NAMES.has(b) and CMB.BOSSES.has(b), "chefe %s declarado" % b)
+	var gids: = []
+	for g: Dictionary in CMB.GEAR:
+		gids.append(String(g["id"]))
+		eq((g["prices"] as Array).size(), 5, "%s: 5 preços" % g["id"])
+		eq((g["effects"] as Array).size(), 5, "%s: 5 efeitos" % g["id"])
+		var pr: Array = g["prices"]
+		for i in 4:
+			ok(int(pr[i + 1]) > int(pr[i]), "%s: preço sobe" % g["id"])
+	ok(gids.has("gear_hex") and gids.has("gear_buracos") and gids.has("gear_girassol") and gids.has("gear_melancia"), "tabuleiros e peças novas na loja")
+	eq(Prog.gear_def("combo", "gear_hex")["lock"], {"lvl": 15}, "colmeia no nível 15 do jogador")
+	eq(String(Prog.gear_def("combo", "gear_hex").get("slot", "")), String(Prog.gear_def("combo", "gear_buracos").get("slot", "")), "um tabuleiro por vez")
+	eq(String(Prog.trail("combo")[14].get("gear", "")), "gear_hex", "Trilha: colmeia no nível 15")
+	# loja antiga continua (saves) e os visuais novos entram
+	for it: String in ["galinha_bomba", "mais5", "chuva", "skin_noite", "bilhete", "visual_chapeu", "visual_doce"]:
+		ok(not MG.item("combo", it).is_empty(), "loja tem %s" % it)
+	# coleção e missões
+	var col: Array = MG.collection("combo")
+	var cids: = {}
+	for c: Dictionary in col:
+		cids[String(c["id"])] = true
+	eq(cids.size(), col.size(), "coleção sem repetir")
+	for k: String in ["bicho_lesma", "bicho_toupeira", "bicho_joaninha", "bicho_formiga", "chefe_bode", "esp_girassol"]:
+		ok(cids.has(k), "coleção tem %s" % k)
+	var stats: = {}
+	for m: Dictionary in MG.missions("combo"):
+		stats[String(m["stat"])] = true
+	for k: String in ["pragas", "poderes", "especiais", "colheitas"]:
+		ok(stats.has(k), "missão de %s" % k)
+	eq(CMB.report_bosses(["corvo_rei", "bode"], 1), ["corvo_rei", "bode"], "Corvo-Rei na Pimenta 1")
+	eq(CMB.report_bosses(["corvo_rei"], 2), ["corvo_rei_p2"], "Corvo-Rei na Pimenta 2 abre o Imperador")
+	var lk: Dictionary = Prog.hero_def("combo", "imperador")["lock"]
+	ok(not Prog.lock_missing(lk, {"plv": 30, "bosses": {"corvo_rei": 3}, "pim_max": 5}).is_empty(), "Corvo-Rei sem Pimenta 2 não abre")
+	ok(Prog.lock_ok(lk, {"plv": 1, "bosses": {"corvo_rei_p2": 1}}), "Corvo-Rei na Pimenta 2 abre")
+
+
+func test_cmb_poderes() -> void:
+	var meta: = {"tomate": 30, "corvo": 4}
+	for hid: String in ["galinha", "vaca", "porco", "abelha", "coelho", "pato", "imperador"]:
+		var b: = CMB.make_board(CMB_STAGE, 99)
+		b.record = false
+		var before: = JSON.stringify(b.snap())
+		var h: = _cmb_hero(hid, 1)
+		CMB.hero_power(b, hid, h["powers"], int(floor(float(h["stats"]["forca"]))))
+		ok(JSON.stringify(b.snap()) != before, "%s: o poder mexe no tabuleiro" % hid)
+		ok(int(b.got.get("colheitas", 0)) > 0 or _cmb_specials(b) > 0, "%s: colhe ou cria especiais" % hid)
+		ok(CMB.has_move(b), "%s: tabuleiro continua jogável" % hid)
+	# poderes do nível 5 e 10 fazem diferença
+	var g1: = CMB.make_board(CMB_STAGE, 5)
+	var g2: = CMB.make_board(CMB_STAGE, 5)
+	g1.record = false
+	g2.record = false
+	CMB.hero_power(g1, "galinha", [], 2)
+	CMB.hero_power(g2, "galinha", ["ninhada", "ovo_ouro"], 2)
+	ok(int(g2.got.get("colheitas", 0)) > int(g1.got.get("colheitas", 0)), "galinha: Ninhada + Ovo de Ouro colhem mais")
+	var p1: = CMB.make_board(CMB_STAGE, 6)
+	eq(int(CMB.hero_power(p1, "porco", [], 1)["moves"]), 0, "porco sem Barriga Cheia: sem jogadas")
+	var p2: = CMB.make_board(CMB_STAGE, 6)
+	eq(int(CMB.hero_power(p2, "porco", ["barriga_cheia"], 1)["moves"]), 2, "porco: Barriga Cheia dá +2 jogadas")
+	var c2: = CMB.make_board(CMB_STAGE, 6)
+	eq(int(CMB.hero_power(c2, "coelho", ["pulo"], 2)["moves"]), 2, "coelho: Pulo Esperto dá +2 jogadas")
+	# porco come a cor que a meta pede
+	var pc: = CMB.make_board({"k": 5, "meta": {"uva": 30}}, 8)
+	pc.record = false
+	CMB.hero_power(pc, "porco", [], 1)
+	ok(int(pc.got.get("uva", 0)) >= 8, "porco come as uvas da meta (%d)" % int(pc.got.get("uva", 0)))
+	# vaca: Rio de Leite tira mais vida do chefe
+	var boss: = {"k": 5, "boss": "porco", "meta": {"chefe": 999}}
+	var v1: = CMB.make_board(boss, 3)
+	var v2: = CMB.make_board(boss, 3)
+	v1.record = false
+	v2.record = false
+	CMB.hero_power(v1, "vaca", [], 1)
+	CMB.hero_power(v2, "vaca", ["rio_leite"], 1)
+	ok(int(v2.got["chefe"]) > int(v1.got["chefe"]), "vaca: Rio de Leite dobra o dano (%d > %d)" % [int(v2.got["chefe"]), int(v1.got["chefe"])])
+	# pato: Dilúvio derrete todo o gelo
+	var d: = CMB.make_board({"k": 5, "gelo": 20, "lodo": 3, "meta": {"gelo": 20}}, 4)
+	d.record = false
+	CMB.hero_power(d, "pato", ["diluvio"], 4)
+	var ice: = 0
+	for i in 64:
+		ice += d.ice[i]
+	eq(ice, 0, "pato: Dilúvio derrete todo o gelo")
+	# imperador dobra os especiais; com Decreto estoura tudo
+	var im: = CMB.board_from(["0 1 2 3 4 0 1 2", "1 2 3 4 0 1 2 3", "2 3 4b 0 1 2 3 4", "3 4 0 1 2 3 4 0",
+		"4 0 1 2 3 4 0 1", "0 1 2 3 4 0 1h 2", "1 2 3 4 0 1 2 3", "2 3 4 0 1 2 3 4"])
+	im.record = false
+	CMB.hero_power(im, "imperador", [], 2)
+	eq(_cmb_specials(im), 4, "imperador: 2 especiais viram 4")
+	var im2: = CMB.board_from(["0 1 2 3 4 0 1 2", "1 2 3 4 0 1 2 3", "2 3 4b 0 1 2 3 4", "3 4 0 1 2 3 4 0",
+		"4 0 1 2 3 4 0 1", "0 1 2 3 4 0 1h 2", "1 2 3 4 0 1 2 3", "2 3 4 0 1 2 3 4"])
+	im2.record = false
+	CMB.hero_power(im2, "imperador", ["decreto"], 2)
+	ok(int(im2.got.get("colheitas", 0)) >= 20, "imperador: Decreto estoura os especiais")
+	# abelha: transforma na cor da meta; Pote de Mel cria regadores
+	var ab: = CMB.make_board({"k": 5, "meta": {"milho": 40}}, 12)
+	ab.record = false
+	CMB.hero_power(ab, "abelha", ["mel", "colmeia"], 6)
+	ok(int(ab.got.get("milho", 0)) >= 6, "abelha: poliniza milhos para a meta (%d)" % int(ab.got.get("milho", 0)))
+	# coroa (passivo do Imperador): especial tira o dobro do chefe
+	var k1: = CMB.board_from(["0 1 2 3 4 0 1 2", "1 2 3 4 0 1 2 3", "2 3 4 0 1 2 3 4", "3 4 0 1 2 3 4 0",
+		"4 0 1 2 3 4 0 1", "0 1 2 3 4 0 1 2", "1 2 3 4 0 1 2 3", "2h 3 2 2 1 2 3 4"])
+	k1.boss = "porco"
+	k1.goal = {"chefe": 999}
+	k1.got = {"chefe": 0}
+	var k2: RefCounted = k1.copy()
+	k2.crown = true
+	k1.record = false
+	k2.record = false
+	ok(CMB.play(k1, 56, 57, 1), "coroa: jogada vale")
+	CMB.play(k2, 56, 57, 1)
+	ok(int(k2.got["chefe"]) > int(k1.got["chefe"]), "coroa: especiais tiram mais vida do chefe")
+
+
+func test_cmb_tabuleiros() -> void:
+	# colmeia: 6 vizinhos, combina na diagonal
+	var h: = CMB.board_from(["0 1 2 3 4 0 1 2", "1 2 3 4 0 1 2 3", "2 3 4 0 1 2 3 4", "3 4 0 1 2 3 4 0",
+		"4 0 1 2 3 4 0 1", "0 1 2 3 4 0 1 2", "1 2 3 4 0 1 2 3", "2 3 4 0 1 2 3 4"], 5, true)
+	eq(CMB.nbrs(h, 3 * 8 + 3).size(), 6, "colmeia: 6 vizinhos")
+	eq(CMB.nbrs(CMB.board_from(["0 1 2 3 4 0 1 2", "1 2 3 4 0 1 2 3", "2 3 4 0 1 2 3 4", "3 4 0 1 2 3 4 0",
+		"4 0 1 2 3 4 0 1", "0 1 2 3 4 0 1 2", "1 2 3 4 0 1 2 3", "2 3 4 0 1 2 3 4"]), 27).size(), 4, "quadrado: 4 vizinhos")
+	# diagonal "\" a partir de (2,2): (3,2)->(4,3)? coluna par desce 0, ímpar desce 1
+	var d1: = CMB.step(h, 2 * 8 + 2, 1, 1)
+	eq(d1, 2 * 8 + 3, "colmeia: diagonal da coluna par")
+	eq(CMB.step(h, d1, 1, 1), 3 * 8 + 4, "colmeia: diagonal da coluna ímpar")
+	eq(CMB.step(h, CMB.step(h, d1, 1, 1), 1, -1), d1, "colmeia: volta pelo mesmo caminho")
+	h.c[2 * 8 + 2] = 4
+	h.c[2 * 8 + 3] = 4
+	h.c[3 * 8 + 4] = 4
+	eq(CMB.line_at(h, 2 * 8 + 3), 3, "colmeia: trio na diagonal")
+	var g: Array = CMB.find_groups(h)
+	ok(not g.is_empty(), "colmeia: acha o grupo diagonal")
+	# um tabuleiro de verdade com hexágonos: joga até o fim sem travar
+	var hs: = CMB.make_board({"k": 5, "hex": true, "meta": {"tomate": 20}}, 31)
+	hs.record = false
+	ok(CMB.find_groups(hs).is_empty() and CMB.has_move(hs), "colmeia nasce sem trio e com jogada")
+	for k in 15:
+		var mv: Array = CMB.robot_move(hs, {"tomate": 20})
+		ok(not mv.is_empty() and CMB.play(hs, mv[0], mv[1]), "colmeia: jogada %d" % k)
+	ok(int(hs.got.get("tomate", 0)) > 0, "colmeia: colheu")
+	# buracos: nada entra, nada cai dentro
+	var bb: = CMB.make_board({"k": 5, "holes": "miolo", "meta": {"tomate": 20}}, 32)
+	bb.record = false
+	ok(bb.hole[3 * 8 + 3] and bb.c[3 * 8 + 3] == -1, "buraco vazio")
+	ok(not CMB.swap_ok(bb, 3 * 8 + 2, 3 * 8 + 3), "não troca com buraco")
+	for k in 12:
+		var mv: Array = CMB.robot_move(bb, {"tomate": 20})
+		CMB.play(bb, mv[0], mv[1])
+	var empty_hole: = true
+	for xy: Array in CMBF.HOLES["miolo"]:
+		var i: int = int(xy[1]) * 8 + int(xy[0])
+		empty_hole = empty_hole and bb.c[i] == -1 and bb.s[i] == 0
+	ok(empty_hole, "buracos continuam vazios depois de 12 jogadas")
+	var full: = true
+	for i in 64:
+		if not bb.hole[i] and bb.o[i] == 0 and bb.c[i] < 0 and bb.s[i] == 0:
+			full = false
+	ok(full, "o resto do tabuleiro fica cheio")
+	# opções da partida vindas do equipamento
+	var rh: Dictionary = CMBF.make_run(3, 0, 5, CMB.run_opts({"gear_hex": 1}))
+	ok(bool(rh["stages"][0].get("hex", false)), "Tabuleiro Colmeia: partida hexagonal")
+	var rb: Dictionary = CMBF.make_run(3, 0, 5, CMB.run_opts({"gear_buracos": 2}))
+	ok(String(rb["stages"][0].get("holes", "")) != "", "Tabuleiro Esburacado: buracos")
+	var r0: Dictionary = CMBF.make_run(3, 0, 5)
+	for k: String in r0["stages"][0]["meta"]:
+		ok(int(rb["stages"][0]["meta"][k]) < int(r0["stages"][0]["meta"][k]), "esburacado: meta menor (%s)" % k)
+
+
+func test_cmb_equipamentos() -> void:
+	var b: = CMB.board_from(["0 1 2 3 4 0 1 2", "1 2 3 4 0 1 2 3", "2 3 4 0 1 2 3 4", "3 4 0 1 2 3 4 0",
+		"4 0 1 2 3 4 0 1", "0 1 2 3 4 0 1 2", "1 2 3 4 0 1 2 3", "2 3 4 0 1 2 3 4"])
+	var four: = {"runs": [{"cells": [0, 1, 2, 3], "h": true, "d": 0}], "cells": {0: true, 1: true, 2: true, 3: true}, "color": 0}
+	var cross: = {"runs": [{"cells": [0, 1, 2], "h": true, "d": 0}, {"cells": [0, 8, 16], "h": false, "d": 1}], "cells": {}, "color": 0}
+	eq(CMB.special_for(four, b), CMB.S_ROW, "4 em linha: regador")
+	b.p_gir = 1.0
+	eq(CMB.special_for(four, b), CMB.S_GIRASSOL, "Semente de Girassol: vira girassol")
+	eq(CMB.special_for(cross, b), CMB.S_BOMB, "cruz: espantalho")
+	b.p_mel = 1.0
+	eq(CMB.special_for(cross, b), CMB.S_MELANCIA, "Melancia Explosiva: vira melancia")
+	b.bomb4 = true
+	eq(CMB.special_for(four, b), CMB.S_BOMB, "bênção Pólvora: 4 vira espantalho")
+	# girassol limpa as diagonais, melancia 5x5
+	var gb: = CMB.board_from(["0 1 2 3 4 0 1 2", "1 2 3 4 0 1 2 3", "2 3 4 0 1 2 3 4", "3 4 0 1g 2 3 4 0",
+		"4 0 1 2 3 4 0 1", "0 1 2 3 4 0 1 2", "1 2 3 4 0 1 2 3", "2 3 4 0 1 2 3 4"])
+	gb.record = false
+	CMB.resolve(gb, [3 * 8 + 3], {}, [], [], 1)
+	eq(int(gb.got["colheitas"]), 14, "girassol: X inteiro (14 casas)")
+	var mb: = CMB.board_from(["0 1 2 3 4 0 1 2", "1 2 3 4 0 1 2 3", "2 3 4 0 1 2 3 4", "3 4 0 1m 2 3 4 0",
+		"4 0 1 2 3 4 0 1", "0 1 2 3 4 0 1 2", "1 2 3 4 0 1 2 3", "2 3 4 0 1 2 3 4"])
+	mb.record = false
+	CMB.resolve(mb, [3 * 8 + 3], {}, [], [], 1)
+	eq(int(mb.got["colheitas"]), 25, "melancia: 5x5")
+	# números dos equipamentos
+	var hero: = _cmb_hero("galinha", 1)
+	eq(CMB.extra_moves(hero, {}, []), 0, "sem nada: 0 jogadas extras")
+	eq(CMB.extra_moves(hero, {"gear_chapeu": 5}, ["jogadas"]), 7, "Chapéu 5 + Saco de Sementes")
+	eq(CMB.start_hearts(0, {"gear_chapeu": 3}), 4, "Chapéu 3: +1 coração")
+	ok(CMB.charge_need(hero, {"gear_buracos": 5}, []) < CMB.charge_need(hero, {}, []), "esburacado: barra mais rápida")
+	ok(CMB.charge_need(hero, {}, ["carga"]) < CMB.charge_need(hero, {}, []), "Torcida: barra mais rápida")
+	eq(CMB.start_charge({"gear_cesto": 5}, []), 0.6, "Cesto 5: barra começa em 60%")
+	var sb: = CMB.stage_board(CMB_STAGE, hero, {"gear_regador": 5}, ["galinha"])
+	var specials: = {}
+	for i in 64:
+		specials[sb.s[i]] = int(specials.get(sb.s[i], 0)) + 1
+	eq(int(specials.get(CMB.S_ROW, 0)) + int(specials.get(CMB.S_COL, 0)), 3, "Regador 5: 3 regadores")
+	eq(int(specials.get(CMB.S_BOMB, 0)), 1, "Regador 5: e um espantalho")
+	eq(int(specials.get(CMB.S_GALINHA, 0)), 1, "Ninho Explosivo: galinha-bomba")
+	# Espantalho de Guarda: vassourada numa praga
+	var gs: = CMB.make_board({"k": 5, "pragas": {"corvo": 2}, "meta": {"corvo": 2}}, 7)
+	gs.record = false
+	ok(CMB.guard_sweep(gs) >= 0 and int(gs.got.get("corvo", 0)) == 1, "vassourada espanta um corvo")
+
+
+func test_cmb_pragas_chefes() -> void:
+	var rows: = ["0 1 2 3 4 0 1 2", "1 2 3 4 0 1 2 3", "2 3 S 0 1 2 3 4", "3 4 0 1 2 3 4 0",
+		"4 0 1 2 M 4 0 1", "0 1 2 3 4 0 1 2", "1 F 3 4 0 1 2 3", "2 3 4 0 1 2 3 4"]
+	var b: = CMB.board_from(rows)
+	b.record = false
+	b.goal = {"tomate": 10}
+	b.got = {"tomate": 5}
+	b.hit = {}
+	b.turn = 1
+	CMB.pests_act(b)
+	var lodo: = 0
+	for i in 64:
+		if b.lock[i] == 2:
+			lodo += 1
+	eq(lodo, 1, "lesma espalha lodo")
+	eq(int(b.got["tomate"]), 4, "formiga rouba da meta")
+	ok(b.o[4 * 8 + 4] != CMB.O_TOUPEIRA, "toupeira pula no turno par e some com uma colheita")
+	var at: = -1
+	for i in 64:
+		if b.o[i] == CMB.O_TOUPEIRA:
+			at = i
+	CMB.pests_act(b)
+	ok(at >= 0 and b.o[at] == CMB.O_TOUPEIRA, "no turno ímpar a toupeira descansa")
+	ok(int(b.got.get("roubadas", 0)) >= 1, "toupeira conta a roubada")
+	# lesma acertada não espalha
+	var b2: = CMB.board_from(rows)
+	b2.record = false
+	b2.hit = {"lesma": true}
+	CMB._lesmas(b2)
+	var l2: = 0
+	for i in 64:
+		if b2.lock[i] == 2:
+			l2 += 1
+	eq(l2, 0, "lesma acertada não espalha lodo")
+	# joaninha voa (turno ímpar) e solta quando a peça é combinada
+	var j: = CMB.make_board({"k": 5, "joaninha": 4, "meta": {"joaninha": 4}}, 21)
+	j.record = false
+	var before: = JSON.stringify(j.lock)
+	j.turn = 0
+	j.hit = {}
+	CMB.pests_act(j)
+	ok(JSON.stringify(j.lock) != before, "joaninha voa para a vizinha")
+	# chefes novos
+	var rr: = CMB.board_from(["0 1 2 3 4 0 1 2", "1 2h 3 4 0 1 2 3", "2 3 4 0 1 2 3 4", "3 4 0 1b 2 3 4 0",
+		"4 0 1 2 3 4 0 1", "0 1 2 3 4 0 1 2", "1 2 3 4 0 1 2 3", "2 3 4 0 1 2 3 4"])
+	rr.record = false
+	rr.boss = "rato_rei"
+	rr.got = {"chefe": 50}
+	rr.boss_t = 2
+	CMB.boss_act(rr)
+	eq(_cmb_specials(rr), 0, "Rato Rei rói os especiais")
+	eq(int(rr.got["chefe"]), 26, "Rato Rei se cura roendo")
+	var fr: = CMB.make_board({"k": 5, "boss": "formiga_rainha", "meta": {"chefe": 100}}, 3)
+	fr.record = false
+	fr.boss_t = 2
+	CMB.boss_act(fr)
+	var ants: = 0
+	for i in 64:
+		if fr.o[i] == CMB.O_FORMIGA:
+			ants += 1
+	eq(ants, 2, "Formiga Rainha chama 2 formigas")
+	fr.got = {"chefe": 40}
+	CMB._formigas(fr)
+	eq(int(fr.got["chefe"]), 32, "formigas curam a rainha")
+	var bo: = CMB.make_board({"k": 5, "boss": "bode", "meta": {"chefe": 100}}, 3)
+	bo.record = false
+	bo.boss_t = 2
+	var ice0: = 0
+	for i in 64:
+		ice0 += bo.ice[i]
+	ok(not CMB.boss_act(bo).is_empty(), "Bode dá cabeçada")
+	var ice1: = 0
+	for i in 64:
+		ice1 += bo.ice[i]
+	ok(ice1 > ice0, "cabeçada congela casas")
+	ok(CMB.has_move(bo), "tabuleiro continua jogável depois da cabeçada")
+	var fast: = CMB.make_board({"k": 5, "boss": "bode", "fast": true, "meta": {"chefe": 100}}, 3)
+	eq(CMB.boss_every(fast), 2, "Pimenta 4+: chefe ataca mais cedo")
+
+
+func test_cmb_robo_partida() -> void:
+	var h: = _cmb_hero("galinha", 1)
+	var a: Dictionary = CMB.robot_run(2024, 0, 5, h)
+	var b: Dictionary = CMB.robot_run(2024, 0, 5, h)
+	eq(JSON.stringify(a), JSON.stringify(b), "robô: mesma semente, mesma partida")
+	var wins: = 0
+	var moves: = 0
+	for sd in 4:
+		var r: Dictionary = CMB.robot_run(500 + sd * 13, 0, 5, h)
+		if r["win"]:
+			wins += 1
+			eq((r["bosses"] as Array).size(), 2, "vitória = venceu os 2 chefes")
+		moves += int(r["moves"])
+		ok(int(r["powers"]) >= 2, "herói soltou o poder (%d)" % int(r["powers"]))
+	ok(wins >= 3, "Pimenta 0 com herói nível 1: robô vence quase sempre (%d/4)" % wins)
+	ok(moves / 4 >= 40 and moves / 4 <= 110, "partida de ~5 minutos: %d jogadas" % (moves / 4))
+	var hard: = 0
+	for sd in 4:
+		if CMB.robot_run(500 + sd * 13, 5, 10, h)["win"]:
+			hard += 1
+	ok(hard < wins, "Pimenta 5 é mais difícil (%d < %d)" % [hard, wins])

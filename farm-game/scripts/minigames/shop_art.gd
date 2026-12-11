@@ -65,7 +65,7 @@ static var _game: = ""
 # ---------------------------------------------------------------- entrada
 
 static func has_art(game_id: String, item_id: String) -> bool:
-	return ART.has(game_id + "/" + item_id) or ART.has("*/" + item_id)
+	return ART.has(game_id + "/" + item_id) or ART.has("*/" + item_id) or game_draws_items(game_id)
 
 
 static func art_name(game_id: String, item_id: String, kind: = "") -> String:

@@ -34,6 +34,7 @@ const MAX_BIG: = 2048
 var pages: Array = []
 var bigs: Array = []
 var map: = {}
+var snaps: = {}
 var q: = 1.0
 
 
@@ -65,6 +66,7 @@ func clear() -> void :
 	pages.clear()
 	bigs.clear()
 	map.clear()
+	snaps.clear()
 
 
 # Desenha em ci o desenho "key" (rect -> dst). Faz o desenho na primeira vez.
@@ -85,13 +87,17 @@ func put(ci: CanvasItem, key: String, rect: Rect2, paint: Callable, at: = Vector
 	blit(ci, key, rect, paint, Rect2(at + rect.position * k, rect.size * k), mod)
 
 
-# [textura, região] do desenho (faz se ainda não tem); [] se não coube
-func entry(ci: CanvasItem, key: String, rect: Rect2, paint: Callable) -> Array:
+func _check_q(ci: CanvasItem) -> void :
 	var nq: = screen_q(ci)
 	if nq > q + 0.01 or nq < q - 0.3:
 		# a tela mudou de tamanho: refaz tudo na nova resolução
 		clear()
 		q = nq
+
+
+# [textura, região] do desenho (faz se ainda não tem); [] se não coube
+func entry(ci: CanvasItem, key: String, rect: Rect2, paint: Callable) -> Array:
+	_check_q(ci)
 	var e: Variant = map.get(key)
 	if e != null:
 		return e
@@ -122,6 +128,37 @@ func entry(ci: CanvasItem, key: String, rect: Rect2, paint: Callable) -> Array:
 	var res: = [pg.tex, Rect2(Vector2(at), rect.size * q)]
 	map[key] = res
 	return res
+
+
+# "Foto" de um pedaço da tela que muda pouco (painel com números, placar...):
+# fica numa página própria e só é redesenhada quando sig muda. paint deve ler
+# o estado atual do jogo (é chamado de novo a cada mudança de sig).
+func snap(ci: CanvasItem, id: String, sig: String, rect: Rect2, paint: Callable) -> void :
+	_check_q(ci)
+	var e: Dictionary = snaps.get(id, {})
+	if e.is_empty() or e["rect"] != rect:
+		var w: = int(ceilf(rect.size.x * q))
+		var h: = int(ceilf(rect.size.y * q))
+		if w <= 0 or h <= 0 or w > MAX_BIG or h > MAX_BIG:
+			paint.call(ci)
+			return
+		var pg: = _new_page(Vector2i(w + PAD * 2, h + PAD * 2), false)
+		e = {"rect": rect, "page": pg, "sig": "", "paint": paint}
+		var n: = Control.new()
+		n.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		n.position = Vector2(PAD, PAD) - rect.position * q
+		n.size = rect.end
+		n.scale = Vector2(q, q)
+		n.draw.connect(func() -> void : (e["paint"] as Callable).call(n))
+		pg.vp.add_child(n)
+		e["node"] = n
+		snaps[id] = e
+	e["paint"] = paint
+	if e["sig"] != sig:
+		e["sig"] = sig
+		(e["node"] as Control).queue_redraw()
+		(e["page"] as Page).vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	ci.draw_texture_rect_region((e["page"] as Page).tex, rect, Rect2(Vector2(PAD, PAD), rect.size * q))
 
 
 # o desenho vai num Control (dá para trocar o "canvas" de um jogo por ele)

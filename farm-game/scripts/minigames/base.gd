@@ -447,6 +447,9 @@ class Layer extends Control:
 
 	func _ready() -> void :
 		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		# o Godot liga o _process sozinho no _ready quando o script tem _process:
+		# sem isto toda camada "fixa" era redesenhada todo quadro
+		set_process(live)
 
 	func dirty() -> void :
 		queue_redraw()

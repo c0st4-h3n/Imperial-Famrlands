@@ -247,6 +247,7 @@ var fx_hit: = PackedFloat32Array([0, 0, 0, 0, 0, 0, 0, 0])
 var floaters: Array = []
 var canvas: Control
 var bg_layer: Control
+var bg_dg: = -1
 var art: ART
 var go_btn: Button
 var speed_btn: Button
@@ -677,6 +678,11 @@ func autoplay() -> void:
 func _process(d: float) -> void:
 	t += d
 	art.t = t
+	# o cenário de fundo é camada fixa: só redesenha quando a masmorra muda
+	var dg: = int((rn if not rn.is_empty() else prev).get("dungeon", 0))
+	if dg != bg_dg:
+		bg_dg = dg
+		bg_layer.queue_redraw()
 	var k: = d * speed
 	var anim: = false
 	for i in fx_lunge.size():

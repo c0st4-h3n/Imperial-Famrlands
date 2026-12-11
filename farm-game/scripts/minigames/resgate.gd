@@ -193,7 +193,70 @@ class Sim extends RefCounted:
 			a[j] = 0
 			fx.append(["voa", Vector2(px[j], py[j])])
 
+	# grade espacial em vetores (cabeça/próximo) em vez de Dictionary de Arrays:
+	# sem alocação por passo. A ordem das colisões é a MESMA de antes (células na
+	# ordem em que aparecem, partículas em ordem crescente), então a simulação
+	# continua idêntica bit a bit.
+	var g_head: = PackedInt32Array()
+	var g_tail: = PackedInt32Array()
+	var g_next: = PackedInt32Array()
+	var g_order: = PackedInt32Array()
+
 	func _pairs() -> void :
+		var n: = px.size()
+		var cs: = RAD * 2.0 + 0.5
+		var gw: = int(w() / cs) + 2
+		var gsz: = gw * (int(h() / cs) + 4)
+		if g_head.size() != gsz:
+			g_head.resize(gsz)
+			g_head.fill(-1)
+			g_tail.resize(gsz)
+		if g_next.size() < n:
+			g_next.resize(n)
+		g_order.clear()
+		var crows: = []
+		for i in n:
+			if not a[i]:
+				continue
+			if k[i] == CORVO:
+				crows.append(i)
+				continue
+			var key: = int(px[i] / cs) + 1 + (int(py[i] / cs) + 1) * gw
+			if key < 0 or key + gw + 1 >= gsz:
+				# fora da grade (não deveria acontecer): caminho antigo
+				for kk: int in g_order:
+					g_head[kk] = -1
+				_pairs_dict()
+				return
+			g_next[i] = -1
+			if g_head[key] == -1:
+				g_head[key] = i
+				g_order.append(key)
+			else:
+				g_next[g_tail[key]] = i
+			g_tail[key] = i
+		var offs: = PackedInt32Array([0, 1, gw - 1, gw, gw + 1])
+		for key: int in g_order:
+			for dyx: int in offs:
+				var oh: = g_head[key + dyx]
+				if oh == -1:
+					continue
+				var i: = g_head[key]
+				while i != -1:
+					var j: = oh
+					while j != -1:
+						if not (dyx == 0 and j <= i):
+							_collide(i, j, RAD * 2.0)
+						j = g_next[j]
+					i = g_next[i]
+		for kk: int in g_order:
+			g_head[kk] = -1
+		for c: int in crows:
+			for j in n:
+				if j != c and a[j] and a[c]:
+					_collide(c, j, CROW_RAD + radius(j))
+
+	func _pairs_dict() -> void :
 		var n: = px.size()
 		var cs: = RAD * 2.0 + 0.5
 		var gw: = int(w() / cs) + 2
@@ -466,6 +529,7 @@ const WOOD_B: = Color(0.6, 0.38, 0.2)
 const BACK: = Color(0.98, 0.9, 0.72)
 
 var canvas: Control
+var guide_crow: = Vector2.ZERO
 var sim: Sim
 var phase: = 0
 var picks: Array = []
@@ -619,7 +683,21 @@ func tap(pos: Vector2) -> void :
 func _paint() -> void :
 	var sz: = canvas.size
 	box_o = Vector2(round(sz.x * 0.5 - sim.w() * 0.5), round((sz.y - sim.h()) * 0.5))
-	_side_panels()
+	# painéis dos lados: "foto" refeita só quando algum número deles muda
+	var rw: = rewards_total(saved)
+	var sig: = "%s|%s|%d|%s|%d|%d|%d|%d|%d|%d" % [str(sz), str(box_o), phase, state, saved.size(), tries, int(rw["moedas"]),
+		int(rw["graos"]), sim.in_cage(RACAO), sim.need]
+	for v: int in saved:
+		sig += ",%d" % v
+	var paint: = func(cv: Control) -> void :
+		var c0: = canvas
+		canvas = cv
+		_side_panels()
+		canvas = c0
+	# (a "foto" cobre o canvas inteiro: _side_panels usa canvas.size)
+	bake().snap(canvas, "paineis", sig, Rect2(Vector2.ZERO, sz), paint)
+	if guide_crow != Vector2.ZERO:
+		_crow(guide_crow, false, 0.75, 1.0)
 	var fr: = Rect2(box_o - Vector2(22, 22), Vector2(sim.w(), sim.h()) + Vector2(44, 44))
 
 	canvas.draw_rect(Rect2(fr.position + Vector2(8, 10), fr.size), Color(0, 0, 0, 0.3))
@@ -701,7 +779,7 @@ func _side_panels() -> void :
 		var y: = rp.position.y + 82 + i * 58
 		var kind: int = rows[i][0]
 		if kind == CORVO:
-			_crow(Vector2(rp.position.x + 36, y), false, 0.75, 1.0)
+			guide_crow = Vector2(rp.position.x + 36, y)
 		else:
 			for q in 3:
 				_ball_kind(kind, Vector2(rp.position.x + 24 + (q % 2) * 16, y - 6 + (q / 2) * 14 + (q % 2) * 4), 8.0)
@@ -923,9 +1001,14 @@ func _particle(i: int) -> void :
 	var c: = box_o + Vector2(sim.px[i], sim.py[i])
 	var kind: = sim.k[i]
 	var r: = RAD + 0.6
-	if kind == LAVA:
-		canvas.draw_circle(c, r + 5.0, Color(1.0, 0.45, 0.1, 0.18))
-	_ball_kind(kind, c, r)
+	# bolinha (com o brilho da lava) pronta no atlas: 1 chamada por partícula
+	bake().put(canvas, "bola|%d" % kind, Rect2(-r - 6.0, -r - 6.0, r * 2.0 + 12.0, r * 2.0 + 12.0), func(cv: Control) -> void :
+		var c0: = canvas
+		canvas = cv
+		if kind == LAVA:
+			canvas.draw_circle(Vector2.ZERO, r + 5.0, Color(1.0, 0.45, 0.1, 0.18))
+		_ball_kind(kind, Vector2.ZERO, r)
+		canvas = c0, c)
 	if kind == PEDRA and sim.t[i] > 0.0:
 		canvas.draw_circle(c, r, Color(1.0, 0.5, 0.2, sim.t[i] * 2.5))
 

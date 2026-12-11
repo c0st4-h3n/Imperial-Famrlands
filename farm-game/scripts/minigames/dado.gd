@@ -259,6 +259,10 @@ var roll_btn: Button
 var offer_btns: Array = []
 var font: Font
 var board_o: = Vector2(26, 40)
+# parte fixa da tela (moldura, casas, painel sem os dados): só redesenha quando
+# algum número dela muda (antes tudo era redesenhado todo quadro)
+var stat_l: Cached
+var stat_sig: = ""
 
 
 func build() -> void :
@@ -271,6 +275,8 @@ func build() -> void :
 	canvas.mouse_filter = Control.MOUSE_FILTER_PASS
 	canvas.draw.connect(_paint)
 	body.add_child(canvas)
+	stat_l = add_cached(_paint_static, canvas, true)
+	stat_l.name = "dado_fixo"
 	roll_btn = Ui.button("Rolar os dados", Ui.GREEN, 26)
 	roll_btn.name = "btn_mg_roll"
 	roll_btn.position = PANEL.position + Vector2(52, 236)
@@ -305,7 +311,19 @@ func _process(d: float) -> void :
 	for f: Dictionary in floats:
 		f["t"] = float(f["t"]) + d
 	floats = floats.filter( func(f: Dictionary) -> bool: return float(f["t"]) < 1.6)
+	var sig: = _static_sig()
+	if sig != stat_sig:
+		stat_sig = sig
+		stat_l.dirty()
 	canvas.queue_redraw()
+
+
+# tudo o que a parte fixa mostra (se mudar, ela redesenha)
+func _static_sig() -> String:
+	var t: = "%d|%s|%d|%s" % [int(run["left"]), str(run["bonus"]), int(run["laps"]), str(run["festa"])]
+	for k: String in KEYS:
+		t += "|%d" % int(shown.get(k, 0))
+	return t
 
 
 func _say(title: String, text: String) -> void :
@@ -563,20 +581,30 @@ func _poly(pts: PackedVector2Array, col: Color, line: = 2.5) -> void :
 		canvas.draw_polyline(p2, Ui.INK, line, true)
 
 
-func _paint() -> void :
-
+func _paint_static(c: Control) -> void :
+	var c0: = canvas
+	canvas = c
 	var full: = Rect2(board_o, Vector2(8 * CS, 6 * CS))
 	canvas.draw_style_box(sbox_cached(Color(0.54, 0.35, 0.2), Ui.INK, 20, 4), full.grow(12))
-	_island()
+	canvas.draw_style_box(sbox_cached(Color(0.33, 0.68, 0.92), Color(0.2, 0.45, 0.7), 18, 3), _inner().grow(-6))
 	for i in RING:
-		_cell(i)
+		_cell(i, false)
+	_panel(true)
+	canvas = c0
+
+
+func _paint() -> void :
+	# moldura, casas e painel estão em stat_l (atrás deste canvas)
+	_island()
+	if glow_cell >= 0 and glow_t > 0.0:
+		_cell(glow_cell, true)
 	if state == "idle":
 		_chances(run["pos"])
 	elif main_roll:
 		_chances(ev["from"])
 	_banner()
 	_emperor(pawn_pos(), 1.2)
-	_panel()
+	_panel(false)
 	for f: Dictionary in floats:
 		var t: float = f["t"]
 		var a: = clampf(1.6 - t, 0.0, 1.0)
@@ -588,11 +616,11 @@ func _paint() -> void :
 		canvas.draw_string(font, p, f["txt"], HORIZONTAL_ALIGNMENT_CENTER, 220, sz, col)
 
 
-func _cell(i: int) -> void :
+func _cell(i: int, glow: bool) -> void :
 	var r: = cell_rect(i)
 	var kind: String = BOARD[i]
 	var col: Color = COLORS[kind]
-	if i == glow_cell and glow_t > 0.0:
+	if glow:
 		var g: = 4.0 + sin(clock * 14.0) * 2.0
 		canvas.draw_style_box(sbox_cached(Color(1, 0.95, 0.5, 0.9), Color(1, 0.95, 0.5, 0.0), 18, 0), r.grow(g))
 	canvas.draw_style_box(sbox_cached(col, col.darkened(0.55), 14, 3), r)
@@ -614,13 +642,23 @@ func _chances(pos: int) -> void :
 
 func _island() -> void :
 	var inner: = _inner().grow(-6)
-	canvas.draw_style_box(sbox_cached(Color(0.33, 0.68, 0.92), Color(0.2, 0.45, 0.7), 18, 3), inner)
-
 	for k in 9:
 		var wx: = inner.position.x + 40 + fmod(k * 131.0 + clock * 12.0, inner.size.x - 80)
 		var wy: = inner.position.y + 26 + fmod(k * 77.0, inner.size.y - 60)
 		canvas.draw_arc(Vector2(wx, wy), 10, PI * 1.15, PI * 1.85, 8, Color(1, 1, 1, 0.55), 3.0, true)
 	var ic: = Vector2(inner.get_center().x, inner.position.y + 140)
+	# ilha (areia, palmeira, castelo, flores) pronta no atlas; só a bandeira mexe
+	bake().put(canvas, "ilha", Rect2(ic - Vector2(252, 142), Vector2(504, 266)), func(c: Control) -> void :
+		var c0: = canvas
+		canvas = c
+		_island_art(ic)
+		canvas = c0)
+	var c1: = ic + Vector2(80, -6)
+	var wave: = sin(clock * 5.0) * 4.0
+	_poly(PackedVector2Array([c1 + Vector2(0, -100), c1 + Vector2(34, -94 + wave), c1 + Vector2(0, -84)]), Color(0.55, 0.3, 0.75), 2.0)
+
+
+func _island_art(ic: Vector2) -> void :
 	_oval(ic + Vector2(0, 10), 236, 98, Color(0.96, 0.85, 0.55), 3.0)
 	_oval(ic + Vector2(0, -2), 200, 74, Color(0.45, 0.78, 0.3), 2.5)
 	_oval(ic + Vector2(-30, -18), 120, 32, Color(0.55, 0.85, 0.38), 0.0)
@@ -643,8 +681,6 @@ func _island() -> void :
 		_poly(PackedVector2Array([tw.position + Vector2(-5, 2), tw.position + Vector2(13, -26), tw.position + Vector2(31, 2)]), Color(0.86, 0.28, 0.25))
 	canvas.draw_style_box(sbox_cached(Color(0.5, 0.32, 0.18), Ui.INK, 14, 3), Rect2(c0 + Vector2(-14, -26), Vector2(28, 34)))
 	canvas.draw_line(c0 + Vector2(0, -54), c0 + Vector2(0, -100), Ui.INK, 3.0)
-	var wave: = sin(clock * 5.0) * 4.0
-	_poly(PackedVector2Array([c0 + Vector2(0, -100), c0 + Vector2(34, -94 + wave), c0 + Vector2(0, -84)]), Color(0.55, 0.3, 0.75), 2.0)
 	_crown(c0 + Vector2(0, -36), 0.55)
 
 	for fp in [Vector2(-60, 22), Vector2(-20, 34), Vector2(150, 20), Vector2(10, 18)]:
@@ -665,8 +701,12 @@ func _banner() -> void :
 	_text(msg_text, b.position + Vector2(14, 66), sz, Ui.WOOD.darkened(0.45), b.size.x - 28, HORIZONTAL_ALIGNMENT_CENTER)
 
 
-func _panel() -> void :
+# fixo = tudo menos os dados (que ficam no canvas, por cima)
+func _panel(fixed: bool) -> void :
 	var p: = PANEL
+	if not fixed:
+		_dice(p)
+		return
 	canvas.draw_style_box(sbox_cached(Ui.PAPER, Ui.INK, 22, 4), p)
 
 	var left: int = run["left"]
@@ -679,13 +719,6 @@ func _panel() -> void :
 	if run["bonus"]:
 		_pill("+1 rolagem da chuva", Rect2(p.position + Vector2(24, 50), Vector2(200, 26)), Color(0.5, 0.76, 0.98))
 
-	var shake: = (1.0 - roll_t) if rolling else 0.0
-	for i in 2:
-		var c: = p.position + Vector2(p.size.x * 0.5 + (i * 2 - 1) * 82, 160)
-		var jump: = absf(sin(roll_t * PI * 3.0 + i)) * 46.0 * shake
-		var rot: = shake * TAU * 1.5 * (1 if i == 0 else -1)
-		var sq: = 1.0 + land_t * 0.12
-		_die(c - Vector2(0, jump), 118.0, int(dice_face[i]), rot, Vector2(sq, 1.0 / sq))
 
 	var y: = p.position.y + 336
 	_text("Placar da partida", Vector2(p.position.x + 24, y - 12), 22, Ui.INK)
@@ -703,6 +736,16 @@ func _panel() -> void :
 	if run["festa"]:
 		_pill("Festa: próximo prêmio x2", Rect2(p.position.x + 160, y + 2, 270, 28), COLORS["festa"])
 	_text("Dados comuns e honestos. Rolagem não se compra.", Vector2(p.position.x, p.end.y - 16), 14, Ui.WOOD.darkened(0.3), p.size.x, HORIZONTAL_ALIGNMENT_CENTER)
+
+
+func _dice(p: Rect2) -> void :
+	var shake: = (1.0 - roll_t) if rolling else 0.0
+	for i in 2:
+		var c: = p.position + Vector2(p.size.x * 0.5 + (i * 2 - 1) * 82, 160)
+		var jump: = absf(sin(roll_t * PI * 3.0 + i)) * 46.0 * shake
+		var rot: = shake * TAU * 1.5 * (1 if i == 0 else -1)
+		var sq: = 1.0 + land_t * 0.12
+		_die(c - Vector2(0, jump), 118.0, int(dice_face[i]), rot, Vector2(sq, 1.0 / sq))
 
 
 func _pill(t: String, r: Rect2, col: Color) -> void :

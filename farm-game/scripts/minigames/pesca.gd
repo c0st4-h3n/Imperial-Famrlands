@@ -187,6 +187,8 @@ var duck: = false
 var bait_on: = false
 
 var canvas: Control
+# partes vivas do painel da esquerda (posições achadas ao refazer a "foto")
+var lp_dyn: Array = []
 var bgl: Control
 var font: Font
 var sb_paper: StyleBoxFlat
@@ -1053,7 +1055,22 @@ func _cloud(c: CanvasItem, p: Vector2, s: float, col: Color) -> void:
 
 func _paint() -> void:
 	_scene_live()
-	_left_panel()
+	# painel da esquerda: "foto" que só é refeita quando algo dele muda; as
+	# partes que mexem (anel do ponto atual, peixes do balde) vêm por cima
+	bake().snap(canvas, "painel_esq", _left_sig(), LEFT.grow(6), func(c: Control) -> void :
+		var c0: = canvas
+		canvas = c
+		lp_dyn.clear()
+		_left_panel()
+		canvas = c0)
+	for dd: Array in lp_dyn:
+		match String(dd[0]):
+			"anel":
+				canvas.draw_arc(dd[1], float(dd[2]) + 4.0 + sin(time * 5.0) * 1.5, 0, TAU, 18, Color(1, 1, 1, 0.9), 2.0, true)
+			"peixe":
+				_fish(dd[1], 28.0, dd[2], 1.0, time * 3.0 + int(dd[3]))
+			"icone":
+				_mod_icon(dd[1], String(dd[2]))
 	_bar_panel()
 	match phase:
 		"intro": _intro_card()
@@ -1199,6 +1216,13 @@ func _bucket() -> void :
 
 
 
+# tudo o que o painel da esquerda mostra; mudou = refaz a "foto" do painel
+func _left_sig() -> String:
+	return "%d|%s|%s|%s|%s|%d|%d|%d|%d|%d|%d|%s|%s|%d|%s|%s|%d|%d|%d" % [spot_i, str(_boss_next()), str(boss_cast), mod, event,
+		chances, lines, lines0, free_esc, cast_i, spot_casts, str(boss_pending), boss_kind, catches.size(), str(_bait_ok()),
+		str(bait_on), item_count("minhocao"), PD.dex_count(dex), int(_dex_ok())]
+
+
 func _left_panel() -> void:
 	canvas.draw_style_box(sb_paper, LEFT)
 	var cx: = LEFT.get_center().x
@@ -1231,7 +1255,7 @@ func _left_panel() -> void:
 		elif String(sp["boss_kind"]) == "meio":
 			_text(p + Vector2(0, -12), "!", 14, Ui.RED, 20, 3, Color.WHITE)
 		if i == spot_i:
-			canvas.draw_arc(p, rr + 4.0 + sin(time * 5.0) * 1.5, 0, TAU, 18, Color(1, 1, 1, 0.9), 2.0, true)
+			lp_dyn.append(["anel", p, rr])
 	var yy: = ry + 22
 	# clima e evento
 	var chips: Array = []
@@ -1244,7 +1268,10 @@ func _left_panel() -> void:
 	for ch: Array in chips:
 		var mr: = Rect2(x0 + 12, yy, LEFT.size.x - 24, 40)
 		canvas.draw_style_box(sbox_cached(ch[3], INK, 12, 2), mr)
-		_mod_icon(mr.position + Vector2(22, 20), String(ch[0]))
+		if String(ch[0]) == "cardume":
+			lp_dyn.append(["icone", mr.position + Vector2(22, 20), "cardume"])
+		else:
+			_mod_icon(mr.position + Vector2(22, 20), String(ch[0]))
 		_text(Vector2(mr.position.x + 42, mr.position.y + 17), String(ch[1]), 15, Color.WHITE, 0.0, 4)
 		_text(Vector2(mr.position.x + 42, mr.position.y + 33), String(ch[2]), 10, Color.WHITE, 0.0, 3)
 		yy += 46
@@ -1277,7 +1304,7 @@ func _left_panel() -> void:
 	for i in range(from, catches.size()):
 		var c: Dictionary = catches[i]
 		var cy: = yy + 26 + (i - from) * 34
-		_fish(Vector2(x0 + 36, cy - 5), 28.0, c["f"], 1.0, time * 3.0 + i)
+		lp_dyn.append(["peixe", Vector2(x0 + 36, cy - 5), c["f"], i])
 		_text(Vector2(x0 + 58, cy), String(c["f"]["name"]).split(" ")[0], 14, INK)
 		_text(Vector2(LEFT.end.x - 14 - 66, cy), kg_text(float(c["kg"])), 12, (RARITY[c["f"]["rarity"]]["color"] as Color).darkened(0.25), 0.0)
 	if _bait_ok() or bait_on:

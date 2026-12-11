@@ -478,7 +478,7 @@ func sc_moldura_telas() -> void:
 			ok(st.mg_daily_won(id), "desafio vencido marcado")
 	await press("btn_end_exit")
 	ok(await wait_until(func() -> bool: return g.mg_shell == null, 5.0), "saiu")
-	# Parque: o botão Jogar do cartão começa a partida direto
+	# Parque: o botão Jogar da prévia abre o balcão do jogo
 	await press("btn_hub")
 	ok(await wait_until(func() -> bool: return park() != null and bool(park().is_built) and not Flow.busy, 90.0), "parque carregou")
 	var p: = park()
@@ -486,11 +486,9 @@ func sc_moldura_telas() -> void:
 		return
 	p.open_card("bando")
 	await secs(0.4)
+	# Fase 6: o JOGAR da prévia abre o balcão (menu); a partida começa no JOGAR do menu
 	await press("btn_park_play")
-	ok(p.mg_shell != null and p.mg_node != null, "Parque: Jogar começou a partida direto")
-	if p.mg_node != null:
-		p.mg_node.quit()
-	ok(await wait_until(func() -> bool: return shown("mg_balcao"), 5.0), "Parque: desistir mostra o balcão")
+	ok(p.mg_shell != null and p.mg_node == null and shown("mg_balcao"), "Parque: Jogar da prévia abre o balcão")
 	await press("btn_balcao_exit")
 	ok(await wait_until(func() -> bool: return p.mg_shell == null, 5.0), "Parque: saiu da moldura")
 	ok(p.play("bando", "missoes") and shown("mis_0"), "Parque: play(id, \"missoes\")")
@@ -734,7 +732,9 @@ func sc_loja_palco() -> void:
 
 
 # ---------------------------------------------------------------- vilinha (Parque do Festival)
-# Câmera livre, praça redesenhada e orçamento de desenhos do parque.
+# Praça redesenhada e helpers de toque. Os cenários da câmera livre (arrasto,
+# pinça, toque, volta, desenhos, passeio) foram trocados pelos sc_vila6_* da
+# câmera parada no chafariz (Fase 6).
 
 const VL_BUDGET_OPEN: = 250   # desenhos por quadro na vista aberta
 const VL_BUDGET_NEAR: = 250   # ... perto de uma barraca (sem o cartão)
@@ -819,157 +819,6 @@ func _vl_tap(pos: Vector2) -> void:
 	await frames(2)
 
 
-func _vl_cam_close(p: Node, c: Dictionary, tol: = 0.25) -> bool:
-	var t: Vector3 = c["target"]
-	return absf(wrapf(float(p.yaw) - float(c["yaw"]), -PI, PI)) < 0.03 and absf(float(p.pitch) - float(c["pitch"])) < 0.03 \
-		and absf(float(p.dist) - float(c["dist"])) < tol * 4.0 and (p.target as Vector3).distance_to(t) < tol
-
-
-func sc_vilinha_arrasto() -> void:
-	var p: = await _vl_open_park()
-	if p == null:
-		return
-	var c: = Vector2(560, 420)
-	var g0: Vector3 = p.ground_at(c)
-	var t0: Vector3 = p.target
-	await _vl_drag(c, c + Vector2(220, -60), 12, false)
-	ok((p.target as Vector3).distance_to(t0) > 2.0, "arrastar um dedo move a câmera (%.1f m)" % (p.target as Vector3).distance_to(t0))
-	var g1: Vector3 = p.ground_at(c + Vector2(220, -60))
-	ok(Vector2(g1.x - g0.x, g1.z - g0.z).length() < 1.2, "o chão acompanha o dedo (erro %.2f m)" % Vector2(g1.x - g0.x, g1.z - g0.z).length())
-	ok(absf(float(p.goal_yaw)) < 0.001 and absf(float(p.goal_pitch) - float(p.HOME_PITCH)) < 0.001, "arrastar um dedo não gira nem inclina")
-	_vl_touch(0, c + Vector2(220, -60), false)
-	await frames(1)
-	var t_rel: Vector3 = p.target
-	await secs(0.25)
-	ok((p.target as Vector3).distance_to(t_rel) > 0.05, "inércia: continua deslizando depois de soltar")
-	await secs(2.0)
-	ok((p.cam_vel as Vector3).length() < 0.2, "inércia freia até parar")
-	ok(not shown("park_card"), "arrastar não abriu cartão")
-	# limite nas bordas: arrasta muito para um lado
-	for k in 8:
-		await _vl_drag(Vector2(300, 600), Vector2(900, 150), 6)
-	await secs(1.0)
-	var flat: = Vector2((p.target as Vector3).x, (p.target as Vector3).z).length()
-	ok(flat <= float(p.BOUND) + 0.01, "câmera presa dentro do parque (%.1f <= %.1f)" % [flat, float(p.BOUND)])
-	await shot("vilinha_borda")
-	# dois dedos girando
-	var y0: float = p.goal_yaw
-	await _vl_two(Vector2(540, 360), Vector2(740, 360), Vector2(640 - 100 * cos(0.6), 360 - 100 * sin(0.6)), Vector2(640 + 100 * cos(0.6), 360 + 100 * sin(0.6)))
-	ok(absf(wrapf(float(p.goal_yaw) - y0, -PI, PI)) > 0.4, "dois dedos giram a câmera")
-	# dois dedos subindo juntos: inclina, e respeita os limites
-	var pt0: float = p.goal_pitch
-	await _vl_two(Vector2(540, 300), Vector2(740, 300), Vector2(540, 420), Vector2(740, 420))
-	ok(float(p.goal_pitch) > pt0 + 0.1 or float(p.goal_pitch) >= float(p.PITCH_MAX) - 0.001, "dois dedos inclinam a câmera")
-	for k in 4:
-		await _vl_two(Vector2(540, 100), Vector2(740, 100), Vector2(540, 650), Vector2(740, 650))
-	ok(absf(float(p.goal_pitch) - float(p.PITCH_MAX)) < 0.001, "inclinação máxima respeitada")
-	for k in 4:
-		await _vl_two(Vector2(540, 650), Vector2(740, 650), Vector2(540, 100), Vector2(740, 100))
-	ok(absf(float(p.goal_pitch) - float(p.PITCH_MIN)) < 0.001, "inclinação mínima respeitada")
-	ok(not shown("park_card"), "gestos de dois dedos não abriram cartão")
-
-
-func sc_vilinha_pinca() -> void:
-	var p: = await _vl_open_park()
-	if p == null:
-		return
-	var d0: float = p.goal_dist
-	await _vl_two(Vector2(590, 380), Vector2(690, 380), Vector2(440, 380), Vector2(840, 380))
-	ok(float(p.goal_dist) < d0 * 0.6, "pinça abrindo aproxima (%.1f -> %.1f)" % [d0, float(p.goal_dist)])
-	var d1: float = p.goal_dist
-	await _vl_two(Vector2(440, 380), Vector2(840, 380), Vector2(600, 380), Vector2(680, 380))
-	ok(float(p.goal_dist) > d1 * 1.5, "pinça fechando afasta")
-	for k in 4:
-		await _vl_two(Vector2(620, 380), Vector2(660, 380), Vector2(240, 380), Vector2(1040, 380))
-	ok(absf(float(p.goal_dist) - float(p.DIST_MIN)) < 0.001, "aproximação mínima respeitada")
-	await secs(1.0)
-	await shot("vilinha_perto")
-	var ev: = InputEventMouseButton.new()
-	ev.button_index = MOUSE_BUTTON_WHEEL_DOWN
-	ev.pressed = true
-	ev.position = Vector2(640, 360)
-	var d2: float = p.goal_dist
-	get_viewport().push_input(ev)
-	await frames(2)
-	ok(float(p.goal_dist) > d2, "roda do mouse afasta")
-	ok(not shown("park_card"), "pinça não abriu cartão")
-
-
-func sc_vilinha_toque() -> void:
-	var p: = await _vl_open_park()
-	if p == null:
-		return
-	var id: = "bando"
-	var sp: Vector2 = p.stall_screen(id)
-	ok(Rect2(Vector2(80, 80), Vector2(1120, 560)).has_point(sp), "barraca %s na tela (%s)" % [id, sp])
-	ok(p.stall_at(sp) == id, "toque em cima da barraca acha %s" % id)
-	# arrasto curto que passa do limite: não abre
-	await _vl_drag(sp, sp + Vector2(40, 0), 4)
-	await secs(0.4)
-	ok(not shown("park_card"), "arrasto em cima da barraca não abre o cartão")
-	await secs(1.5)
-	sp = p.stall_screen(id)
-	# toque longo: não abre
-	_vl_touch(0, sp, true)
-	await secs(0.7)
-	_vl_touch(0, sp, false)
-	await frames(2)
-	ok(not shown("park_card"), "toque demorado não abre o cartão")
-	# toque curto: abre e voa até a barraca
-	await _vl_tap(sp)
-	ok(shown("park_card") and p.sel == id, "toque curto abre o cartão de %s" % id)
-	await secs(1.4)
-	var s2: Vector2 = p.stall_screen(id)
-	ok(s2.x > 0.0 and s2.x < 720.0 and s2.y > 0.0 and s2.y < 720.0, "câmera voou até a barraca (fica à esquerda do cartão: %s)" % s2)
-	for b: String in ["btn_park_play", "btn_park_shop", "btn_park_colecao", "btn_park_missoes", "btn_park_desafio", "btn_park_close"]:
-		ok(shown(b), "botão %s no cartão" % b)
-	await shot("vilinha_cartao")
-	# toque enquanto a câmera desliza só segura a câmera
-	await press("btn_park_close")
-	p.overview()
-	await secs(1.5)
-	await _vl_drag(Vector2(540, 460), Vector2(740, 400), 4, true)
-	ok((p.cam_vel as Vector3).length() > 3.0, "câmera deslizando depois de um arrasto rápido (%.1f m/s, alvo %s, card %s)" % [(p.cam_vel as Vector3).length(), p.target, shown("park_card")])
-	sp = p.stall_screen(id)
-	await _vl_tap(sp)
-	ok(not shown("park_card"), "toque que segura a câmera deslizando não abre barraca")
-
-
-func sc_vilinha_volta() -> void:
-	var p: = await _vl_open_park()
-	if p == null:
-		return
-	# passeia: arrasta, gira e aproxima um pouco
-	await _vl_drag(Vector2(640, 500), Vector2(560, 420), 8)
-	await _vl_two(Vector2(540, 360), Vector2(740, 360), Vector2(560, 300), Vector2(720, 420))
-	await _vl_two(Vector2(590, 380), Vector2(690, 380), Vector2(560, 380), Vector2(720, 380))
-	await secs(2.0)
-	var saved: Dictionary = p.cam_state()
-	var id: = ""
-	for cand: String in p.ORDER:
-		var sp: Vector2 = p.stall_screen(cand)
-		if Rect2(Vector2(60, 90), Vector2(1100, 540)).has_point(sp) and p.stall_at(sp) == cand:
-			id = cand
-			break
-	if not ok(id != "", "alguma barraca tocável na vista"):
-		return
-	await _vl_tap(p.stall_screen(id))
-	ok(shown("park_card") and p.sel == id, "abriu %s" % id)
-	await secs(1.5)
-	ok(not _vl_cam_close(p, saved), "câmera saiu de onde estava")
-	await press("btn_park_close")
-	await secs(2.0)
-	ok(_vl_cam_close(p, saved), "fechar devolve a câmera de onde saiu")
-	# trocar de barraca com o cartão aberto e fechar: volta à vista original
-	p.open_card("pesca")
-	await secs(0.6)
-	p.open_card("expedicao")
-	await secs(0.6)
-	await press("btn_park_close")
-	await secs(2.0)
-	ok(_vl_cam_close(p, saved), "trocar de barraca e fechar também devolve a câmera")
-
-
 func sc_vilinha_frente() -> void:
 	var p: = await _vl_open_park()
 	if p == null:
@@ -1021,43 +870,284 @@ func sc_vilinha_frente() -> void:
 	ok(moved == p.animals.size(), "bichos no parque")
 
 
-func sc_vilinha_desenhos() -> void:
+# ---------------------------------------------------------------- vila6 (Fase 6: câmera parada no chafariz)
+# A câmera fica em cima do chafariz com altura, inclinação e zoom fixos; um dedo
+# gira 360° com inércia e a vista encaixa de frente para a barraca mais próxima.
+# Toque abre a PRÉVIA; o JOGAR dela abre o balcão (menu), não a partida.
+
+func _v6_settle(p: Node, timeout: = 5.0) -> bool:
+	return await wait_until(func() -> bool: return not bool(p.snapping) and not bool(p.dragging), timeout)
+
+
+# A vista está parada de frente para alguma barraca? Devolve o id (ou "").
+func _v6_on_stall(p: Node) -> String:
+	for id: String in p.stall_a:
+		if absf(p.angle_diff(float(p.look), float(p.stall_a[id]))) < 0.2:
+			return id
+	return ""
+
+
+# Câmera no lugar: mesma posição, inclinação e campo de visão.
+func _v6_fixed(p: Node) -> bool:
+	var c: Camera3D = p.cam
+	return c.position.distance_to(p.EYE) < 0.001 and absf(c.rotation.x - deg_to_rad(p.PITCH_DEG)) < 0.001 \
+		and absf(c.rotation.z) < 0.001 and absf(c.fov - float(p.FOV)) < 0.001
+
+
+func sc_vila6_giro() -> void:
 	var p: = await _vl_open_park()
 	if p == null:
 		return
-	await secs(1.0)
-	var d_open: = await _vl_draws()
-	print("  desenhos vista aberta: %d (orçamento %d)" % [d_open, VL_BUDGET_OPEN])
-	ok(d_open <= VL_BUDGET_OPEN, "vista aberta: %d desenhos <= %d" % [d_open, VL_BUDGET_OPEN])
-	await shot("vista_aberta")
-	var worst: = 0
-	for k in 4:
-		p.goal_yaw = wrapf(k * PI * 0.5 + 0.4, -PI, PI)
-		p.goal_pitch = [0.74, 0.55, 0.75, 0.4][k]
-		p.goal_dist = [50.0, 40.0, 30.0, 26.0][k]
-		p.goal_target = [Vector3(0, 1, -4), Vector3(6, 1, 4), Vector3(-8, 1, -6), Vector3(0, 1, 12)][k]
-		await secs(1.6)
-		var dd: = await _vl_draws()
-		worst = maxi(worst, dd)
-		print("  desenhos vista girada %d: %d" % [k, dd])
-		ok(dd <= VL_BUDGET_OPEN, "vista girada %d: %d desenhos <= %d" % [k, dd, VL_BUDGET_OPEN])
-		await shot("girada_%d" % k)
-	for id: String in ["pesca", "dado", "sobrevivente", "expedicao"]:
-		p.focus(id)
-		await secs(1.6)
-		var dn: = await _vl_draws()
-		print("  desenhos perto de %s (sem cartão): %d" % [id, dn])
-		ok(dn <= VL_BUDGET_NEAR, "perto de %s: %d desenhos <= %d" % [id, dn, VL_BUDGET_NEAR])
-		p.open_card(id)
-		await secs(1.2)
-		print("  desenhos perto de %s (com cartão e prévia ao vivo): %d" % [id, await _vl_draws()])
-		await shot("perto_" + id)
+	ok(_v6_fixed(p), "câmera no chafariz, inclinação e zoom fixos")
+	ok(Vector2(p.EYE.x, p.EYE.z).length() < 0.5 and float(p.EYE.y) > 2.5 and float(p.EYE.y) < 4.5, "olho no centro da praça, um pouco elevado (%s)" % p.EYE)
+	var id0: = _v6_on_stall(p)
+	ok(id0 != "" and p.facing == id0, "começa de frente para uma barraca (%s)" % id0)
+	ok(shown("btn_park_facing") and (find("btn_park_facing") as Button).text.begins_with(MG.info(id0)["name"]), "nome da barraca em frente na tela")
+	ok(shown("btn_park_arrow_l") and shown("btn_park_arrow_r"), "setinhas de girar nas bordas")
+	# arrasto devagar e parado antes de soltar: a vista acompanha o dedo, sem inércia
+	var l0: float = p.look
+	await _vl_drag(Vector2(500, 420), Vector2(760, 430), 12, false)
+	var want: = l0 - 260.0 * float(p.deg_per_px())
+	ok(absf(float(p.look) - want) < 1.0, "arrastar gira com o dedo (%.1f°, esperado %.1f°)" % [float(p.look) - l0, want - l0])
+	ok(_v6_fixed(p), "arrastar não anda, não inclina nem aproxima")
+	await secs(0.3)
+	var rel: float = p.look
+	_vl_touch(0, Vector2(760, 430), false)
+	await frames(1)
+	ok(await _v6_settle(p), "a vista encaixa sozinha")
+	var near: String = p.nearest_stall(rel)
+	ok(_v6_on_stall(p) == near and p.facing == near, "encaixou de frente para a barraca mais próxima (%s; soltou em %.1f°)" % [near, wrapf(rel, 0, 360)])
+	ok(absf(float(p.look) - rel) < 20.0, "sem inércia quando o dedo parou antes de soltar")
+	ok(not shown("park_card"), "arrastar não abre a prévia")
+	# arrasto rápido: a inércia leva a vista além de onde o dedo soltou
+	var l1: float = p.look
+	await _vl_drag(Vector2(820, 420), Vector2(520, 420), 3, true)
+	var at_rel: float = p.look
+	await frames(2)
+	ok(absf(float(p.look) - at_rel) > 0.5, "inércia: continua girando depois de soltar (%.1f°)" % (float(p.look) - at_rel))
+	ok(await _v6_settle(p), "a inércia freia e encaixa")
+	ok(float(p.look) - l1 > (at_rel - l1) + 5.0, "girou além do arrasto (%.1f° > %.1f°)" % [float(p.look) - l1, at_rel - l1])
+	ok(_v6_on_stall(p) != "", "parou de frente para uma barraca (%s)" % _v6_on_stall(p))
+	# volta inteira: vários arrastos para o mesmo lado passam por todas as barracas
+	var seen: = {}
+	var total: = 0.0
+	for k in 14:
+		var a: float = p.look
+		await _vl_drag(Vector2(940, 400), Vector2(540, 400), 8, false)
+		await secs(0.3)
+		_vl_touch(0, Vector2(540, 400), false)
+		await frames(1)
+		await _v6_settle(p)
+		total += float(p.look) - a
+		seen[p.facing] = true
+	seen.erase("")
+	ok(total >= 360.0, "dá a volta inteira (%.0f°)" % total)
+	ok(seen.size() == p.ORDER.size(), "passou por todas as barracas (%d de %d)" % [seen.size(), p.ORDER.size()])
+	# setinhas giram uma barraca
+	var f0: String = p.facing
+	await press("btn_park_arrow_r")
+	await _v6_settle(p)
+	ok(p.facing != f0 and p.facing != "" and p.angle_diff(float(p.stall_a[p.facing]), float(p.stall_a[f0])) > 0.0, "setinha da direita gira para a barraca da direita (%s -> %s)" % [f0, p.facing])
+	await press("btn_park_arrow_l")
+	await _v6_settle(p)
+	ok(p.facing == f0, "setinha da esquerda volta")
+	ok(not shown("park_card"), "giro não abriu a prévia")
+
+
+func sc_vila6_fixa() -> void:
+	var p: = await _vl_open_park()
+	if p == null:
+		return
+	var l0: float = p.look
+	var pos0: Vector3 = p.cam.global_position
+	# pinça abrindo e fechando, giro e subida de dois dedos
+	await _vl_two(Vector2(590, 380), Vector2(690, 380), Vector2(440, 380), Vector2(840, 380))
+	await _vl_two(Vector2(440, 380), Vector2(840, 380), Vector2(600, 380), Vector2(680, 380))
+	await _vl_two(Vector2(540, 300), Vector2(740, 300), Vector2(540, 460), Vector2(740, 460))
+	await _vl_two(Vector2(540, 360), Vector2(740, 360), Vector2(640 - 100 * cos(0.6), 360 - 100 * sin(0.6)), Vector2(640 + 100 * cos(0.6), 360 + 100 * sin(0.6)))
+	await _v6_settle(p)
+	ok(_v6_fixed(p) and (p.cam.global_position as Vector3).distance_to(pos0) < 0.001, "dois dedos: sem pinça, sem andar, sem inclinar")
+	ok(absf(float(p.look) - l0) < 0.5, "dois dedos não giram a vista (%.1f°)" % (float(p.look) - l0))
+	# arrastar na vertical não inclina nem anda
+	await _vl_drag(Vector2(640, 250), Vector2(645, 600), 10)
+	await _v6_settle(p)
+	ok(_v6_fixed(p) and absf(float(p.look) - l0) < 0.5, "arrastar na vertical não mexe na câmera")
+	# roda do mouse, gesto de pinça e de arrastar do trackpad
+	for b: int in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		var ev: = InputEventMouseButton.new()
+		ev.button_index = b
+		ev.pressed = true
+		ev.position = Vector2(640, 360)
+		get_viewport().push_input(ev)
+	var mg: = InputEventMagnifyGesture.new()
+	mg.factor = 1.6
+	mg.position = Vector2(640, 360)
+	get_viewport().push_input(mg)
+	var pg: = InputEventPanGesture.new()
+	pg.delta = Vector2(5, 5)
+	pg.position = Vector2(640, 360)
+	get_viewport().push_input(pg)
+	await frames(4)
+	ok(_v6_fixed(p) and absf(float(p.look) - l0) < 0.5, "roda do mouse e gestos do trackpad não mexem na câmera")
+	ok(not shown("park_card"), "nenhum gesto abriu a prévia")
+
+
+func sc_vila6_previa() -> void:
+	var p: = await _vl_open_park()
+	if p == null:
+		return
+	var st: RefCounted = p.st
+	var id: String = p.facing
+	var sp: Vector2 = p.stall_screen(id)
+	ok(Rect2(Vector2(200, 150), Vector2(880, 450)).has_point(sp), "barraca em frente no meio da tela (%s)" % sp)
+	ok(p.stall_at(sp) == id, "toque em cima da barraca acha %s" % id)
+	var r: Rect2 = p.stall_rect(id)
+	ok(r.size.y > 260.0, "barraca em frente aparece grande (%.0f px de altura)" % r.size.y)
+	# as vizinhas aparecem (pelo menos em parte)
+	var vis: = 0
+	for o: String in p.ORDER:
+		if o == id:
+			continue
+		var ro: Rect2 = p.stall_rect(o)
+		if ro.size.x > 0.0 and ro.intersects(Rect2(Vector2.ZERO, Vector2(1280, 720))):
+			vis += 1
+	ok(vis >= 2, "barracas vizinhas visíveis dos lados (%d)" % vis)
+	# arrasto curto que passa do limite: não abre
+	await _vl_drag(sp, sp + Vector2(40, 0), 4)
+	await _v6_settle(p)
+	ok(not shown("park_card"), "arrasto em cima da barraca não abre a prévia")
+	# toque demorado: não abre
+	sp = p.stall_screen(p.facing)
+	_vl_touch(0, sp, true)
+	await secs(0.7)
+	_vl_touch(0, sp, false)
+	await frames(2)
+	ok(not shown("park_card"), "toque demorado não abre a prévia")
+	# toque enquanto gira só segura a vista
+	await _vl_drag(Vector2(900, 420), Vector2(500, 420), 3, true)
+	await frames(1)
+	ok(absf(float(p.look_vel)) > float(p.CAUGHT_VEL), "girando depois do arrasto rápido (%.0f°/s)" % float(p.look_vel))
+	await _vl_tap(Vector2(640, 380))
+	ok(not shown("park_card"), "toque que segura a vista girando não abre barraca")
+	ok(await _v6_settle(p) and p.facing != "", "parou de frente para uma barraca")
+	# toque curto: abre a prévia da barraca tocada
+	id = p.facing
+	if id == "":
+		return
+	st.mg_prog(id)["meta"]["plv"] = 7
+	await _vl_tap(p.stall_screen(id))
+	ok(shown("park_card") and p.sel == id, "toque curto abre a prévia de %s" % id)
+	await secs(0.6)
+	ok((find("park_card_name") as Label).text == MG.info(id)["name"], "prévia com o nome")
+	ok((find("park_card_genre") as Label).text == MG.info(id)["genre"], "prévia com o gênero")
+	ok((find("park_card_level") as Label).text == "Nível 7", "prévia com o nível do jogador (%s)" % (find("park_card_level") as Label).text)
+	ok(p.preview_mg != null and is_instance_valid(p.preview_mg) and p.preview_vp.render_target_update_mode == SubViewport.UPDATE_ALWAYS, "jogo rodando ao vivo na prévia")
+	ok(shown("btn_park_play") and shown("btn_park_close"), "botões JOGAR e fechar")
+	for b: String in ["btn_park_desafio", "btn_park_shop", "btn_park_colecao", "btn_park_missoes"]:
+		ok(find(b) == null, "%s saiu da prévia (foi para o menu)" % b)
+	ok(not shown("btn_park_arrow_l") and not shown("btn_park_facing"), "setinhas e nome somem com a prévia aberta")
+	await _v6_settle(p)
+	var bx: Vector2 = p.stall_screen(id)
+	ok(bx.x > 60.0 and bx.x < 1280.0 - 560.0, "barraca à esquerda da prévia (x = %.0f)" % bx.x)
+	# arrastar com a prévia aberta não gira
+	var lk: float = p.look
+	await _vl_drag(Vector2(300, 400), Vector2(500, 400), 6)
+	ok(absf(float(p.look) - lk) < 0.5 and shown("park_card"), "com a prévia aberta o arrasto não gira")
+	# outra barraca sem plv: Nível 1; o nome em frente também abre a prévia
+	await press("btn_park_close")
+	ok(await _v6_settle(p), "fechou e voltou ao giro")
+	ok(not shown("park_card") and _v6_on_stall(p) == id, "fechar volta de frente para %s" % id)
+	await press("btn_park_arrow_r")
+	await _v6_settle(p)
+	var id2: String = p.facing
+	if st.mg_progress.has(id2):
+		st.mg_progress[id2]["meta"].erase("plv")
+	await press("btn_park_facing")
+	ok(shown("park_card") and p.sel == id2, "tocar no nome em frente abre a prévia de %s" % id2)
+	await secs(0.3)
+	ok((find("park_card_level") as Label).text == "Nível 1", "sem nível salvo: Nível 1")
+	# tocar no vazio (céu) fecha
+	await _vl_tap(Vector2(200, 110))
+	ok(not shown("park_card"), "toque fora fecha a prévia")
+	await _v6_settle(p)
+	ok(_v6_on_stall(p) == id2, "e a vista volta para a barraca")
+
+
+func sc_vila6_jogar() -> void:
+	var p: = await _vl_open_park()
+	if p == null:
+		return
+	var st: RefCounted = p.st
+	var id: String = p.facing
+	await _vl_tap(p.stall_screen(id))
+	ok(shown("park_card"), "prévia aberta")
+	var e0: int = st.mg_energy
+	await press("btn_park_play")
+	await frames(3)
+	ok(p.mg_shell != null, "JOGAR abriu a moldura do jogo")
+	ok(p.mg_node == null, "JOGAR não começou a partida")
+	ok(p.mg_shell != null and str(p.mg_shell.screen) == "balcao" and shown("mg_balcao"), "JOGAR abriu o balcão (menu) de %s" % id)
+	ok(int(st.mg_energy) == e0, "energia não mudou (%d -> %d)" % [e0, int(st.mg_energy)])
+	await shot("vila6_balcao")
+	await press("btn_balcao_exit")
+	ok(await wait_until(func() -> bool: return p.mg_shell == null, 5.0), "saiu do balcão")
+	await frames(3)
+	if shown("park_card"):
 		await press("btn_park_close")
-		await secs(0.8)
+	ok(await _v6_settle(p), "fechar volta ao giro")
+	ok(not shown("park_card") and _v6_on_stall(p) == id and shown("btn_park_arrow_r"), "de volta ao giro de frente para %s" % id)
+	var l0: float = p.look
+	await _vl_drag(Vector2(440, 420), Vector2(840, 420), 8, false)
+	await secs(0.3)
+	_vl_touch(0, Vector2(840, 420), false)
+	await frames(1)
+	await _v6_settle(p)
+	ok(absf(float(p.look) - l0) > 10.0, "arrastar gira de novo depois de voltar (%.1f°)" % (float(p.look) - l0))
 
 
-# Passeio para o gif: grava quadros (FARM_OUT/passeio_NNN.png) enquanto a câmera livre anda.
-func sc_vilinha_passeio() -> void:
+# Orçamento de desenhos (renderer Mobile) olhando para os 4 lados e para cada
+# barraca; com FARM_OUT tira prints em 1280x720 e 1600x720 (vistas e prévia).
+func sc_vila6_desenhos() -> void:
+	var p: = await _vl_open_park()
+	if p == null:
+		return
+	for w: Vector2i in [Vector2i(1280, 720), Vector2i(1600, 720)]:
+		get_window().size = w
+		await frames(4)
+		await secs(0.3)
+		var tag: = "%dx%d" % [w.x, w.y]
+		var worst: = 0
+		for d: Array in [[0.0, "roda"], [90.0, "leste"], [180.0, "entrada"], [270.0, "oeste"]]:
+			p.spin_to(float(d[0]))
+			ok(await _v6_settle(p) and absf(p.angle_diff(float(p.look), float(d[0]))) < 0.2, "%s girou para %s" % [tag, d[1]])
+			await secs(0.4)
+			var dd: = await _vl_draws()
+			worst = maxi(worst, dd)
+			print("  %s desenhos olhando %s (%.0f°): %d" % [tag, d[1], d[0], dd])
+			ok(dd <= VL_BUDGET_OPEN, "%s olhando %s: %d desenhos <= %d" % [tag, d[1], dd, VL_BUDGET_OPEN])
+			await shot("vila6_%s_%s" % [tag, d[1]])
+		for id: String in p.ORDER:
+			p.spin_to(float(p.stall_a[id]))
+			ok(await _v6_settle(p) and p.facing == id, "%s de frente para %s" % [tag, id])
+			var dn: = await _vl_draws(4)
+			worst = maxi(worst, dn)
+			ok(dn <= VL_BUDGET_OPEN, "%s de frente para %s: %d desenhos <= %d" % [tag, id, dn, VL_BUDGET_OPEN])
+			if id in ["bando", "expedicao", "catapulta"]:
+				await shot("vila6_%s_frente_%s" % [tag, id])
+		print("  %s pior caso: %d desenhos" % [tag, worst])
+		p.open_card("sobrevivente")
+		await _v6_settle(p)
+		await secs(1.2)
+		print("  %s desenhos com a prévia ao vivo: %d" % [tag, await _vl_draws()])
+		await shot("vila6_%s_previa" % tag)
+		await press("btn_park_close")
+		await _v6_settle(p)
+	get_window().size = Vector2i(1280, 720)
+	await frames(4)
+
+
+# Quadros para o gif (FARM_OUT/giro_NNN.png): gira a vista e abre uma barraca.
+func sc_vila6_gif() -> void:
 	var p: = await _vl_open_park()
 	if p == null:
 		return
@@ -1068,45 +1158,36 @@ func sc_vilinha_passeio() -> void:
 		await RenderingServer.frame_post_draw
 		var img: = get_viewport().get_texture().get_image()
 		img.resize(640, 360, Image.INTERPOLATE_BILINEAR)
-		img.save_png(out_dir.path_join("passeio_%03d.png" % n[0]))
+		img.save_png(out_dir.path_join("giro_%03d.png" % n[0]))
 		n[0] += 1
 	var hold: = func(s: float) -> void:
 		var t0: = Time.get_ticks_msec()
 		while Time.get_ticks_msec() - t0 < int(s * 1000.0):
 			await grab.call()
-			await frames(2)
+			await frames(1)
+	var drag: = func(a: Vector2, b: Vector2, steps: int, fling: bool) -> void:
+		_vl_touch(0, a, true)
+		await frames(1)
+		var prev: = a
+		for k in steps:
+			var cur: = a.lerp(b, float(k + 1) / steps)
+			_vl_move(0, prev, cur)
+			prev = cur
+			await grab.call()
+		if not fling:
+			await secs(0.15)
+		_vl_touch(0, b, false)
+		await frames(1)
 	await hold.call(0.6)
-	# aproxima com pinça
-	for k in 3:
-		await _vl_two(Vector2(600, 380), Vector2(680, 380), Vector2(540, 380), Vector2(740, 380), 4)
-		await grab.call()
-	await hold.call(0.6)
-	# anda pela praça arrastando
-	for k in 6:
-		await _vl_drag(Vector2(640, 560), Vector2(640, 380), 5)
-		await grab.call()
-	await hold.call(0.8)
-	# gira com dois dedos
-	for k in 6:
-		var a: = 0.25
-		await _vl_two(Vector2(540, 360), Vector2(740, 360), Vector2(640 - 100 * cos(a), 360 - 100 * sin(a)), Vector2(640 + 100 * cos(a), 360 + 100 * sin(a)), 4)
-		await grab.call()
-	await hold.call(0.6)
-	for k in 5:
-		await _vl_drag(Vector2(500, 560), Vector2(560, 400), 5)
-		await grab.call()
+	await drag.call(Vector2(900, 420), Vector2(560, 420), 8, false)
 	await hold.call(1.0)
-	# toca numa barraca
-	var id: = ""
-	for cand: String in p.ORDER:
-		var sp: Vector2 = p.stall_screen(cand)
-		if Rect2(Vector2(100, 120), Vector2(1080, 500)).has_point(sp) and p.stall_at(sp) == cand:
-			id = cand
-			break
-	if id != "":
-		await _vl_tap(p.stall_screen(id))
-		await hold.call(2.0)
-		await press("btn_park_close")
-		await hold.call(1.8)
-	print("  quadros do passeio: %d" % n[0])
+	await drag.call(Vector2(900, 420), Vector2(500, 420), 4, true)
+	await hold.call(1.8)
+	await drag.call(Vector2(400, 420), Vector2(700, 420), 8, false)
+	await hold.call(1.0)
+	await _vl_tap(p.stall_screen(p.facing))
+	await hold.call(2.4)
+	await press("btn_park_close")
+	await hold.call(1.4)
+	print("  quadros do giro: %d" % n[0])
 	ok(n[0] > 0 or out_dir == "", "gravou quadros")

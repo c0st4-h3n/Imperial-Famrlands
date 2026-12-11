@@ -54,43 +54,39 @@ var life: = {}
 var life_t: = 0.0
 
 
-# Câmera livre (como a da ilha): um dedo arrasta e anda pelo chão, dois dedos
-# giram/inclinam e fazem pinça, a roda do mouse aproxima. "goal_*" é para onde
-# a câmera desliza (voos até uma barraca); o arrasto mexe nos dois juntos.
-var yaw: = 0.0
-var pitch: = 0.74
-var dist: = 56.0
-var target: = Vector3(0, 1.0, -4.0)
-var goal_yaw: = 0.0
-var goal_pitch: = 0.74
-var goal_dist: = 56.0
-var goal_target: = Vector3(0, 1.0, -4.0)
-var cam_vel: = Vector3.ZERO
-var cam_back: = {}
-const HOME_TARGET: = Vector3(0, 1.0, -4.0)
-const HOME_PITCH: = 0.74
-const HOME_DIST: = 56.0
-const DIST_MIN: = 9.0
-const DIST_MAX: = 62.0
-const PITCH_MIN: = 0.32
-const PITCH_MAX: = 1.3
-const BOUND: = 24.0
+# Câmera PARADA em cima do chafariz (Fase 6): altura, inclinação e zoom fixos.
+# Só gira em volta (arrastar para o lado, com inércia) e encaixa de frente para
+# a barraca mais próxima ao soltar. Ângulos em graus, na convenção de Props.at
+# (0 = roda-gigante ao norte, 180 = entrada, sentido horário visto de cima).
+const EYE: = Vector3(0, 3.3, 0)      # olho da câmera (logo acima do chafariz)
+const PITCH_DEG: = -3.0               # inclinação fixa (um pouco para baixo)
+const FOV: = 44.0                     # campo de visão vertical fixo
+const SPRING_W: = 7.5                 # rigidez do encaixe (mola crítica)
+const THROW_T: = 0.42                 # quanto a inércia "joga" a vista para a frente (s)
+const THROW_MAX: = 200.0              # ... no máximo (graus)
 const TAP_SLOP: = 14.0
 const TAP_TIME: = 0.45
-const ROT_SPEED: = 0.006
-const TILT_SPEED: = 0.004
+const CAUGHT_VEL: = 25.0              # tocar girando acima disso (°/s) só segura a vista
+var look: = 15.0                      # para onde a câmera olha agora
+var look_vel: = 0.0                   # °/s
+var goal_look: = 15.0                 # para onde a mola leva a vista
+var snapping: = false
+var facing: = ""                      # barraca em frente (ou "")
+var stall_a: = {}                     # id -> ângulo da barraca (graus)
 
-var touches: = {}
-var blocked: = {}
+var touch_id: = -1
+var dragging: = false
 var press_pos: = Vector2.ZERO
 var press_ms: = 0
+var last_pos: = Vector2.ZERO
+var last_ms: = 0
+var last_frame: = 0
+var press_look: = 0.0
 var moved: = false
-var multi: = false
 var caught: = false
-var pinch_d: = 0.0
-var pinch_a: = 0.0
-var pinch_c: = Vector2.ZERO
-var rmb: = false
+var multi: = false                    # um segundo dedo encostou: o gesto vira nada
+var blocked: = {}
+
 
 
 var ui: CanvasLayer
@@ -102,12 +98,8 @@ var card_name: Label
 var card_genre: Label
 var card_feat: Label
 var card_desc: Label
-var card_info: Label
-var card_stars: Label
-var card_tickets: Label
 var card_best: Label
 var play_btn: Button
-var shop_btn: Button
 var preview_vp: SubViewport
 var preview_mg: Control = null
 var result_panel: PanelContainer
@@ -211,6 +203,7 @@ func _build() -> void :
 		s.position = pos
 		s.rotation.y = atan2(front.x, front.z)
 		stalls[id] = {"pos": pos, "front": front, "yaw": atan2(front.x, front.z), "node": s}
+		stall_a[id] = float(Props.SLOTS[i])
 		if i % 3 == 2:
 			progress.emit(0.2 + 0.5 * float(i) / ORDER.size())
 			await get_tree().process_frame
@@ -280,8 +273,8 @@ func _setup_env() -> void :
 	sun.shadow_bias = 0.05
 	world.add_child(sun)
 	cam = Camera3D.new()
-	cam.fov = 38.0
-	cam.near = 1.0
+	cam.fov = FOV
+	cam.near = 0.3
 	cam.far = 220.0
 	world.add_child(cam)
 
@@ -311,46 +304,117 @@ func _spawn_animals() -> void :
 
 
 
-func cam_dir() -> Vector3:
-	return Vector3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch))
+# ---------------------------------------------------------------- câmera do chafariz
+
+func _view_size() -> Vector2:
+	return get_viewport().get_visible_rect().size if is_inside_tree() else Vector2(VIEW)
 
 
-func cam_state() -> Dictionary:
-	return {"yaw": goal_yaw, "pitch": goal_pitch, "dist": goal_dist, "target": goal_target}
+# Distância focal em pixels (para converter pixels da tela em graus de giro).
+func _focal() -> float:
+	return _view_size().y * 0.5 / tan(deg_to_rad(FOV) * 0.5)
 
 
-func set_cam_goal(c: Dictionary) -> void:
-	goal_yaw = float(c["yaw"])
-	goal_pitch = float(c["pitch"])
-	goal_dist = float(c["dist"])
-	goal_target = c["target"]
-	cam_vel = Vector3.ZERO
+# Quantos graus de giro valem um pixel arrastado no centro da tela: o chão
+# debaixo do dedo acompanha o dedo.
+func deg_per_px() -> float:
+	return rad_to_deg(1.0 / _focal())
 
 
-func _clamp_flat(p: Vector3) -> Vector3:
-	var f: = Vector2(p.x, p.z)
-	if f.length() > BOUND:
-		f = f.normalized() * BOUND
-	return Vector3(f.x, p.y, f.y)
+# Barraca mais perto do ângulo a (graus); com "skip" pula ids (usado pelas setinhas).
+func nearest_stall(a: float) -> String:
+	var best: = ""
+	var bd: = 1e9
+	for id: String in stall_a:
+		var dd: = absf(angle_diff(a, float(stall_a[id])))
+		if dd < bd:
+			bd = dd
+			best = id
+	return best
+
+
+static func angle_diff(a: float, b: float) -> float:
+	return wrapf(a - b, -180.0, 180.0)
+
+
+# Gira a vista para o ângulo "to" (graus), suave, pela mola.
+func spin_to(to: float) -> void:
+	goal_look = look + angle_diff(to, look)
+	snapping = true
+
+
+# Encaixa de frente para a barraca mais próxima do ângulo "rest".
+func snap_near(rest: float) -> void:
+	var id: = nearest_stall(rest)
+	if id != "":
+		spin_to(float(stall_a[id]))
+
+
+# Ao soltar um arrasto: a barraca mais próxima de onde a vista pararia; se ela
+# for a mesma de onde o arrasto saiu mas o dedo levou a vista mais de 8° para
+# um lado, segue para a vizinha daquele lado (no vão sem barraca, perto da
+# entrada, um arrasto curto não volta para trás).
+func _snap_after_drag(rest: float) -> void:
+	var id: = nearest_stall(rest)
+	var start: = nearest_stall(press_look)
+	var moved_by: = rest - press_look
+	if id != "" and id == start and absf(moved_by) > 8.0:
+		var best: = ""
+		var bd: = 1e9
+		for o: String in stall_a:
+			var dd: = angle_diff(float(stall_a[o]), float(stall_a[start])) * signf(moved_by)
+			if dd > 1.0 and dd < bd:
+				bd = dd
+				best = o
+		if best != "":
+			goal_look = rest + angle_diff(float(stall_a[best]), rest)
+			snapping = true
+			return
+	snap_near(rest)
+
+
+# Gira uma barraca para a esquerda (-1) ou para a direita (+1).
+func step(dir: int) -> void:
+	if card != null and card.visible:
+		return
+	var base: = goal_look if snapping else look
+	var cur: = nearest_stall(base)
+	var ca: float = stall_a.get(cur, base)
+	var best: = ""
+	var bd: = 1e9
+	for id: String in stall_a:
+		var dd: = angle_diff(float(stall_a[id]), ca) * dir
+		if dd > 1.0 and dd < bd:
+			bd = dd
+			best = id
+	if best != "":
+		goal_look = base + angle_diff(float(stall_a[best]), base)
+		snapping = true
 
 
 func _update_cam(d: float) -> void :
-	# inércia do arrasto: continua deslizando e freia suave
-	if touches.is_empty() and cam_vel.length() > 0.02:
-		goal_target += cam_vel * d
-		target += cam_vel * d
-		cam_vel = cam_vel.lerp(Vector3.ZERO, minf(1.0, d * 4.0))
-	var c: = _clamp_flat(goal_target)
-	if c != goal_target:
-		goal_target = c
-		cam_vel = Vector3.ZERO
-	var k: = 1.0 if d <= 0.0 else minf(1.0, d * 6.0)
-	yaw = lerp_angle(yaw, goal_yaw, k)
-	pitch = lerp(pitch, goal_pitch, k)
-	dist = lerp(dist, goal_dist, minf(1.0, k * 1.4))
-	target = target.lerp(goal_target, k)
-	cam.position = target + cam_dir() * dist
-	cam.look_at(target, Vector3.UP)
+	if not dragging and snapping and d > 0.0:
+		# mola criticamente amortecida: herda a velocidade do arrasto (inércia)
+		# e para de frente para a barraca, sem quicar
+		# solução exata da mola crítica (estável com qualquer d, mesmo quadro lento)
+		var x: = look - goal_look
+		var e: = exp(- SPRING_W * d)
+		var c1: = look_vel + SPRING_W * x
+		look = goal_look + (x + c1 * d) * e
+		look_vel = (look_vel - SPRING_W * c1 * d) * e
+		if absf(look - goal_look) < 0.02 and absf(look_vel) < 0.5:
+			look = goal_look
+			look_vel = 0.0
+			snapping = false
+	if absf(look) > 3600.0:
+		var w: = wrapf(look, 0.0, 360.0)
+		goal_look += w - look
+		look = w
+	cam.position = EYE
+	cam.rotation = Vector3(deg_to_rad(PITCH_DEG), - deg_to_rad(look), 0.0)
+	var f: = nearest_stall(look)
+	facing = f if f != "" and absf(angle_diff(look, float(stall_a[f]))) < 12.0 else ""
+	_update_facing_ui()
 
 
 func screen_of(p: Vector3) -> Vector2:
@@ -358,7 +422,7 @@ func screen_of(p: Vector3) -> Vector2:
 
 
 func stall_screen(id: String) -> Vector2:
-	return screen_of(stalls[id]["pos"] + Vector3(0, 1.6, 0))
+	return screen_of(stalls[id]["pos"] + Vector3(0, 2.4, 0))
 
 
 func _plane_at(pos: Vector2, h: float) -> Vector3:
@@ -369,46 +433,50 @@ func _plane_at(pos: Vector2, h: float) -> Vector3:
 	return o + dir * ((h - o.y) / dir.y)
 
 
-func ground_at(pos: Vector2) -> Vector3:
-	var p: = _plane_at(pos, target.y)
-	return target if p == Vector3.INF else p
+# Retângulo da barraca na tela (do chão até a placa), ou vazio se atrás da câmera.
+func stall_rect(id: String) -> Rect2:
+	var s: Dictionary = stalls[id]
+	var pos: Vector3 = s["pos"]
+	var front: Vector3 = s["front"]
+	var side: = front.cross(Vector3.UP).normalized()
+	var r: = Rect2()
+	var first: = true
+	for sx: float in [-1.9, 1.9]:
+		for h: float in [0.0, Props.SIGN_Y + 0.45]:
+			for dz: float in [-0.9, 1.6]:
+				var w: Vector3 = pos + side * sx + front * dz + Vector3(0, h, 0)
+				if cam.is_position_behind(w):
+					return Rect2()
+				var sp: = cam.unproject_position(w)
+				if first:
+					r = Rect2(sp, Vector2.ZERO)
+					first = false
+				else:
+					r = r.expand(sp)
+	return r
 
 
-
+# Barraca debaixo do ponto da tela (a mais perto do centro do retângulo).
 func stall_at(pos: Vector2) -> String:
 	var best: = ""
-	var bd: = 2.4
-	for h: float in [1.0, 3.2]:
-		var p: = _plane_at(pos, h)
-		if p == Vector3.INF:
+	var bd: = 1e9
+	for id: String in stalls:
+		var r: = stall_rect(id)
+		if r.size.x <= 0.0 or not r.has_point(pos):
 			continue
-		for id: String in stalls:
-			var sp: Vector3 = stalls[id]["pos"]
-			var dd: = Vector2(p.x - sp.x, p.z - sp.z).length()
-			if dd < bd:
-				bd = dd
-				best = id
+		var dd: = pos.distance_to(r.get_center())
+		if dd < bd:
+			bd = dd
+			best = id
 	return best
 
 
-# Voo até a frente da barraca (a barraca fica à esquerda, o cartão à direita).
-func focus(id: String) -> void :
-	var s: Dictionary = stalls[id]
-	var front: Vector3 = s["front"]
-	goal_yaw = atan2(front.x, front.z)
-	goal_pitch = 0.5
-	goal_dist = 14.5
-	cam_vel = Vector3.ZERO
-	var right: = Vector3(cos(goal_yaw), 0, - sin(goal_yaw))
-	goal_target = s["pos"] + front * 1.2 + Vector3(0, 2.4, 0) + right * 3.4
-
-
-func overview() -> void :
-	goal_pitch = HOME_PITCH
-	goal_dist = HOME_DIST
-	goal_target = HOME_TARGET
-	cam_vel = Vector3.ZERO
-
+# Ângulo que deixa a barraca no meio do espaço livre à esquerda do cartão.
+func card_look(id: String) -> float:
+	var vs: = _view_size()
+	var free_w: = vs.x - 560.0
+	var x: = free_w * 0.5
+	return float(stall_a[id]) - rad_to_deg(atan((x - vs.x * 0.5) / _focal()))
 
 
 func _hit(c: Control, pos: Vector2) -> bool:
@@ -422,117 +490,85 @@ func _hit(c: Control, pos: Vector2) -> bool:
 	return false
 
 
-func _pan(from: Vector2, to: Vector2, d: float) -> void :
-	# o ponto do chão debaixo do dedo acompanha o dedo
-	var delta: = ground_at(from) - ground_at(to)
-	delta.y = 0.0
-	if delta.length() > 6.0:
-		delta = delta.normalized() * 6.0
-	goal_target = _clamp_flat(goal_target + delta)
-	target = _clamp_flat(target + delta)
-	cam_vel = cam_vel.lerp(delta / maxf(d, 0.001), 0.5)
-	if cam_vel.length() > 60.0:
-		cam_vel = cam_vel.normalized() * 60.0
-	_update_cam(0.0)
-
-
-func zoom(factor: float) -> void :
-	goal_dist = clampf(goal_dist * factor, DIST_MIN, DIST_MAX)
-
-
-func turn(dyaw: float, dpitch: float) -> void :
-	goal_yaw = wrapf(goal_yaw + dyaw, - PI, PI)
-	goal_pitch = clampf(goal_pitch + dpitch, PITCH_MIN, PITCH_MAX)
-	yaw = goal_yaw
-	pitch = goal_pitch
-	_update_cam(0.0)
-
-
-func _two() -> Array:
-	var ps: = touches.values()
-	return [ps[0], ps[1]] if ps.size() >= 2 else []
-
-
-func _start_two() -> void :
-	var t2: = _two()
-	if t2.is_empty():
-		return
-	pinch_d = (t2[0] as Vector2).distance_to(t2[1])
-	pinch_a = ((t2[1] as Vector2) - (t2[0] as Vector2)).angle()
-	pinch_c = (t2[0] + t2[1]) * 0.5
-
-
+# Um dedo (ou o mouse, que vira toque) gira a vista; toque curto e parado abre
+# a barraca. Pinça, segundo dedo, roda do mouse e gestos do trackpad: ignorados.
 func _unhandled_input(ev: InputEvent) -> void :
 	if not is_built or mg_node != null or mg_shell != null or Flow.busy:
 		return
 	if ev is InputEventScreenTouch:
 		if ev.pressed:
+			if touch_id != -1:
+				# segundo dedo (pinça/giro de dois dedos): nada de zoom nem de
+				# inclinar; o gesto inteiro é ignorado e a vista só encaixa
+				blocked[ev.index] = true
+				multi = true
+				dragging = false
+				return
 			if _hit(root, ev.position):
 				blocked[ev.index] = true
 				return
-			touches[ev.index] = ev.position
-			if touches.size() == 1:
-				press_pos = ev.position
-				press_ms = Time.get_ticks_msec()
-				moved = false
-				multi = false
-				# tocar enquanto a câmera desliza só segura a câmera (não abre barraca)
-				caught = cam_vel.length() > 3.0
-				cam_vel = Vector3.ZERO
-			else:
-				moved = true
-				multi = true
-				_start_two()
+			touch_id = ev.index
+			press_pos = ev.position
+			last_pos = ev.position
+			press_ms = Time.get_ticks_msec()
+			last_ms = press_ms
+			moved = false
+			multi = false
+			dragging = false
+			# tocar enquanto a vista gira só segura a vista (não abre barraca)
+			caught = absf(look_vel) > CAUGHT_VEL
+			look_vel = 0.0
+			snapping = false
+			press_look = look
 		else:
 			if blocked.has(ev.index):
 				blocked.erase(ev.index)
 				return
-			if not touches.has(ev.index):
+			if ev.index != touch_id:
 				return
-			touches.erase(ev.index)
-			if touches.size() == 1:
-				# sobrou um dedo depois da pinça: não sai deslizando
-				cam_vel = Vector3.ZERO
-			if touches.is_empty():
-				var quick: = Time.get_ticks_msec() - press_ms <= int(TAP_TIME * 1000.0)
-				if not moved and not multi and not caught and quick:
-					tap(ev.position)
-				if multi:
-					cam_vel = Vector3.ZERO
-	elif ev is InputEventScreenDrag and touches.has(ev.index):
-		var prev: Vector2 = touches[ev.index]
-		touches[ev.index] = ev.position
-		if touches.size() == 1:
-			if not moved and ev.position.distance_to(press_pos) > TAP_SLOP:
-				moved = true
-			if moved and not multi:
-				_pan(prev, ev.position, maxf(get_process_delta_time(), 1.0 / 120.0))
-		elif touches.size() == 2:
-			var t2: = _two()
-			var nd: = (t2[0] as Vector2).distance_to(t2[1])
-			var na: float = ((t2[1] as Vector2) - (t2[0] as Vector2)).angle()
-			var nc: Vector2 = (t2[0] + t2[1]) * 0.5
-			if pinch_d > 1.0 and nd > 1.0:
-				goal_dist = clampf(goal_dist * pinch_d / nd, DIST_MIN, DIST_MAX)
-				dist = goal_dist
-			# girar (ângulo entre os dedos) e inclinar (os dois dedos sobem/descem juntos)
-			turn(wrapf(na - pinch_a, - PI, PI), (nc.y - pinch_c.y) * TILT_SPEED)
-			pinch_d = nd
-			pinch_a = na
-			pinch_c = nc
-	elif ev is InputEventMouseButton and ev.button_index == MOUSE_BUTTON_RIGHT:
-		rmb = ev.pressed
-	elif ev is InputEventMouseMotion and rmb:
-		turn(- ev.relative.x * ROT_SPEED, ev.relative.y * TILT_SPEED)
-	elif ev is InputEventMouseButton and ev.pressed:
-		if ev.button_index == MOUSE_BUTTON_WHEEL_UP:
-			zoom(0.9)
-		elif ev.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			zoom(1.1)
-	elif ev is InputEventMagnifyGesture:
-		zoom(1.0 / ev.factor)
-	elif ev is InputEventPanGesture:
-		turn(- ev.delta.x * 0.05, ev.delta.y * 0.03)
+			touch_id = -1
+			var was_drag: = dragging
+			dragging = false
+			var quick: = Time.get_ticks_msec() - press_ms <= int(TAP_TIME * 1000.0)
+			if multi:
+				multi = false
+				look_vel = 0.0
+				if not card.visible:
+					snap_near(look)
+				return
+			if not moved and not caught and quick:
+				tap(ev.position)
+			if card.visible:
+				return
+			if was_drag:
+				# parado há um tempinho antes de soltar: sem inércia (o teste de
+				# quadros evita perder a inércia quando o quadro é muito lento)
+				if Time.get_ticks_msec() - last_ms > 120 and Engine.get_process_frames() - last_frame > 1:
+					look_vel = 0.0
+				var throw: = clampf(look_vel * THROW_T, - THROW_MAX, THROW_MAX)
+				_snap_after_drag(look + throw)
+			elif not snapping:
+				snap_near(look)
+	elif ev is InputEventScreenDrag and ev.index == touch_id:
+		if card.visible or multi:
+			return
+		if not moved and ev.position.distance_to(press_pos) > TAP_SLOP:
+			# passou da folga do toque: vira arrasto, contando desde onde encostou
+			moved = true
+			dragging = true
+			last_pos = press_pos
+		if dragging:
+			var dx: float = ev.position.x - last_pos.x
+			var now: = Time.get_ticks_msec()
+			var dt: = maxf((now - last_ms) / 1000.0, 1.0 / 120.0)
+			last_frame = Engine.get_process_frames()
+			var dl: = - dx * deg_per_px()
+			look += dl
+			goal_look = look
+			look_vel = lerpf(look_vel, dl / dt, 0.6)
+			last_pos = ev.position
+			last_ms = now
+			_update_cam(0.0)
 
 
 func tap(pos: Vector2) -> void :
@@ -540,7 +576,6 @@ func tap(pos: Vector2) -> void :
 	if id != "":
 		open_card(id)
 		return
-
 	for b: Node3D in animals:
 		var p: = _plane_at(pos, 0.6)
 		if p != Vector3.INF and Vector2(p.x - b.position.x, p.z - b.position.z).length() < 1.3:
@@ -550,7 +585,6 @@ func tap(pos: Vector2) -> void :
 			return
 	if card.visible:
 		close_card()
-
 
 
 func _process(d: float) -> void :
@@ -566,6 +600,10 @@ func _process(d: float) -> void :
 	if mg_node != null or mg_shell != null:
 		return
 	_update_cam(d)
+	arrow_t += d
+	for a: Button in arrows:
+		if a.visible:
+			a.queue_redraw()
 	if wheel:
 		wheel.rotation.z += d * 0.25
 		Props.place_gondolas(wheel, gondolas)
@@ -573,7 +611,7 @@ func _process(d: float) -> void :
 		life_t += d
 		Props.animate(life, life_t)
 	if marker.visible:
-		marker.position.y = 6.5 + absf(sin(Time.get_ticks_msec() * 0.005)) * 0.5
+		marker.position.y = 7.8 + absf(sin(Time.get_ticks_msec() * 0.005)) * 0.5
 		marker.rotation.y += d * 2.0
 	ui_t += d
 	if ui_t > 0.5:
@@ -621,15 +659,17 @@ func _build_ui() -> void :
 	energy_lbl.name = "park_energy"
 	energy_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	ep.add_child(energy_lbl)
-	var hint: = Ui.label("Toque numa barraca para ver o jogo  ·  arraste para passear  ·  dois dedos giram  ·  pinça aproxima", 17, Color(1, 1, 1), 800)
+	var hint: = Ui.label("Arraste para o lado para girar  ·  toque numa barraca para ver o jogo", 17, Color(1, 1, 1), 800)
 	hint.name = "park_hint"
 	hint.add_theme_color_override("font_outline_color", Ui.INK)
 	hint.add_theme_constant_override("outline_size", 7)
 	hint.anchor_top = 1.0;hint.anchor_bottom = 1.0;hint.anchor_right = 1.0
-	hint.offset_top = -44;hint.offset_bottom = -12
+	hint.offset_top = -40;hint.offset_bottom = -10
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(hint)
 	hint_lbl = hint
+	_build_spin_ui()
 	_build_card()
 	_build_result()
 	toast_lbl = Ui.label("", 24, Color(1, 1, 1), 800)
@@ -648,6 +688,98 @@ func _build_ui() -> void :
 	_refresh()
 
 
+# Setinhas nas bordas (mostram que dá para girar; tocar gira uma barraca) e o
+# nome da barraca em frente (tocar abre a prévia).
+var arrows: Array = []
+var facing_btn: Button
+var facing_shown: = "~"
+var arrow_t: = 0.0
+
+
+func _build_spin_ui() -> void:
+	for dir: int in [-1, 1]:
+		var b: = Button.new()
+		b.name = "btn_park_arrow_" + ("l" if dir < 0 else "r")
+		b.flat = true
+		b.focus_mode = Control.FOCUS_NONE
+		b.custom_minimum_size = Vector2(84, 132)
+		b.size = Vector2(84, 132)
+		for st_name: String in ["normal", "hover", "pressed", "focus", "disabled"]:
+			b.add_theme_stylebox_override(st_name, StyleBoxEmpty.new())
+		b.anchor_top = 0.5;b.anchor_bottom = 0.5
+		if dir < 0:
+			b.anchor_left = 0.0;b.anchor_right = 0.0
+			b.offset_left = 6;b.offset_right = 90
+		else:
+			b.anchor_left = 1.0;b.anchor_right = 1.0
+			b.offset_left = -90;b.offset_right = -6
+		b.offset_top = -66;b.offset_bottom = 66
+		b.draw.connect(_draw_arrow.bind(b, dir))
+		b.pressed.connect(step.bind(dir))
+		root.add_child(b)
+		arrows.append(b)
+	facing_btn = Ui.button("", Ui.WOOD, 26)
+	facing_btn.name = "btn_park_facing"
+	facing_btn.focus_mode = Control.FOCUS_NONE
+	facing_btn.anchor_left = 0.5;facing_btn.anchor_right = 0.5;facing_btn.anchor_top = 1.0;facing_btn.anchor_bottom = 1.0
+	facing_btn.offset_left = -170;facing_btn.offset_right = 170;facing_btn.offset_top = -108;facing_btn.offset_bottom = -48
+	facing_btn.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	facing_btn.pressed.connect(func() -> void:
+		if facing != "":
+			open_card(facing))
+	root.add_child(facing_btn)
+
+
+func _draw_arrow(b: Button, dir: int) -> void:
+	var c: = b.size * 0.5
+	var wob: = sin(arrow_t * 4.0) * 5.0 * dir
+	b.draw_circle(c + Vector2(wob, 0), 36.0, Color(0.08, 0.05, 0.06, 0.38))
+	for k in 2:
+		var x0: = c.x + wob + dir * (k * 16.0 - 12.0)
+		var pts: = PackedVector2Array([Vector2(x0 - dir * 9.0, c.y - 20.0), Vector2(x0 + dir * 9.0, c.y), Vector2(x0 - dir * 9.0, c.y + 20.0)])
+		b.draw_polyline(pts, Ui.INK, 12.0, true)
+		b.draw_polyline(pts, Color(1, 0.97, 0.88, 1.0 - k * 0.35), 7.0, true)
+
+
+func _update_facing_ui() -> void:
+	if facing_btn == null:
+		return
+	var show_spin: = not card.visible
+	for a: Button in arrows:
+		a.visible = show_spin
+	var want: = facing if show_spin else ""
+	facing_btn.visible = want != ""
+	if want == facing_shown:
+		return
+	facing_shown = want
+	if want == "":
+		return
+	facing_btn.text = "%s  ▸" % MGR.info(want)["name"]
+	var acc: Color = ACCENT.get(want, Ui.WOOD)
+	for st_name: String in ["normal", "hover", "pressed", "focus"]:
+		var sb: = Ui.sbox(acc if st_name != "pressed" else acc.darkened(0.15), acc.darkened(0.55), 22, 4)
+		sb.content_margin_left = 22;sb.content_margin_right = 22
+		facing_btn.add_theme_stylebox_override(st_name, sb)
+	facing_btn.pivot_offset = facing_btn.size * 0.5
+	facing_btn.scale = Vector2(0.85, 0.85)
+	create_tween().tween_property(facing_btn, "scale", Vector2.ONE, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+# Nível do jogador naquele jogo (Fase 6: meta.plv; 1 enquanto não existir).
+func player_level(id: String) -> int:
+	var p: Variant = st.mg_progress.get(id)
+	if p is Dictionary:
+		var m: Variant = (p as Dictionary).get("meta")
+		if m is Dictionary:
+			return maxi(1, int((m as Dictionary).get("plv", 1)))
+	return 1
+
+
+var card_level: Label
+
+
+# Cartão de PRÉVIA: jogo rodando ao vivo, nome, gênero, nível do jogador e um
+# JOGAR grande que abre o MENU do jogo (balcão), não a partida.
 func _build_card() -> void :
 	card = PanelContainer.new()
 	card.name = "park_card"
@@ -658,20 +790,44 @@ func _build_card() -> void :
 	card.mouse_filter = Control.MOUSE_FILTER_STOP
 	card.anchor_left = 1.0;card.anchor_right = 1.0;card.anchor_bottom = 1.0
 	card.offset_left = -544;card.offset_right = -14;card.offset_top = 78;card.offset_bottom = -14
+	card.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	root.add_child(card)
 	var v: = VBoxContainer.new()
-	v.add_theme_constant_override("separation", 6)
+	v.add_theme_constant_override("separation", 8)
 	card.add_child(v)
 	var head: = HBoxContainer.new()
 	head.add_theme_constant_override("separation", 10)
 	v.add_child(head)
-	card_name = Ui.label("", 30, Ui.INK, 800)
+	var names: = VBoxContainer.new()
+	names.add_theme_constant_override("separation", -4)
+	names.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(names)
+	card_name = Ui.label("", 27, Ui.INK, 800)
 	card_name.name = "park_card_name"
-	head.add_child(card_name)
-	card_genre = Ui.label("", 16, Ui.WOOD.darkened(0.3), 800)
-	card_genre.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	card_genre.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	head.add_child(card_genre)
+	# nome comprido não empurra o cartão para fora da tela
+	card_name.clip_text = true
+	card_name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	names.add_child(card_name)
+	card_genre = Ui.label("", 17, Ui.WOOD.darkened(0.3), 800)
+	card_genre.name = "park_card_genre"
+	names.add_child(card_genre)
+	var lv: = PanelContainer.new()
+	lv.name = "park_card_level_box"
+	var ls: = Ui.sbox(Ui.GOLD, Ui.GOLD.darkened(0.5), 18, 3)
+	ls.content_margin_left = 14;ls.content_margin_right = 14;ls.content_margin_top = 4;ls.content_margin_bottom = 6
+	lv.add_theme_stylebox_override("panel", ls)
+	lv.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	lv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	head.add_child(lv)
+	card_level = Ui.label("", 22, Ui.INK, 800)
+	card_level.name = "park_card_level"
+	lv.add_child(card_level)
+	var x: = Ui.button("✕", Ui.RED, 24)
+	x.name = "btn_park_close"
+	x.custom_minimum_size = Vector2(52, 52)
+	x.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	x.pressed.connect(close_card)
+	head.add_child(x)
 	var frame: = PanelContainer.new()
 	frame.name = "park_preview_frame"
 	var fs: = Ui.sbox(Ui.INK, Ui.INK, 16, 4)
@@ -690,11 +846,11 @@ func _build_card() -> void :
 	tex.texture = preview_vp.get_texture()
 	tex.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	tex.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	tex.custom_minimum_size = Vector2(488, 260)
+	tex.custom_minimum_size = Vector2(488, 274)
 	tex.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	frame.add_child(tex)
-	var tag: = Ui.label("PRÉVIA AO VIVO", 15, Color(1, 1, 1), 800)
-	tag.add_theme_color_override("font_outline_color", Ui.INK)
+	var tag: = Ui.label("AO VIVO", 15, Color(1, 1, 1), 800)
+	tag.add_theme_color_override("font_outline_color", Ui.RED.darkened(0.3))
 	tag.add_theme_constant_override("outline_size", 6)
 	tag.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	tag.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
@@ -706,63 +862,23 @@ func _build_card() -> void :
 	card_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	card_desc.custom_minimum_size = Vector2(490, 0)
 	v.add_child(card_desc)
-	card_info = Ui.label("", 15, Ui.INK.lightened(0.3), 800)
-	card_info.name = "park_card_info"
-	card_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	card_info.custom_minimum_size = Vector2(490, 0)
-	v.add_child(card_info)
 	var prow: = HBoxContainer.new()
 	prow.add_theme_constant_override("separation", 8)
 	v.add_child(prow)
-	card_stars = _pill(prow, "park_card_stars", Color(1.0, 0.86, 0.3))
-	card_tickets = _pill(prow, "park_card_tickets", Color(0.75, 0.88, 1.0))
 	card_best = _pill(prow, "park_card_best", Color(0.85, 0.95, 0.78))
 	var sp: = Control.new()
 	sp.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	v.add_child(sp)
-	var btns: = HBoxContainer.new()
-	btns.add_theme_constant_override("separation", 10)
-	v.add_child(btns)
-	play_btn = Ui.button("Jogar", Ui.GREEN, 28)
+	play_btn = Ui.button("JOGAR", Ui.GREEN, 36)
 	play_btn.name = "btn_park_play"
-	play_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	play_btn.custom_minimum_size = Vector2(0, 62)
-	play_btn.pressed.connect( func() -> void : _open_view(sel, "play"))
-	btns.add_child(play_btn)
-	var dsf: = Ui.button("Desafio do dia", Ui.RED.lightened(0.05), 20)
-	dsf.name = "btn_park_desafio"
-	dsf.custom_minimum_size = Vector2(176, 62)
-	dsf.pressed.connect( func() -> void : _open_view(sel, "desafio"))
-	btns.add_child(dsf)
-	# segunda fileira: Loja, Coleção, Missões e Fechar
-	var row2: = HBoxContainer.new()
-	row2.add_theme_constant_override("separation", 8)
-	v.add_child(row2)
-	shop_btn = Ui.button("Loja", Ui.GOLD.darkened(0.1), 20)
-	shop_btn.name = "btn_park_shop"
-	shop_btn.pressed.connect( func() -> void : _open_view(sel, "shop"))
-	for spec: Array in [[shop_btn, ""], [null, "colecao"], [null, "missoes"]]:
-		var bt: Button = spec[0]
-		if bt == null:
-			var view: String = spec[1]
-			bt = Ui.button("Coleção" if view == "colecao" else "Missões", Ui.BLUE if view == "colecao" else Color(0.55, 0.4, 0.8), 20)
-			bt.name = "btn_park_" + view
-			bt.pressed.connect( func() -> void : _open_view(sel, view))
-		bt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		bt.custom_minimum_size = Vector2(0, 52)
-		row2.add_child(bt)
-	var x: = Ui.button("Fechar", Ui.RED, 20)
-	x.name = "btn_park_close"
-	x.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	x.custom_minimum_size = Vector2(0, 52)
-	x.pressed.connect(close_card)
-	row2.add_child(x)
+	play_btn.custom_minimum_size = Vector2(0, 80)
+	play_btn.pressed.connect( func() -> void : _open_view(sel, "balcao"))
+	v.add_child(play_btn)
 
 
-# Abre uma tela do jogo da barraca pela moldura: park.play(id, view), com view =
-# "play" | "shop" | "colecao" | "missoes" | "desafio". Enquanto a moldura antiga
-# (play(id, shop := false)) estiver neste branch, traduz para o booleano.
+# Abre uma tela do jogo da barraca pela moldura: park.play(id, view). O JOGAR da
+# prévia usa "balcao" (o menu do jogo); a partida só começa no JOGAR do menu.
 func _open_view(id: String, view: String) -> bool:
 	if id == "":
 		return false
@@ -812,35 +928,21 @@ func _refresh() -> void :
 	energy_lbl.text = "Energia %d/%d" % [st.mg_energy, emax] + ("" if st.mg_energy >= emax else "  ·  +1 em %s" % Ui.fmt_time(st.mg_energy_left()))
 	if sel == "" or not card.visible:
 		return
-	var inf: Dictionary = MGR.info(sel)
-	var cost: Dictionary = inf.get("cost", {})
-	var parts: Array = []
-	if cost.has("energia"):
-		parts.append("Custa %d de energia" % cost["energia"])
-	parts.append("Rende %s" % inf.get("hint", "prêmios"))
-	card_info.text = "  ·  ".join(parts)
-	var p: = Run.progress(st, sel)
-	card_stars.text = "Estrelas: %d" % Run.stars(p)
-	card_tickets.text = "%s: %d" % [str(inf.get("ticket", "Tíquetes")), Run.tickets(p)]
+	card_level.text = "Nível %d" % player_level(sel)
 	var s: Dictionary = st.mg_stats.get(sel, {})
 	card_best.text = ("Recorde: %d" % int(s.get("best", 0))) if int(s.get("plays", 0)) > 0 else "Nunca jogado"
-	var err: String = st.mg_can(inf, true)
-	play_btn.text = "Jogar" if err == "" else ("Sem energia" if err == "sem_energia" else "Faltam recursos")
-	play_btn.disabled = err != ""
-
 
 
 func open_card(id: String) -> void :
 	if not stalls.has(id):
 		return
 	var again: = card.visible and sel == id
-	if not card.visible:
-		# lembra de onde o jogador saiu para devolver a câmera ao fechar
-		cam_back = cam_state()
 	sel = id
-	focus(id)
+	# vira a vista para a barraca, deixando-a no espaço livre à esquerda do cartão
+	dragging = false
+	spin_to(card_look(id))
 	marker.visible = true
-	marker.position = stalls[id]["pos"] + Vector3(0, 6.5, 0)
+	marker.position = stalls[id]["pos"] + Vector3(0, 7.8, 0)
 	var inf: Dictionary = MGR.info(id)
 	card_name.text = inf["name"]
 	card_genre.text = inf["genre"]
@@ -852,6 +954,7 @@ func open_card(id: String) -> void :
 	card.add_theme_stylebox_override("panel", cs)
 	card.visible = true
 	hint_lbl.visible = false
+	_update_facing_ui()
 	_refresh()
 	if again:
 		return
@@ -864,8 +967,10 @@ func open_card(id: String) -> void :
 	tw.tween_property(card, "modulate:a", 1.0, 0.15)
 
 
+# Fecha a prévia e volta ao giro, de frente para a barraca que estava aberta.
 func close_card() -> void :
 	gen += 1
+	var was: = sel
 	card.visible = false
 	hint_lbl.visible = true
 	marker.visible = false
@@ -873,11 +978,9 @@ func close_card() -> void :
 	preview_mg = null
 	preview_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	sel = ""
-	if cam_back.is_empty():
-		overview()
-	else:
-		set_cam_goal(cam_back)
-		cam_back = {}
+	if was != "":
+		spin_to(float(stall_a[was]))
+	_update_facing_ui()
 
 
 func _start_preview(id: String) -> void :

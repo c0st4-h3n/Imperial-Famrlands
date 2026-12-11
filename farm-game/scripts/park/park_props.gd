@@ -50,6 +50,7 @@ const SLOTS: = [225.0, 255.0, 285.0, 315.0, 345.0, 15.0, 45.0, 75.0, 105.0, 135.
 const CART_A: = 195.0
 const RING_LAMPS: = [30.0, 60.0, 90.0, 120.0, 150.0, 210.0, 240.0, 270.0, 300.0, 330.0]
 const PATH_W: = 3.2
+const SIGN_Y: = 6.5          # centro da placa com o nome da barraca
 
 
 static func at(a_deg: float, r: float, y: = 0.0) -> Vector3:
@@ -127,9 +128,6 @@ static func ground(casters: Node3D, flat: Node3D) -> void :
 		if absf(p.x) < 9.5 and p.z < -15.0 and p.z > -37.0:
 			continue
 		add_tree.call(p, r.randf_range(1.2, 2.1))
-	# arvorezinhas nos gramados internos
-	for k in 4:
-		add_tree.call(at(45.0 + 90.0 * k, 7.6), 0.85)
 	# moitas encostadas na cerca, por fora
 	for i in 70:
 		var a: = r.randf_range(0.0, 360.0)
@@ -226,9 +224,10 @@ static func _gardens(flat: Node3D) -> void:
 				L.part(flat, L.sph(0.11, 8), leaf, fp - Vector3(0, 0.08, 0), Vector3.ZERO, Vector3(1.3, 0.6, 1.3))
 				L.part(flat, L.sph(0.12, 8), L.mat(petals[(i + k) % petals.size()], {"rim": 0.4}), fp + Vector3(0, 0.05, 0))
 		# banco virado para o caminho de pedra
-		var bp: = at(base, LAWN_R - 0.9)
+		# (fora do eixo das barracas, para não tapar a vista da câmera do chafariz)
+		var bp: = at(base + 15.0, LAWN_R - 0.9)
 		var bench: = L.pivot(flat, bp)
-		bench.rotation.y = - deg_to_rad(base) + PI
+		bench.rotation.y = - deg_to_rad(base + 15.0) + PI
 		L.part(bench, L.rbox(Vector3(1.8, 0.1, 0.5), 0.04), planks(), Vector3(0, 0.5, 0))
 		L.part(bench, L.rbox(Vector3(1.8, 0.45, 0.08), 0.04), planks(), Vector3(0, 0.85, -0.24), Vector3(-10, 0, 0))
 		for sx in [-0.75, 0.75]:
@@ -259,10 +258,12 @@ static func stall(casters: Node3D, flat: Node3D, id: String, c: Color, title: St
 		var x: = -1.6 + i * (3.2 / 7.0)
 		L.part(s, L.sph(0.22, 10), L.mat(c if i % 2 == 0 else WHITE), Vector3(x, 2.66, 1.58), Vector3.ZERO, Vector3(1, 0.8, 0.5))
 
-	L.part(s, L.rbox(Vector3(2.6, 0.72, 0.14), 0.07), L.mat(CREAM), Vector3(0, 5.35, -0.55))
-	L.part(s, L.rbox(Vector3(2.76, 0.86, 0.1), 0.07), L.mat(c), Vector3(0, 5.35, -0.63))
+	# placa alta: a câmera do chafariz (Fase 6) vê a barraca de frente, quase na
+	# altura do balcão, e a placa precisa ficar acima dos mascotes
+	L.part(s, L.rbox(Vector3(2.6, 0.72, 0.14), 0.07), L.mat(CREAM), Vector3(0, SIGN_Y, -0.55))
+	L.part(s, L.rbox(Vector3(2.76, 0.86, 0.1), 0.07), L.mat(c), Vector3(0, SIGN_Y, -0.63))
 	for sx in [-1.0, 1.0]:
-		L.part(s, L.cyl(0.05, 0.05, 2.0, 6), L.mat(WHITE), Vector3(sx * 1.0, 4.2, -0.68))
+		L.part(s, L.cyl(0.05, 0.05, SIGN_Y - 3.2, 6), L.mat(WHITE), Vector3(sx * 1.0, (SIGN_Y + 3.2) * 0.5, -0.68))
 	var lbl: = Label3D.new()
 	lbl.text = title
 	lbl.font = L.font(800)
@@ -272,7 +273,7 @@ static func stall(casters: Node3D, flat: Node3D, id: String, c: Color, title: St
 	lbl.outline_size = 0
 	lbl.width = 440
 	lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
-	lbl.position = Vector3(0, 5.35, -0.47)
+	lbl.position = Vector3(0, SIGN_Y, -0.47)
 	lbl.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	var fs: = 64
 	while fs > 30 and L.font(800).get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x * 0.0055 > 2.4:
@@ -317,7 +318,7 @@ static func mascot(m: Node3D, id: String, c: Color) -> void :
 			L.part(m, L.sph(0.32, 12), L.mat(Color(1.0, 0.55, 0.15), {"p": L.P_RIBS, "c2": Color(0.9, 0.4, 0.1), "s": 3.0}), Vector3(0.9, 1.4, 1.0))
 		"sobrevivente":
 
-			var sc: = L.pivot(m, Vector3(0, 3.7, 0.2))
+			var sc: = L.pivot(m, Vector3(0, 3.4, 0.2))
 			L.part(sc, L.cyl(0.07, 0.07, 2.0, 6), planks(DARK), Vector3(0, 0.8, 0))
 			L.part(sc, L.cyl(0.06, 0.06, 1.8, 6), planks(DARK), Vector3(0, 1.2, 0), Vector3(0, 0, 90))
 			L.part(sc, L.rbox(Vector3(0.9, 0.8, 0.4), 0.15), L.mat(Color(0.35, 0.55, 0.85), {"p": L.P_STRIPES, "c2": Color(0.85, 0.3, 0.25), "s": 4.0}), Vector3(0, 1.15, 0))
@@ -433,29 +434,28 @@ static func _lamp(casters: Node3D, flat: Node3D, p: Vector3) -> Vector3:
 static func plaza(casters: Node3D, flat: Node3D, stalls: Dictionary) -> void :
 	follow_mascots(flat)
 	_fountain(casters, flat)
-	# mastro listrado saindo do chafariz (as bandeirolas partem do topo dele)
-	L.part(casters, L.cyl(0.15, 0.2, 4.4, 12), L.mat(WHITE, {"p": L.P_STRIPES, "c2": RED, "s": 1.6}), Vector3(0, 5.0, 0))
-	L.part(casters, L.sph(0.45, 14), L.mat(GOLD, {"gloss": 0.8}), Vector3(0, 7.35, 0))
-
-	var tops: Array = []
-	var n: = 8
-	for i in n:
-		tops.append(_lamp(casters, flat, at(22.5 + 45.0 * i, PLAZA_R + 0.55)))
+	# Fase 6: a câmera mora em cima do chafariz, então o mastro, os postes da
+	# praça e os varais que saíam dele ficariam colados na lente: saíram.
 	var ring: = {}
 	for a: float in RING_LAMPS:
 		ring[a] = _lamp(casters, flat, at(a, RING_R1 + 0.3))
 
 	var flags: = {}
-	for i in n:
-		_string(flat, Vector3(0, 6.9, 0), tops[i], 0.6, flags, i)
-		_string(flat, tops[i], tops[(i + 1) % n], 0.45, flags, i + 3)
-	# varal de bandeirinhas de poste em poste na frente das barracas (um pouco mais alto)
-	for i in RING_LAMPS.size() - 1:
-		var a1: float = RING_LAMPS[i]
-		var a2: float = RING_LAMPS[i + 1]
-		if a2 - a1 > 31.0:
+	# varal de bandeirinhas de placa em placa, por cima do vão entre barracas
+	# vizinhas (na altura dos olhos, na frente delas, cortaria a vista da câmera)
+	var ids: = stalls.keys()
+	for i in ids.size():
+		var sa: Node3D = stalls[ids[i]]["node"]
+		var sb: Node3D = stalls[ids[(i + 1) % ids.size()]]["node"]
+		if sa.position.distance_to(sb.position) > STALL_R * 0.6:
 			continue
-		_string(flat, ring[a1] + Vector3(0, 0.25, 0), ring[a2] + Vector3(0, 0.25, 0), 0.55, flags, i)
+		var pa: = sa.transform * Vector3(1.38, SIGN_Y + 0.38, -0.6)
+		var pb: = sb.transform * Vector3(-1.38, SIGN_Y + 0.38, -0.6)
+		# o lado "direito" de uma é o mais perto da outra
+		if (sa.transform * Vector3(-1.38, 0, 0)).distance_to(sb.position) < (sa.transform * Vector3(1.38, 0, 0)).distance_to(sb.position):
+			pa = sa.transform * Vector3(-1.38, SIGN_Y + 0.38, -0.6)
+			pb = sb.transform * Vector3(1.38, SIGN_Y + 0.38, -0.6)
+		_string(flat, pa, pb, 0.9, flags, i)
 	var tri: = L.prism([Vector2(-0.2, 0.0), Vector2(0.2, 0.0), Vector2(0.0, -0.42)], 0.03)
 	for k: int in flags:
 		var mm: = L.multimesh(flat.get_parent(), tri, L.mat(FLAGS[k], {"flag": 0.12, "foff": 0.25, "rim": 0.4}), flags[k])
@@ -559,8 +559,11 @@ static func life(parent: Node3D, stalls: Dictionary) -> Dictionary:
 	for k: int in per_c:
 		mms["balao_%d" % k] = _mm(parent, "baloes_%d" % k, unit, L.mat(FLAGS[k], {"gloss": 0.6}), per_c[k])
 	mms["fio"] = _mm(parent, "baloes_fios", L.cyl(1.0, 1.0, 1.0, 4), L.mat(WHITE), bl.size())
-	# gotas do chafariz: duas quedas (bacia de cima -> do meio -> tanque)
+	# gotas do chafariz: duas quedas (bacia de cima -> do meio -> tanque). A câmera
+	# mora em cima do chafariz (Fase 6) e as gotas ficariam coladas na lente:
+	# continuam existindo, mas escondidas.
 	mms["gota"] = _mm(parent, "chafariz_gotas", L.sph(1.0, 6), L.mat(Color(0.7, 0.9, 1.0), {"emit": 0.5, "rim": 0.6}), 36)
+	(parent.get_node("chafariz_gotas") as Node3D).visible = false
 	# mascotes na porta
 	var gl: Array = g["greeters"]
 	var i: = 0

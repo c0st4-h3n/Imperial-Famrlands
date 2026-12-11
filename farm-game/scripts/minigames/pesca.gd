@@ -1,513 +1,110 @@
 extends "res://scripts/minigames/base.gd"
 
+# ============================================================================
+# PESCARIA (Fase 6) — partida sorteada
+# ============================================================================
+# A semente (ctx.run.seed) sorteia uma ROTA de pontos de pesca (águas de
+# sempre e de bônus), com clima, eventos (cardume, tempestade), um chefe no
+# meio e o CHEFE FINAL. Vitória = pescar o chefe final. Cada peixe que escapa
+# gasta uma linha do carretel; sem linha, a partida acaba.
+#   regras e dados ........ pesca_dados.gd (PD)  — puro, testável
+#   pescadores e loja ..... pesca_arte.gd (ART) — desenho dos 7 heróis e itens
+#   este arquivo .......... fases da partida, toque, desenho do lago
+# ============================================================================
 
+const PD = preload("res://scripts/minigames/pesca_dados.gd")
+const ART = preload("res://scripts/minigames/pesca_arte.gd")
 
-
-
-
-
-
-
-
-
-
-const INFO: = {"name": "Pescaria", "genre": "pesca de timing", "level": 1, "island": "", 
-	"desc": "Lance a linha, fisgue na hora certa e segure a faixa verde em cima do peixe.", 
+const INFO: = {"name": "Pescaria", "genre": "pesca de timing", "level": 1, "island": "",
+	"desc": "Viaje por lagos, rios, mares e águas mágicas, fisgue na hora certa e pesque o chefe no fim.",
 	"cost": {"energia": 1}, "hint": "peixes e moedas"}
 
+const RUN_MODE: = true
+
+# tema do menu (uma "fase" só: a partida sorteada)
 const WORLDS: = [
-	{"name": "Lago da Fazenda", "from": 1, "to": 10, "stars_needed": 0, "bg": Color(0.2, 0.4, 0.2), "accent": Color(0.45, 0.85, 0.35)}, 
-	{"name": "Rio Corredeira", "from": 11, "to": 20, "stars_needed": 15, "bg": Color(0.14, 0.32, 0.3), "accent": Color(0.35, 0.82, 0.75)}, 
-	{"name": "Mar Aberto", "from": 21, "to": 30, "stars_needed": 35, "bg": Color(0.1, 0.2, 0.42), "accent": Color(0.4, 0.68, 1.0)}, 
-	{"name": "Lagoa do Palácio", "from": 31, "to": 40, "stars_needed": 60, "bg": Color(0.32, 0.16, 0.36), "accent": Color(0.98, 0.74, 0.2)}, 
+	{"name": "Pescaria", "from": 1, "to": 1, "stars_needed": 0, "bg": Color(0.2, 0.4, 0.2), "accent": Color(0.45, 0.85, 0.35)},
 ]
+# itens antigos da loja (continuam valendo; os novos são GEAR)
 const SHOP: = [
-	{"id": "vara_reforcada", "name": "Vara Reforçada", "kind": "mecanica", "price": 14, 
-		"desc": "Vara de bambu com fita isolante: a faixa verde fica 25% maior em toda briga."}, 
-	{"id": "boia_sino", "name": "Boia com Sininho", "kind": "mecanica", "price": 10, 
-		"desc": "Plim! Avisa um instante antes da mordida e dá mais tempo para fisgar."}, 
-	{"id": "minhocao", "name": "Minhocão Premium", "kind": "boost", "price": 4, "n": 2, 
-		"desc": "Isca para uma fase: peixes raros e lendários aparecem bem mais. Toque nela antes de lançar."}, 
-	{"id": "linha_aco", "name": "Linha de Aço", "kind": "boost", "price": 5, "n": 2, 
-		"desc": "Para uma fase: o primeiro peixe que escapar não gasta o lance."}, 
-	{"id": "boia_patinho", "name": "Boia de Patinho", "kind": "skin", "price": 12, "slot": "skin", 
-		"desc": "Troca a boia por um patinho de borracha. Os peixes acham ridículo (e mordem igual)."}, 
+	{"id": "vara_reforcada", "name": "Vara Reforçada", "kind": "mecanica", "price": 14,
+		"desc": "Vara de bambu com fita isolante: a faixa verde fica 25% maior em toda briga."},
+	{"id": "boia_sino", "name": "Boia com Sininho", "kind": "mecanica", "price": 10,
+		"desc": "Plim! Avisa um instante antes da mordida e dá mais tempo para fisgar."},
+	{"id": "minhocao", "name": "Minhocão Premium", "kind": "boost", "price": 4, "n": 2,
+		"desc": "Isca para um ponto de pesca: peixes raros e lendários aparecem bem mais. Toque nela antes de lançar."},
+	{"id": "linha_aco", "name": "Linha de Aço", "kind": "boost", "price": 5, "n": 2,
+		"desc": "Para uma partida: o primeiro peixe que escapar não gasta linha."},
+	{"id": "boia_patinho", "name": "Boia de Patinho", "kind": "skin", "price": 12, "slot": "skin",
+		"desc": "Troca a boia por um patinho de borracha. Os peixes acham ridículo (e mordem igual)."},
 ]
 
-const DT: = 1.0 / 30.0
-
-
-
-
-const RARITY: = {
-	"comum": {"name": "Comum", "weight": 70, "zone": 0.3, "speed": 1.0, "gain": 0.24, "loss": 0.16, "bite": 1.0, 
-		"peixe": 1, "moedas": 0, "points": 10, "color": Color(0.36, 0.72, 0.28)}, 
-	"rara": {"name": "Rara", "weight": 24, "zone": 0.25, "speed": 1.4, "gain": 0.2, "loss": 0.19, "bite": 0.8, 
-		"peixe": 0, "moedas": 30, "points": 30, "color": Color(0.22, 0.52, 0.92)}, 
-	"lendaria": {"name": "Lendária", "weight": 6, "zone": 0.2, "speed": 1.75, "gain": 0.17, "loss": 0.22, "bite": 0.65, 
-		"peixe": 0, "moedas": 100, "points": 100, "color": Color(0.95, 0.62, 0.08)}, 
-	"chefe": {"name": "Chefe", "weight": 0, "zone": 0.24, "speed": 1.3, "gain": 0.12, "loss": 0.14, "bite": 1.2, 
-		"peixe": 3, "moedas": 120, "points": 400, "color": Color(0.85, 0.2, 0.3)}, 
-}
-const RARITY_ORDER: = ["comum", "rara", "lendaria"]
-
-
-
-
-const MOVES: = {
-	"preguica": {"every": [1.2, 2.4], "jump": 0.35, "agil": 2.2, "far": false}, 
-	"zigue": {"every": [0.5, 0.9], "jump": 0.45, "agil": 4.0, "far": false}, 
-	"pulinho": {"every": [0.3, 0.6], "jump": 0.2, "agil": 8.0, "far": false}, 
-	"mergulho": {"every": [1.4, 2.4], "jump": 0.8, "agil": 9.0, "far": true}, 
-	"doida": {"every": [0.35, 0.7], "jump": 0.55, "agil": 6.5, "far": false}, 
-	"rabugento": {"every": [1.5, 2.2], "jump": 0.8, "agil": 7.0, "far": true}, 
-	"relampago": {"every": [0.3, 0.55], "jump": 0.42, "agil": 9.0, "far": false}, 
-	"onda": {"every": [9.0, 9.0], "jump": 0.0, "agil": 4.0, "far": false}, 
-	"imperador": {"every": [0.5, 0.9], "jump": 0.45, "agil": 5.0, "far": false}, 
-}
-const FISH_V: = 0.45
-const WORLD_SPEED: = 0.06
-
-
-const FISH: = [
-	[
-		{"id": "lambari", "name": "Lambari Preguiçoso", "rarity": "comum", "move": "preguica", "color": Color(0.85, 0.88, 0.9), "color2": Color(0.98, 0.78, 0.3), "size": 0.8, "kg": [0.05, 0.25]}, 
-		{"id": "tilapia", "name": "Tilápia Fofoqueira", "rarity": "comum", "move": "zigue", "color": Color(0.62, 0.66, 0.78), "color2": Color(0.95, 0.55, 0.6), "size": 0.95, "kg": [0.3, 1.6]}, 
-		{"id": "piaba", "name": "Piaba Ansiosa", "rarity": "comum", "move": "pulinho", "color": Color(0.98, 0.7, 0.3), "color2": Color(0.95, 0.4, 0.2), "size": 0.7, "kg": [0.02, 0.12]}, 
-		{"id": "bagre", "name": "Bagre Bigodudo", "rarity": "rara", "move": "mergulho", "color": Color(0.62, 0.48, 0.34), "color2": Color(0.42, 0.3, 0.22), "size": 1.1, "deco": "bigode", "kg": [1.0, 4.0]}, 
-		{"id": "traira", "name": "Traíra Mal-Humorada", "rarity": "rara", "move": "zigue", "color": Color(0.5, 0.55, 0.3), "color2": Color(0.32, 0.36, 0.18), "size": 1.0, "deco": "bravo", "kg": [0.8, 3.0]}, 
-		{"id": "pacu", "name": "Pacu Sorridente", "rarity": "lendaria", "move": "doida", "color": Color(0.55, 0.6, 0.66), "color2": Color(0.95, 0.45, 0.3), "size": 1.15, "deco": "dente", "kg": [3.0, 9.0]}, 
-		{"id": "bagre_rabugento", "name": "Bagre Rabugento", "rarity": "chefe", "move": "rabugento", "color": Color(0.5, 0.4, 0.3), "color2": Color(0.32, 0.22, 0.16), "size": 1.45, "deco": "rabugento", "kg": [14.0, 22.0], "df": {"zone": 0.22, "speed": 1.4, "loss": 0.19}}, 
-	], 
-	[
-		{"id": "piau", "name": "Piau Pirueta", "rarity": "comum", "move": "zigue", "color": Color(0.78, 0.8, 0.7), "color2": Color(0.3, 0.3, 0.35), "size": 0.85, "kg": [0.2, 1.2]}, 
-		{"id": "mandi", "name": "Mandi Bigodinho", "rarity": "comum", "move": "pulinho", "color": Color(0.9, 0.8, 0.45), "color2": Color(0.45, 0.38, 0.25), "size": 0.75, "deco": "bigode", "kg": [0.1, 0.5]}, 
-		{"id": "curimba", "name": "Curimbatá Sonolento", "rarity": "comum", "move": "preguica", "color": Color(0.7, 0.72, 0.78), "color2": Color(0.92, 0.55, 0.35), "size": 0.95, "kg": [0.5, 2.5]}, 
-		{"id": "dourado", "name": "Dourado Exibido", "rarity": "rara", "move": "mergulho", "color": Color(1.0, 0.78, 0.2), "color2": Color(0.95, 0.5, 0.15), "size": 1.1, "kg": [2.0, 8.0]}, 
-		{"id": "pintado", "name": "Pintado Pintor", "rarity": "rara", "move": "zigue", "color": Color(0.72, 0.74, 0.8), "color2": Color(0.22, 0.24, 0.3), "size": 1.1, "deco": "pintas", "kg": [3.0, 10.0]}, 
-		{"id": "piraiba", "name": "Piraíba Saltitante", "rarity": "lendaria", "move": "doida", "color": Color(0.5, 0.56, 0.62), "color2": Color(0.92, 0.92, 0.85), "size": 1.25, "deco": "bigode", "kg": [15.0, 40.0]}, 
-		{"id": "dourado_relampago", "name": "Dourado Relâmpago", "rarity": "chefe", "move": "relampago", "color": Color(1.0, 0.85, 0.25), "color2": Color(0.95, 0.42, 0.1), "size": 1.4, "deco": "raio", "kg": [25.0, 35.0], "df": {"zone": 0.21, "speed": 1.7, "loss": 0.2}}, 
-	], 
-	[
-		{"id": "sardinha", "name": "Sardinha Apertada", "rarity": "comum", "move": "zigue", "color": Color(0.78, 0.82, 0.88), "color2": Color(0.35, 0.45, 0.65), "size": 0.75, "kg": [0.05, 0.2]}, 
-		{"id": "robalo", "name": "Robalo Bocejador", "rarity": "comum", "move": "preguica", "color": Color(0.75, 0.8, 0.75), "color2": Color(0.3, 0.38, 0.32), "size": 1.0, "kg": [1.0, 5.0]}, 
-		{"id": "cavala", "name": "Cavala Saltitona", "rarity": "comum", "move": "pulinho", "color": Color(0.45, 0.65, 0.85), "color2": Color(0.18, 0.3, 0.5), "size": 0.9, "deco": "pintas", "kg": [0.5, 2.0]}, 
-		{"id": "garoupa", "name": "Garoupa Ranzinza", "rarity": "rara", "move": "mergulho", "color": Color(0.8, 0.45, 0.35), "color2": Color(0.5, 0.25, 0.2), "size": 1.2, "deco": "bravo", "kg": [5.0, 20.0]}, 
-		{"id": "peixe_espada", "name": "Peixe-Espada Esgrimista", "rarity": "rara", "move": "zigue", "color": Color(0.82, 0.86, 0.95), "color2": Color(0.4, 0.45, 0.6), "size": 1.05, "deco": "espada", "kg": [2.0, 6.0]}, 
-		{"id": "marlim", "name": "Marlim Metido", "rarity": "lendaria", "move": "doida", "color": Color(0.25, 0.4, 0.75), "color2": Color(0.55, 0.85, 1.0), "size": 1.3, "deco": "espada", "kg": [60.0, 150.0]}, 
-		{"id": "tubarao", "name": "Tubarão Banguela", "rarity": "chefe", "move": "onda", "color": Color(0.55, 0.62, 0.7), "color2": Color(0.92, 0.94, 0.96), "size": 1.55, "deco": "dente", "kg": [200.0, 300.0], "df": {"zone": 0.17, "speed": 2.0, "loss": 0.225}}, 
-	], 
-	[
-		{"id": "kinguio", "name": "Kinguio Bochechudo", "rarity": "comum", "move": "pulinho", "color": Color(1.0, 0.55, 0.2), "color2": Color(1.0, 0.85, 0.6), "size": 0.75, "kg": [0.05, 0.3]}, 
-		{"id": "koi", "name": "Carpa Koi Vaidosa", "rarity": "comum", "move": "preguica", "color": Color(0.98, 0.95, 0.9), "color2": Color(0.92, 0.3, 0.2), "size": 1.0, "deco": "pintas", "kg": [1.0, 4.0]}, 
-		{"id": "betta", "name": "Peixe-Leque Fofoqueiro", "rarity": "comum", "move": "zigue", "color": Color(0.55, 0.35, 0.85), "color2": Color(0.95, 0.35, 0.55), "size": 0.8, "kg": [0.02, 0.1]}, 
-		{"id": "esturjao", "name": "Esturjão do Conde", "rarity": "rara", "move": "mergulho", "color": Color(0.5, 0.52, 0.5), "color2": Color(0.85, 0.8, 0.65), "size": 1.2, "deco": "bigode", "kg": [10.0, 40.0]}, 
-		{"id": "baiacu", "name": "Baiacu Real", "rarity": "rara", "move": "pulinho", "color": Color(0.95, 0.85, 0.5), "color2": Color(0.6, 0.45, 0.25), "size": 0.95, "deco": "espinho", "kg": [0.5, 2.0]}, 
-		{"id": "dragao", "name": "Dragão-d'água Dourado", "rarity": "lendaria", "move": "doida", "color": Color(1.0, 0.8, 0.25), "color2": Color(0.85, 0.25, 0.25), "size": 1.3, "deco": "chifre", "kg": [20.0, 50.0]}, 
-		{"id": "carpa_imperador", "name": "Carpa do Imperador", "rarity": "chefe", "move": "imperador", "color": Color(1.0, 0.62, 0.15), "color2": Color(1.0, 0.95, 0.85), "size": 1.5, "deco": "coroa", "kg": [40.0, 60.0], "df": {"zone": 0.24, "speed": 1.45, "loss": 0.17}}, 
-	], 
-]
-
-
-
-const MODS: = {
-	"": {"name": "", "desc": ""}, 
-	"chuva": {"name": "Chuva", "desc": "Mais peixes raros", "rara": 1.8, "lendaria": 2.0}, 
-	"noite": {"name": "Noite", "desc": "Peixe some no escuro", "lendaria": 2.5, "bite": 0.8, "dark": true}, 
-	"vento": {"name": "Vento", "desc": "O vento empurra a faixa", "wind": 1.0}, 
-}
-const BAIT: = {"rara": 2.0, "lendaria": 2.5}
-const ROD_K: = 1.25
-const BELL_K: = 1.35
+const ROSTER: = PD.ROSTER
+const GEAR: = PD.GEAR
+const BOSS_NAMES: = PD.BOSS_NAMES
+const TRAIL: = PD.TRAIL
+const FISH: = PD.FISH
+const RARITY: = PD.RARITY
+const MODS: = PD.MODS
+const ROD_K: = PD.ROD_K
 const BELL_WARN: = 0.55
-const TARGET_K: = 0.14
-
-
-const UP_ACC: = 2.6
-const GRAV: = 2.0
-const ZONE_VMAX: = 1.3
-const START_PROG: = 0.3
-const FIGHT_MAX: = 30.0
-const BOSS_MAX: = 45.0
-const BOSS_MARKS: = 3
-
-
-const CAST_T: = 0.7
-const WAIT: = [1.3, 3.2]
-
-
-
-
-const LV: = [
-	["n", 2, 5, ""], ["n", 3, 5, ""], ["peso", 1.5, 5, ""], ["rara", 1, 6, "chuva"], ["especie", 1, 8, "", "traira"], 
-	["tempo", 3, 60, ""], ["n", 4, 6, "noite"], ["peso", 2.5, 6, "vento"], ["rara", 2, 7, "chuva"], ["chefe", 1, 3, "", "bagre_rabugento"], 
-	["n", 3, 5, ""], ["peso", 3.0, 5, ""], ["rara", 1, 5, "chuva"], ["tempo", 4, 70, ""], ["especie", 1, 8, "vento", "pintado"], 
-	["n", 4, 6, "noite"], ["peso", 8.0, 6, "chuva"], ["rara", 2, 8, "vento"], ["tempo", 5, 85, "noite"], ["chefe", 1, 3, "", "dourado_relampago"], 
-	["n", 4, 6, ""], ["peso", 8.0, 6, ""], ["rara", 2, 6, "chuva"], ["especie", 1, 8, "noite", "garoupa"], ["tempo", 5, 80, "vento"], 
-	["n", 5, 7, "chuva"], ["peso", 20.0, 7, "noite"], ["lenda", 1, 10, "chuva"], ["tempo", 6, 95, "vento"], ["chefe", 1, 3, "", "tubarao"], 
-	["n", 4, 6, ""], ["peso", 6.0, 6, "noite"], ["rara", 2, 6, "chuva"], ["especie", 1, 8, "vento", "esturjao"], ["tempo", 6, 90, ""], 
-	["lenda", 1, 10, "noite"], ["n", 6, 8, "vento"], ["peso", 30.0, 8, "chuva"], ["rara", 3, 9, "noite"], ["chefe", 1, 3, "noite", "carpa_imperador"], 
-]
-const PREVIEW_LEVELS: = [2, 4, 13, 21, 23, 31, 33]
-
-
-
-static var _levels_cache: Array = []
+const BOSS_MARKS: = PD.BOSS_MARKS
+const CAST_T: = PD.CAST_T
+const DT: = PD.DT
+# robô: passos de lógica por quadro (a partida de 5–10 min cabe no teste)
+const AUTO_PACE: = 8
+const PREVIEW_PACE: = 1
 
 
 static func levels() -> Array:
-	if not _levels_cache.is_empty():
-		return _levels_cache
+	return [{"name": "Partida sorteada"}]
+
+
+static func missions() -> Array:
+	return PD.MISSIONS
+
+
+static func collection() -> Array:
 	var out: Array = []
-	for i in LV.size():
-		var row: Array = LV[i]
-		var g: String = row[0]
-		var lv: = {"goal": g, "n": float(row[1]), "casts": 0 if g == "tempo" else int(row[2]), 
-			"time": float(row[2]) if g == "tempo" else 0.0, "mod": String(row[3]), 
-			"target": String(row[4]) if row.size() > 4 else "", "w": int(i / 10)}
-		lv["name"] = goal_text(lv)
-		out.append(lv)
-	_levels_cache = out
+	for f: Dictionary in PD.all_fish():
+		out.append({"id": "peixe_" + String(f["id"]), "name": String(f["name"]), "color": f["color"],
+			"color2": f.get("color2", f["color"]), "rare": String(f.get("rarity", "comum")), "shape": "peixe"})
 	return out
 
 
-static func level(i: int) -> Dictionary:
-	var ls: = levels()
-	return ls[clampi(i, 1, ls.size()) - 1]
+static func draw_hero(ci: CanvasItem, hero_id: String, level: int, rect: Rect2, t: float) -> void:
+	ART.draw_hero(ci, hero_id, level, rect, t)
+
+
+static func draw_shop_item(ci: CanvasItem, item_id: String, rect: Rect2, t: float) -> bool:
+	return ART.draw_shop_item(ci, item_id, rect, t)
 
 
 static func species(id: String) -> Dictionary:
-	for w: Array in FISH:
-		for f: Dictionary in w:
-			if f["id"] == id:
-				return f
-	return {}
-
-
-static func fish_list(w: int) -> Array:
-	return FISH[clampi(w, 0, FISH.size() - 1)]
-
-
-static func pool(w: int) -> Array:
-	return fish_list(w).filter( func(f: Dictionary) -> bool: return f["rarity"] != "chefe")
-
-
-static func boss_of(w: int) -> Dictionary:
-	for f: Dictionary in fish_list(w):
-		if f["rarity"] == "chefe":
-			return f
-	return {}
+	return PD.species(id)
 
 
 static func kg_text(kg: float) -> String:
-	if kg >= 100.0:
-		return "%d kg" % roundi(kg)
-	if kg >= 10.0:
-		return ("%.1f kg" % kg).replace(".", ",")
-	return ("%.2f kg" % kg).replace(".", ",")
-
-
-static func goal_text(lv: Dictionary) -> String:
-	var n: = int(lv["n"])
-	match String(lv["goal"]):
-		"n": return "Pegue %d peixes" % n
-		"peso": return "Junte %s" % kg_text(float(lv["n"])).replace(",00", "")
-		"rara": return "Pegue %d raro%s" % [n, "s" if n > 1 else ""]
-		"lenda": return "Pegue um lendário"
-		"especie": return "Pegue: %s" % String(species(lv["target"]).get("name", "?")).split(" ")[0]
-		"tempo": return "%d peixes em %d s" % [n, int(lv["time"])]
-		"chefe": return "Chefe: %s" % String(species(lv["target"]).get("name", "?"))
-	return ""
+	return PD.kg_text(kg)
 
 
 static func difficulty(rarity: String) -> Dictionary:
-	return RARITY[rarity]
-
-
-static func mod_of(lv: Dictionary) -> Dictionary:
-	return MODS.get(String(lv.get("mod", "")), MODS[""])
-
-
-static func rarity_weights(lv: Dictionary, bait: bool) -> Dictionary:
-	var m: = mod_of(lv)
-	var wr: = {}
-	for k: String in RARITY_ORDER:
-		var wv: = float(RARITY[k]["weight"]) * float(m.get(k, 1.0))
-		if k == "lendaria" and lv.get("goal", "") == "lenda":
-			wv *= 2.0
-		if bait and BAIT.has(k):
-			wv *= float(BAIT[k])
-		wr[k] = wv
-	return wr
-
-
-
-static func pick_fish(lv: Dictionary, r: RandomNumberGenerator, bait: = false) -> Dictionary:
-	var w: = int(lv.get("w", 0))
-	if lv.get("goal", "") == "chefe":
-		return boss_of(w)
-	var list: = pool(w)
-	if lv.get("goal", "") == "especie" and r.randf() < TARGET_K:
-		var tg: = species(String(lv.get("target", "")))
-		if not tg.is_empty():
-			return tg
-	var wr: = rarity_weights(lv, bait)
-	var total: = 0.0
-	for k: String in RARITY_ORDER:
-		total += float(wr[k])
-	var roll: = r.randf() * total
-	var rar: = "comum"
-	for k: String in RARITY_ORDER:
-		if roll < float(wr[k]):
-			rar = k
-			break
-		roll -= float(wr[k])
-	var pl: = list.filter( func(f: Dictionary) -> bool: return f["rarity"] == rar)
-	return pl[r.randi() % pl.size()]
-
-
-
-static func roll_kg(fish: Dictionary, r: RandomNumberGenerator) -> float:
-	var k: Array = fish.get("kg", [0.1, 1.0])
-	return snappedf(lerpf(float(k[0]), float(k[1]), pow(r.randf(), 1.6)), 0.01)
-
-
-static func bite_window(lv: Dictionary, fish: Dictionary, bell: = false) -> float:
-	return float(RARITY[fish["rarity"]]["bite"]) * float(mod_of(lv).get("bite", 1.0)) * (BELL_K if bell else 1.0)
-
-
-
-static func fight_new(fish: Dictionary, r: RandomNumberGenerator, lv: = {}, rod: = false) -> Dictionary:
-	var df: = difficulty(fish["rarity"])
-	if fish.has("df"):
-		df = df.duplicate()
-		df.merge(fish["df"], true)
-	var fy: = r.randf_range(0.3, 0.7)
-	var w: = int(lv.get("w", 0))
-	return {"fish": fish, "df": df, "t": 0.0, "prog": START_PROG, "floor": 0.0, 
-		"speed": float(df["speed"]) * (1.0 + WORLD_SPEED * w), 
-		"boss": fish["rarity"] == "chefe", "wind": float(mod_of(lv).get("wind", 0.0)), "wph": r.randf() * TAU, 
-		"pull": r.randf_range(2.6, 3.6), 
-		"zone": {"y": 0.0, "v": 0.0, "h": float(df["zone"]) * (ROD_K if rod else 1.0), "h0": float(df["zone"]) * (ROD_K if rod else 1.0)}, 
-		"f": {"y": fy, "v": 0.0, "target": fy, "t": 0.4}}
-
-
-static func wind_at(fg: Dictionary) -> float:
-	var a: float = fg.get("wind", 0.0)
-	if a == 0.0:
-		return 0.0
-	var t: float = fg["t"]
-	return a * (sin(t * 0.9 + float(fg["wph"])) * 0.8 + sin(t * 2.3 + float(fg["wph"]) * 2.0) * 0.35)
-
-
-static func step_zone(z: Dictionary, hold: bool, d: float, push: = 0.0) -> void :
-	var v: float = z["v"] + ((UP_ACC if hold else - GRAV) + push) * d
-	v = clamp(v, - ZONE_VMAX, ZONE_VMAX)
-	var y: float = z["y"] + v * d
-	var h: float = z["h"]
-	if y < 0.0:
-		y = 0.0
-		v = - v * 0.35 if v < -0.2 else 0.0
-	if y + h > 1.0:
-		y = 1.0 - h
-		v = 0.0
-	z["y"] = y
-	z["v"] = v
-
-
-static func step_fish(f: Dictionary, move: String, speed: float, d: float, r: RandomNumberGenerator, clock: = 0.0) -> void :
-	var m: Dictionary = MOVES[move]
-	f["t"] = float(f["t"]) - d
-	var y: float = f["y"]
-	if move == "onda":
-
-		f["target"] = 0.5 + 0.36 * sin(clock * 1.7) + 0.1 * sin(clock * 3.7)
-	elif f["t"] <= 0.0:
-		var ev: Array = m["every"]
-		f["t"] = r.randf_range(ev[0], ev[1]) / sqrt(speed)
-		var jump: float = m["jump"]
-		if m["far"]:
-			f["target"] = r.randf_range(0.06, 0.3) if y > 0.5 else r.randf_range(0.7, 0.94)
-		else:
-			f["target"] = clamp(y + r.randf_range( - jump, jump), 0.05, 0.95)
-	var vmax: = FISH_V * speed * (1.35 if m["far"] else 1.0)
-	var v: float = clamp((float(f["target"]) - y) * float(m["agil"]), - vmax, vmax)
-	f["v"] = v
-	f["y"] = clamp(y + v * d, 0.04, 0.96)
-
-
-
-static func move_now(fg: Dictionary) -> String:
-	var mv: String = fg["fish"]["move"]
-	if mv == "imperador":
-		var p: float = fg["prog"]
-		return "zigue" if p < 1.0 / 3.0 else ("mergulho" if p < 2.0 / 3.0 else "doida")
-	return mv
+	return PD.RARITY[rarity]
 
 
 static func inside(z: Dictionary, fy: float) -> bool:
-	return fy >= float(z["y"]) and fy <= float(z["y"]) + float(z["h"])
+	return PD.inside(z, fy)
 
 
-static func step_catch(prog: float, is_in: bool, df: Dictionary, d: float) -> float:
-	return clamp(prog + (float(df["gain"]) if is_in else - float(df["loss"])) * d, 0.0, 1.0)
-
-
-
-static func fight_step(fg: Dictionary, hold: bool, d: float, r: RandomNumberGenerator) -> String:
-	var df: Dictionary = fg["df"]
-	fg["t"] = float(fg["t"]) + d
-	var push: = wind_at(fg)
-	var z: Dictionary = fg["zone"]
-	if fg["boss"]:
-		var mv: String = fg["fish"]["move"]
-		if mv == "onda":
-
-			fg["pull"] = float(fg["pull"]) - d
-			if float(fg["pull"]) <= 0.0:
-				z["v"] = -1.3
-				fg["pull"] = r.randf_range(2.0, 3.0)
-		elif mv == "imperador":
-			z["h"] = float(z["h0"]) * (0.85 if float(fg["prog"]) >= 2.0 / 3.0 else 1.0)
-	step_zone(z, hold, d, push)
-	step_fish(fg["f"], move_now(fg), fg["speed"], d, r, fg["t"])
-	var p: = step_catch(fg["prog"], inside(z, fg["f"]["y"]), df, d)
-	if fg["boss"]:
-
-		var mark: = floorf(p * BOSS_MARKS) / BOSS_MARKS
-		fg["floor"] = maxf(float(fg["floor"]), mark)
-		p = maxf(p, float(fg["floor"]))
-	fg["prog"] = p
-	if p >= 1.0:
-		return "pego"
-	if p <= 0.0 or float(fg["t"]) >= (BOSS_MAX if fg["boss"] else FIGHT_MAX):
-		return "fugiu"
-	return ""
-
-
-
-static func auto_hold(fg: Dictionary) -> bool:
-	var z: Dictionary = fg["zone"]
-	var f: Dictionary = fg["f"]
-	var mid: float = z["y"] + z["h"] * 0.5
-	return (float(f["y"]) + float(f["v"]) * 0.15) - (mid + float(z["v"]) * 0.28) - wind_at(fg) * 0.05 > -0.02
-
-
-
-static func sim_fight(fish: Dictionary, sd: int, lv: = {}, rod: = false) -> Dictionary:
-	var r: = RandomNumberGenerator.new()
-	r.seed = sd
-	var fg: = fight_new(fish, r, lv, rod)
-	while true:
-		var res: = fight_step(fg, auto_hold(fg), DT, r)
-		if res != "":
-			return {"ok": res == "pego", "t": float(fg["t"])}
-	return {"ok": false, "t": 0.0}
-
-
-
-static func goal_value(lv: Dictionary, catches: Array) -> float:
-	var v: = 0.0
-	for c: Dictionary in catches:
-		var f: Dictionary = c["f"]
-		match String(lv["goal"]):
-			"peso": v += float(c["kg"])
-			"rara": v += 1.0 if f["rarity"] in ["rara", "lendaria"] else 0.0
-			"lenda": v += 1.0 if f["rarity"] == "lendaria" else 0.0
-			"especie", "chefe": v += 1.0 if f["id"] == lv["target"] else 0.0
-			_: v += 1.0
-	return v
-
-
-static func goal_met(lv: Dictionary, catches: Array) -> bool:
-	return goal_value(lv, catches) >= float(lv["n"]) - 0.001
-
-
-
-static func stars_for(lv: Dictionary, left: int, clock_left: = 0.0) -> int:
-	if String(lv["goal"]) == "tempo":
-		var fr: = clock_left / maxf(1.0, float(lv["time"]))
-		return 3 if fr >= 0.3 else (2 if fr >= 0.12 else 1)
-	if String(lv["goal"]) == "chefe":
-		return clampi(left + 1, 1, 3)
-	var casts: = int(lv["casts"])
-	return 3 if left >= maxi(1, roundi(casts * 0.3)) else (2 if left >= 1 else 1)
-
-
-static func rewards_for(catches: Array) -> Dictionary:
-	var rw: = {"peixe": 0, "moedas": 0}
-	for c: Dictionary in catches:
-		var df: = difficulty(c["f"]["rarity"])
-		rw["peixe"] += int(df["peixe"])
-		rw["moedas"] += int(df["moedas"])
-	return rw
-
-
-static func score_for(catches: Array, left: = 0) -> int:
-	var s: = 0
-	for c: Dictionary in catches:
-		s += int(difficulty(c["f"]["rarity"])["points"]) + mini(100, roundi(float(c["kg"]) * 2.0))
-	return s + left * 15
-
-
-
-static func dex_add(dex: Dictionary, catches: Array) -> Dictionary:
-	var out: = dex.duplicate(true)
-	var novos: Array = []
-	var recs: Array = []
-	for c: Dictionary in catches:
-		var id: String = c["f"]["id"]
-		var e: Dictionary = out.get(id, {})
-		if e.is_empty():
-			novos.append(id)
-		elif float(c["kg"]) > float(e.get("kg", 0.0)) and not id in recs:
-			recs.append(id)
-		out[id] = {"n": int(e.get("n", 0)) + 1, "kg": maxf(float(e.get("kg", 0.0)), float(c["kg"]))}
-	return {"dex": out, "novos": novos, "recordes": recs}
+static func wind_at(fg: Dictionary) -> float:
+	return PD.wind_at(fg)
 
 
 static func dex_total() -> int:
-	var n: = 0
-	for w: Array in FISH:
-		n += w.size()
-	return n
+	return PD.dex_total()
 
 
-
-static func sim_level(lv: Dictionary, sd: int, react: = 0.3, items: = {}) -> Dictionary:
-	var r: = RandomNumberGenerator.new()
-	r.seed = sd
-	var timed: = String(lv["goal"]) == "tempo"
-	var casts: = int(lv["casts"])
-	var clock: = float(lv["time"])
-	var used: = 0
-	var linha: bool = items.get("linha", false)
-	var catches: Array = []
-	var guard: = 0
-	while guard < 200:
-		guard += 1
-		if goal_met(lv, catches):
-			break
-		if (timed and clock <= 0.0) or ( not timed and used >= casts):
-			break
-		var fish: = pick_fish(lv, r, items.get("bait", false))
-		var t: = 0.5 + CAST_T + r.randf_range(WAIT[0], WAIT[1]) + react
-		var res: = "isca"
-		if react <= bite_window(lv, fish, items.get("bell", false)):
-			var fr: = sim_fight(fish, r.randi(), lv, items.get("rod", false))
-			t += float(fr["t"])
-			res = "pego" if fr["ok"] else "fugiu"
-		if res == "pego":
-			catches.append({"f": fish, "kg": roll_kg(fish, r)})
-		if res == "fugiu" and linha:
-			linha = false
-		else:
-			used += 1
-		clock -= t
-	var win: = goal_met(lv, catches) and ( not timed or clock > -30.0)
-	return {"win": win, "stars": stars_for(lv, casts - used, clock) if win else 0, "catches": catches, "used": used, "clock": clock}
-
-
+# ---------------------------------------------------------------- layout
 
 const LEFT: = Rect2(16, 12, 236, 616)
 const SCENE: = Rect2(266, 12, 760, 616)
@@ -516,30 +113,53 @@ const TRACK: = Rect2(1070, 74, 84, 470)
 const PROG: = Rect2(1176, 74, 30, 470)
 const POND_C: = Vector2(646, 282)
 const POND_R: = Vector2(322, 212)
-const ROD_BASE: = Vector2(678, 620)
+const ROD_BASE: = Vector2(662, 590)
 const ROD_TIP: = Vector2(724, 446)
 const BAIT_BTN: = Rect2(30, 500, 208, 50)
 const DEX_BTN: = Rect2(30, 560, 208, 54)
-const DEX_CARD: = Rect2(70, 16, 1140, 610)
+const DEX_CARD: = Rect2(40, 10, 1200, 620)
+const HERO_R: = Rect2(532, 462, 156, 156)
 const INK: = Color(0.2, 0.1, 0.07)
 
-var lvl_i: = 1
-var lv: Dictionary = {}
+# ---------------------------------------------------------------- estado da partida
+
+var plan: Dictionary = {}
+var kit: Dictionary = {}
+var spot_i: = 0
+var spot: Dictionary = {}
 var wi: = 0
 var mod: = ""
-var timed: = false
-var casts: = 5
-var clock: = 0.0
+var event: = ""
+var cast_i: = 0
+var spot_casts: = 0
+var boss_pending: = false
+var boss_cast: = false
+var boss_kind: = ""
+var boss_try: = 0
+var chances: = 3
+var lines: = 4
+var lines0: = 4
+var free_esc: = 0
+var lost: = false
+var win: = false
+var stars: = 0
+var catches: Array = []
+var bosses_won: Array = []
+var school_n: = 0
+var extra_n: = 0
+var treasure_now: = 0
+var fish_rng: = RandomNumberGenerator.new()
+var hero_look: = "pato"
+var hero_lv: = 1
+
 var phase: = "intro"
 var pt: = 0.0
-var cast_n: = 0
-var catches: Array = []
-var results: Array = []
 var fish: Dictionary = {}
 var kg_now: = 0.0
 var fight: Dictionary = {}
 var holding: = false
 var auto: = false
+var demo: = false
 var react: = 0.25
 var wait_t: = 2.0
 var nibble_t: = 0.0
@@ -547,11 +167,12 @@ var bob: = Vector2.ZERO
 var bob_from: = ROD_TIP
 var msg: = ""
 var last: = ""
+var pecked: = false
+var hit_msg: = ""
+var hit_t: = 0.0
 var rings: Array = []
 var drops: Array = []
 var time: = 0.0
-var win: = false
-var stars: = 0
 var dex0: Dictionary = {}
 var dex: Dictionary = {}
 var new_ids: Array = []
@@ -564,8 +185,6 @@ var rod: = false
 var bell: = false
 var duck: = false
 var bait_on: = false
-var linha: = false
-var linha_used: = false
 
 var canvas: Control
 var bgl: Control
@@ -579,37 +198,51 @@ var drops_rain: Array = []
 static var _unit: = {}
 
 
-func build() -> void :
+func build() -> void:
 	font = L.font(800)
 	sb_paper = Ui.sbox(Ui.PAPER, INK, 18, 3)
 	sb_frame = Ui.sbox(Color(0.54, 0.35, 0.2), INK, 18, 4)
 	sb_card = Ui.sbox(Ui.PAPER, INK, 22, 4)
-	lvl_i = cur_level()
-	if ctx.get("preview", false):
-		lvl_i = PREVIEW_LEVELS[rng.randi() % PREVIEW_LEVELS.size()]
-	lv = level(lvl_i)
-	wi = int(lv["w"])
-	mod = String(lv["mod"])
-	timed = lv["goal"] == "tempo"
-	casts = int(lv["casts"])
-	clock = float(lv["time"])
+	var run: = run_ctx()
+	var seed: = int(run.get("seed", ctx.get("seed", 7)))
+	var pim: = pimenta()
+	var minutes: = int(run.get("minutes_target", 5 + pim))
 	rod = has_item("vara_reforcada")
 	bell = has_item("boia_sino")
 	duck = equipped("skin") == "boia_patinho"
-	if item_count("linha_aco") > 0 and use_item("linha_aco"):
-		linha = true
+	var linha: = item_count("linha_aco") > 0 and use_item("linha_aco")
+	var gear: = {}
+	var gv: Variant = run.get("gear", [])
+	if gv is Array:
+		for e: Variant in gv:
+			if e is Dictionary:
+				gear[String(e.get("id", ""))] = int(e.get("level", 0))
+	var hero: = run_hero()
+	if ctx.get("preview", false) and hero.is_empty():
+		# prévia no Parque: um pescador diferente a cada vez
+		var hd: Dictionary = PD.ROSTER[absi(seed) % PD.ROSTER.size()]
+		var hl: = 1 + absi(seed / 7) % 10
+		hero = {"id": hd["id"], "level": hl, "stats": prog_stats(hd, hl), "powers": []}
+	hero_look = String(hero.get("id", "pato"))
+	if PD.hero_def(hero_look).is_empty() or hero_look == "":
+		hero_look = "pato"
+	hero_lv = int(hero.get("level", 1))
+	kit = PD.make_kit(hero, gear, pim, {"rod": rod, "bell": bell, "linha": linha})
 	var meta: Dictionary = progress().get("meta", {})
-	dex0 = (meta.get("dex", {}) as Dictionary).duplicate(true)
+	dex0 = (meta.get("dex", {}) as Dictionary).duplicate(true) if meta.get("dex") is Dictionary else {}
 	dex = dex0.duplicate(true)
+	var col: Dictionary = meta.get("col", {}) if meta.get("col") is Dictionary else {}
+	plan = PD.gen_run(seed, pim, minutes, kit, {"dex_n": PD.dex_count(dex0, col)})
+	lines = int(plan["lines"])
+	lines0 = lines
+	chances = int(plan["chances"])
+	free_esc = int(kit.get("free_escape", 0))
+	fish_rng.seed = seed + 1
+	rng.seed = seed
 	var deco: = RandomNumberGenerator.new()
-	deco.seed = 5 + wi
-	for p: Array in [[-0.62, -0.38, 30.0, true], [0.7, -0.2, 26.0, false], [-0.78, 0.3, 24.0, false], [0.52, 0.48, 32.0, true], 
-			[-0.25, 0.7, 20.0, false], [0.18, -0.72, 22.0, false], [0.84, 0.28, 18.0, true], [-0.48, -0.72, 18.0, false]]:
-		pads.append([POND_C + Vector2(p[0] * POND_R.x, p[1] * POND_R.y), p[2], deco.randf() * TAU, p[3]])
+	deco.seed = 5
 	for i in 70:
 		drops_rain.append([deco.randf(), deco.randf(), deco.randf_range(0.7, 1.3)])
-	for k: float in [1.12, 1.1, 1.0, 0.84, 0.66, 0.48, 0.3]:
-		pond_cache[k] = _pond_pts(k)
 	bgl = add_layer(_paint_bg)
 	resized.connect(bgl.queue_redraw)
 	canvas = Control.new()
@@ -618,24 +251,81 @@ func build() -> void :
 	canvas.draw.connect(_paint)
 	canvas.gui_input.connect(_input_lake)
 	body.add_child(canvas)
-	_to("intro")
+	var first: = 0
+	if ctx.get("preview", false):
+		first = absi(seed) % maxi(1, PD.spot_count(plan) - 1)
+	_start_spot(first)
 	set_process(true)
 
 
-func _to(p: String) -> void :
+static func prog_stats(hd: Dictionary, lv: int) -> Dictionary:
+	var out: = {}
+	for k: Variant in hd.get("base", {}):
+		out[k] = float(hd["base"][k]) + float(hd.get("growth", {}).get(k, 0.0)) * (lv - 1)
+	return out
+
+
+func _start_spot(i: int) -> void:
+	spot_i = i
+	spot = plan["spots"][i]
+	wi = int(spot["water"])
+	mod = String(spot["mod"])
+	event = String(spot["event"])
+	cast_i = 0
+	spot_casts = int(spot["casts"]) + (PD.SCHOOL_CASTS + int(kit.get("net_long", 0)) if event == "cardume" else 0)
+	boss_kind = String(spot["boss_kind"])
+	boss_pending = boss_kind != ""
+	boss_try = 0
+	boss_cast = false
+	bait_on = false
+	fight = {}
+	pond_cache.clear()
+	pads.clear()
+	var deco: = RandomNumberGenerator.new()
+	deco.seed = 5 + wi
+	for p: Array in [[-0.62, -0.38, 30.0, true], [0.7, -0.2, 26.0, false], [-0.78, 0.3, 24.0, false], [0.52, 0.48, 32.0, true],
+			[-0.25, 0.7, 20.0, false], [0.18, -0.72, 22.0, false], [0.84, 0.28, 18.0, true], [-0.48, -0.72, 18.0, false]]:
+		pads.append([POND_C + Vector2(p[0] * POND_R.x, p[1] * POND_R.y), p[2], deco.randf() * TAU, p[3]])
+	for k: float in [1.12, 1.1, 1.0, 0.84, 0.66, 0.48, 0.3]:
+		pond_cache[k] = _pond_pts(k)
+	if bgl:
+		bgl.queue_redraw()
+	_to("intro")
+
+
+func school() -> bool:
+	return event == "cardume" and not boss_cast
+
+
+func water() -> Dictionary:
+	return PD.WATERS[wi]
+
+
+func dark() -> bool:
+	if int(kit.get("night_vision", 0)) > 0:
+		return false
+	return bool(MODS[mod].get("dark", false)) or bool(PD.WATER_FX.get(wi, {}).get("dark", false))
+
+
+func _to(p: String) -> void:
 	phase = p
 	pt = 0.0
 	match p:
-		"intro": msg = goal_text(lv)
-		"pronto": msg = "Toque no lago para lançar a linha"
+		"intro": msg = String(water()["name"])
+		"chefe": msg = "CHEFE: %s!" % String(PD.BOSS_NAMES.get(spot["boss"], "?"))
+		"pronto": msg = ("Toque para lançar no chefe!" if _boss_next() else "Toque no lago para lançar a linha")
 		"lancando": msg = "Lá vai!"
-		"esperando": msg = "Espere a boia afundar..."
+		"esperando": msg = "Cardume! Já vai morder..." if school() else "Espere a boia afundar..."
 		"mordeu": msg = "FISGA! Toque já!"
-		"briga": msg = "Segure para subir a faixa verde!" if not fight.get("boss", false) else "CHEFE! Segure firme!"
+		"briga": msg = "CHEFE! Segure firme!" if fight.get("boss", false) else "Segure para subir a faixa verde!"
 		"cedo": msg = "Cedo demais! O peixe riu da sua cara."
 
 
-func _input_lake(ev: InputEvent) -> void :
+func _boss_next() -> bool:
+	return boss_pending and cast_i >= spot_casts
+
+
+func _input_lake(ev: InputEvent) -> void:
 	if done or auto:
 		return
 	if ev is InputEventMouseButton and ev.button_index == MOUSE_BUTTON_LEFT:
@@ -663,7 +353,7 @@ func _dex_ok() -> bool:
 
 
 func _bait_ok() -> bool:
-	return not bait_on and phase in ["intro", "pronto"] and item_count("minhocao") > 0
+	return not bait_on and phase in ["intro", "pronto"] and item_count("minhocao") > 0 and not _boss_next()
 
 
 func use_bait() -> bool:
@@ -674,10 +364,12 @@ func use_bait() -> bool:
 	return true
 
 
-
-func tap() -> void :
+func tap() -> void:
 	match phase:
 		"intro":
+			if pt > 0.3:
+				_after_intro()
+		"chefe":
 			if pt > 0.3:
 				_to("pronto")
 		"pronto":
@@ -691,156 +383,286 @@ func tap() -> void :
 				_next()
 
 
-func _cast() -> void :
-	fish = pick_fish(lv, rng, bait_on)
-	fight = {}
-	bob_from = ROD_TIP
-	bob = POND_C + Vector2(rng.randf_range(-210, 190), rng.randf_range(-150, 20))
-	wait_t = rng.randf_range(1.0, 2.0) if auto else rng.randf_range(WAIT[0], WAIT[1])
-	nibble_t = rng.randf_range(0.5, 1.0)
-	_to("lancando")
-
-
-func _hook() -> void :
-	fight = fight_new(fish, rng, lv, rod)
-	_splash(bob, 10)
-	_to("briga")
-
-
-func _land(res: String) -> void :
-	last = res
-	if res == "fugiu" and linha and not linha_used:
-		linha_used = true
-		res = "linha"
-	else:
-		cast_n += 1
-		results.append(res)
-	dex_new = false
-	dex_rec = false
-	if res == "pego":
-		kg_now = roll_kg(fish, rng)
-		catches.append({"f": fish, "kg": kg_now})
-		var dx: = dex_add(dex, [catches[-1]])
-		dex = dx["dex"]
-		dex_new = not dx["novos"].is_empty() and not fish["id"] in dex0
-		dex_rec = not dx["recordes"].is_empty()
-		if dex_new and not fish["id"] in new_ids:
-			new_ids.append(fish["id"])
-		if dex_rec and not fish["id"] in rec_ids:
-			rec_ids.append(fish["id"])
-		_splash(bob, 14)
-	_to("resultado")
-	match res:
-		"pego": msg = "Pegou!"
-		"fugiu": msg = "Escapou!"
-		"linha": msg = "Escapou, mas a Linha de Aço devolveu o lance!"
-		"isca": msg = "O peixe roubou a isca!"
-
-
-func casts_left() -> int:
-	return maxi(0, casts - cast_n)
-
-
-func out_of_tries() -> bool:
-	return clock <= 0.0 if timed else cast_n >= casts
-
-
-func _next() -> void :
-	if goal_met(lv, catches) or out_of_tries():
-		win = goal_met(lv, catches)
-		stars = stars_for(lv, casts_left(), clock) if win else 0
-		_to("fim")
-		msg = "Meta cumprida!" if win else "Não foi dessa vez!"
+func _after_intro() -> void:
+	if _boss_next():
+		_to("chefe")
 	else:
 		_to("pronto")
 
 
-func _end() -> void :
+func _cast() -> void:
+	boss_cast = _boss_next()
+	if boss_cast:
+		fish = PD.species(String(spot["boss"]))
+		wait_t = rng.randf_range(1.0, 1.6)
+	else:
+		fish = PD.pick_fish(spot, kit, fish_rng, bait_on, school())
+		wait_t = PD.wait_time(rng, kit, school())
+		if auto:
+			wait_t = minf(wait_t, rng.randf_range(0.8, 1.6))
+	fight = {}
+	pecked = false
+	bob_from = ROD_TIP
+	bob = POND_C + Vector2(rng.randf_range(-210, 190), rng.randf_range(-150, 20))
+	nibble_t = rng.randf_range(0.5, 1.0)
+	_to("lancando")
+
+
+func _hook() -> void:
+	if not boss_cast and PD.peck(fish, kit, rng):
+		pecked = true
+		_splash(bob, 12)
+		_land("pego")
+		return
+	fight = PD.fight_new(fish, rng, spot, kit, boss_kind if boss_cast else "", school())
+	_splash(bob, 10)
+	_to("briga")
+
+
+func _add_catch(f: Dictionary) -> void:
+	var c: = {"f": f, "kg": PD.roll_kg(f, fish_rng), "w": wi, "coin": float(kit.get("coin", 1.0)),
+		"ice2": wi == PD.W_GELO and int(kit.get("ice_king", 0)) > 0}
+	catches.append(c)
+	var dx: = PD.dex_add(dex, [c])
+	dex = dx["dex"]
+	if not dx["novos"].is_empty() and not f["id"] in dex0 and not f["id"] in new_ids:
+		new_ids.append(f["id"])
+
+
+func _land(res: String) -> void:
+	last = res
+	dex_new = false
+	dex_rec = false
+	extra_n = 0
+	treasure_now = 0
+	if boss_cast:
+		boss_try += 1
+		if res == "pego":
+			kg_now = 0.0
+			_add_catch(fish)
+			kg_now = float(catches[-1]["kg"])
+			bosses_won.append(String(fish["id"]))
+			boss_pending = false
+			dex_new = String(fish["id"]) in new_ids
+			if boss_kind == "final":
+				win = true
+			_splash(bob, 20)
+		else:
+			if boss_kind == "meio":
+				boss_pending = false
+				res = "chefe_fugiu"
+			else:
+				chances -= 1
+				if chances <= 0:
+					lost = true
+				res = "chefe_fugiu"
+	else:
+		cast_i += 1
+		if res == "pego":
+			var had: bool = fish["id"] in dex
+			var prev_kg: = float(dex.get(fish["id"], {}).get("kg", 0.0))
+			_add_catch(fish)
+			kg_now = float(catches[-1]["kg"])
+			dex_new = not had and not fish["id"] in dex0
+			dex_rec = had and kg_now > prev_kg
+			if dex_rec and not fish["id"] in rec_ids:
+				rec_ids.append(fish["id"])
+			if school():
+				school_n += 1
+				var more: = int(kit.get("net", 0)) + int(kit.get("school_double", 0))
+				for k in more:
+					_add_catch(PD.pick_fish(spot, kit, fish_rng, false, true))
+					school_n += 1
+					extra_n += 1
+			if rng.randf() < float(kit.get("treasure", 0.0)):
+				treasure_now = 40
+				catches[-1]["bonus"] = treasure_now
+			_splash(bob, 14)
+		elif res == "fugiu":
+			if free_esc > 0:
+				free_esc -= 1
+				res = "salvo"
+			else:
+				lines -= 1
+				if lines <= 0:
+					lost = true
+	last = res
+	_to("resultado")
+	match res:
+		"pego": msg = "Pegou no bico!" if pecked else "Pegou!"
+		"fugiu": msg = "Escapou! -1 linha"
+		"salvo": msg = "Escapou, mas a linha aguentou!"
+		"isca": msg = "O peixe roubou a isca!"
+		"chefe_fugiu": msg = "O chefe escapou!" if boss_kind == "final" else "O chefe do meio fugiu!"
+
+
+func _next() -> void:
+	if win or lost:
+		stars = 0
+		if win:
+			stars = 1 + (1 if lines >= lines0 - 1 else 0) + (1 if boss_try <= 1 else 0)
+		_to("fim")
+		msg = "Chefe pescado!" if win else ("Acabou a linha!" if lines <= 0 else "O chefe venceu desta vez!")
+		return
+	if cast_i < spot_casts or boss_pending:
+		if _boss_next() and boss_try == 0:
+			_to("chefe")
+		else:
+			_to("pronto")
+		return
+	if spot_i + 1 < PD.spot_count(plan):
+		_start_spot(spot_i + 1)
+	else:
+		_to("fim")
+
+
+func casts_left() -> int:
+	return maxi(0, spot_casts - cast_i)
+
+
+func _end() -> void:
 	var tk: = new_ids.size()
-	if win and lv["goal"] == "chefe" and not String(lv["target"]) in dex0:
-		tk += 2
-	var extra: = {"stars": stars, "tickets": tk, "progress_meta": {"dex": dex}}
-	finish(win, rewards_for(catches), score_for(catches, casts_left() if win and not timed else 0), extra)
+	for b: String in bosses_won:
+		if not b in dex0:
+			tk += 2
+	if "ronronar" in (kit.get("powers", []) as Array):
+		tk += new_ids.size()
+	var col: Array = []
+	for c: Dictionary in catches:
+		var cid: = "peixe_" + String(c["f"]["id"])
+		if not cid in col:
+			col.append(cid)
+	var extra: = {"stars": stars, "tickets": tk, "progress_meta": {"dex": dex}, "col": col,
+		"stats": PD.run_stats(catches, bosses_won, school_n), "bosses": bosses_won.duplicate(), "time": time}
+	finish(win, PD.rewards_for(catches), PD.score_for(catches, lines if win else 0), extra)
 
 
-func _splash(p: Vector2, n: int) -> void :
+func _splash(p: Vector2, n: int) -> void:
 	rings.append([p, 0.0])
 	for i in n:
 		var a: = rng.randf_range(PI * 1.1, PI * 1.9)
 		drops.append([p, Vector2(cos(a), sin(a)) * rng.randf_range(60, 170), rng.randf_range(0.35, 0.6)])
 
 
-func _process(d: float) -> void :
+func _process(d: float) -> void:
 	if canvas == null:
 		return
-	d = min(d, 0.05)
+	d = minf(d, 0.05)
+	var steps: = 1
+	if auto:
+		steps = PREVIEW_PACE if ctx.get("preview", false) else AUTO_PACE
+	for s in steps:
+		_tick(d)
+		if done:
+			break
+	canvas.queue_redraw()
+
+
+func _tick(d: float) -> void:
 	time += d
 	pt += d
+	hit_t = maxf(0.0, hit_t - d)
 	for rg: Array in rings:
 		rg[1] += d
-	rings = rings.filter( func(rg: Array) -> bool: return rg[1] < 1.4)
+	rings = rings.filter(func(rg: Array) -> bool: return rg[1] < 1.4)
 	for dp: Array in drops:
 		dp[0] += dp[1] * d
 		dp[1].y += 420.0 * d
 		dp[2] -= d
-	drops = drops.filter( func(dp: Array) -> bool: return dp[2] > 0.0)
-	if not done and not dex_open:
-		if timed and phase in ["pronto", "lancando", "esperando", "mordeu", "briga", "cedo"]:
-			clock = maxf(0.0, clock - d)
-		match phase:
-			"intro":
-				if pt > (1.0 if auto else 3.0):
-					_to("pronto")
-			"pronto":
-				if timed and clock <= 0.0:
-					_next()
-				elif auto and pt > 0.5:
-					tap()
-			"lancando":
-				if pt >= CAST_T:
-					_splash(bob, 6)
-					_to("esperando")
-			"esperando":
-				nibble_t -= d
-				if nibble_t <= 0.0:
-					rings.append([bob, 0.6])
-					nibble_t = rng.randf_range(0.6, 1.2)
-				if pt >= wait_t:
-					_splash(bob, 8)
-					_to("mordeu")
-			"mordeu":
-				if auto and pt >= react:
-					tap()
-				elif pt >= bite_window(lv, fish, bell):
-					_land("isca")
-			"briga":
-				if auto:
-					holding = auto_hold(fight)
-				var res: = fight_step(fight, holding, d, rng)
-				if fmod(time, 0.35) < d:
-					rings.append([bob, 0.3])
-				if res != "":
-					_land(res)
-			"cedo":
-				if pt > 1.2:
-					_to("pronto")
-			"resultado":
-				if (auto and pt > 1.5) or pt > 4.0:
-					_next()
-			"fim":
-				if pt > 2.2:
-					_end()
-	canvas.queue_redraw()
+	drops = drops.filter(func(dp: Array) -> bool: return dp[2] > 0.0)
+	if done or dex_open:
+		return
+	match phase:
+		"intro":
+			if pt > (1.0 if auto else 3.2):
+				_after_intro()
+		"chefe":
+			if pt > (1.2 if auto else 3.0):
+				_to("pronto")
+		"pronto":
+			if auto and pt > 0.4:
+				tap()
+		"lancando":
+			if pt >= CAST_T:
+				_splash(bob, 6)
+				_to("esperando")
+		"esperando":
+			nibble_t -= d
+			if nibble_t <= 0.0:
+				rings.append([bob, 0.6])
+				nibble_t = rng.randf_range(0.6, 1.2)
+			if pt >= wait_t:
+				_splash(bob, 8)
+				_to("mordeu")
+		"mordeu":
+			if auto and pt >= react:
+				tap()
+			elif pt >= PD.bite_window(spot, fish, kit) * (1.0 if not boss_cast else 1.3):
+				_land("isca")
+		"briga":
+			if auto or demo:
+				holding = PD.auto_hold(fight)
+			var res: = PD.fight_step(fight, holding, d, rng)
+			var hit: = String(fight.get("last_hit", ""))
+			if hit != "":
+				fight["last_hit"] = ""
+				_boss_hit(hit)
+			if fmod(time, 0.35) < d:
+				rings.append([bob, 0.3])
+			if res != "":
+				_land(res)
+		"cedo":
+			if pt > 1.2:
+				_to("pronto")
+		"resultado":
+			if (auto and pt > 1.2) or pt > 4.0:
+				_next()
+		"fim":
+			if pt > 2.2:
+				_end()
 
 
-func autoplay() -> void :
+const HIT_TEXT: = {"puxao": "O tubarão puxou a faixa!", "roubo": "O polvo roubou a barra!", "tinta": "Jato de tinta!",
+	"choque": "Choque! A faixa encolheu!", "acordou": "A baleia acordou!", "dormiu": "Zzz... dormiu de novo",
+	"falhou": "A Capivara acalmou o chefe!", "patada": "PATADA!"}
+
+
+func _boss_hit(hit: String) -> void:
+	hit_msg = String(HIT_TEXT.get(hit, ""))
+	hit_t = 1.4
+	if hit in ["roubo", "choque", "puxao", "patada"]:
+		_splash(bob, 8)
+
+
+# Para testes e prints: monta uma cena da água w (e, com boss_id, já na briga
+# contra o chefe). ev/md trocam evento e clima do ponto.
+func test_scene(w: int, boss_id: = "", ev: = "", md: = "") -> void:
+	var sp: Dictionary = (plan["spots"][spot_i] as Dictionary).duplicate()
+	sp["water"] = w
+	sp["event"] = ev
+	sp["mod"] = md
+	sp["boss"] = boss_id
+	sp["boss_kind"] = "final" if boss_id != "" else ""
+	sp["casts"] = 0 if boss_id != "" else 4
+	plan["spots"][spot_i] = sp
+	demo = true
+	_start_spot(spot_i)
+	if boss_id != "":
+		_to("pronto")
+		_cast()
+		_hook()
+	else:
+		_to("pronto")
+
+
+func autoplay() -> void:
 	auto = true
-	react = rng.randf_range(0.2, 0.35)
+	react = rng.randf_range(0.2, 0.32)
 	while not done:
 		await get_tree().process_frame
 
 
-
+# ============================================================================ desenho
 
 func _ext() -> Rect2:
 	var k: = maxf(0.01, _frame_k)
@@ -899,6 +721,14 @@ func _pond_pts(k: float, n: = 64) -> PackedVector2Array:
 			var cx: = cos(a)
 			var sy: = sin(a)
 			p = Vector2(signf(cx) * pow(absf(cx), 0.45), signf(sy) * pow(absf(sy), 0.45))
+		elif wi == PD.W_GELO:
+			# buraco no gelo: borda quebrada em lascas
+			var jag: = 1.0 + (0.05 if i % 4 == 0 else 0.0) + 0.03 * sin(7.0 * a)
+			p = Vector2(cos(a), sin(a)) * jag
+		elif wi == PD.W_NUVENS:
+			# lago de nuvem: borda fofinha
+			var puff: = 1.0 + 0.06 * absf(sin(6.0 * a))
+			p = Vector2(cos(a), sin(a)) * puff
 		else:
 			var wob: = 1.0 + 0.05 * sin(3.0 * a + 1.0) + 0.03 * sin(5.0 * a + 2.0)
 			p = Vector2(cos(a), sin(a)) * wob
@@ -917,6 +747,10 @@ const WATER: = [
 	[Color(0.5, 0.82, 0.78), Color(0.34, 0.7, 0.72), Color(0.24, 0.58, 0.66), Color(0.17, 0.48, 0.6), Color(0.12, 0.4, 0.54)], 
 	[Color(0.45, 0.78, 0.95), Color(0.3, 0.62, 0.9), Color(0.2, 0.5, 0.84), Color(0.14, 0.4, 0.75), Color(0.1, 0.32, 0.66)], 
 	[Color(0.6, 0.9, 0.88), Color(0.42, 0.8, 0.82), Color(0.3, 0.68, 0.78), Color(0.22, 0.56, 0.72), Color(0.16, 0.46, 0.66)], 
+	[Color(0.7, 0.92, 0.98), Color(0.5, 0.8, 0.94), Color(0.34, 0.66, 0.88), Color(0.22, 0.52, 0.8), Color(0.14, 0.4, 0.7)], 
+	[Color(0.36, 0.3, 0.58), Color(0.28, 0.22, 0.5), Color(0.2, 0.16, 0.42), Color(0.15, 0.11, 0.34), Color(0.1, 0.07, 0.26)], 
+	[Color(0.5, 0.6, 0.32), Color(0.4, 0.5, 0.26), Color(0.32, 0.42, 0.22), Color(0.25, 0.34, 0.18), Color(0.2, 0.27, 0.15)], 
+	[Color(1.0, 0.92, 0.98), Color(0.92, 0.86, 1.0), Color(0.82, 0.8, 1.0), Color(0.72, 0.76, 1.0), Color(0.62, 0.7, 0.98)], 
 ]
 
 
@@ -930,7 +764,13 @@ func _paint_bg() -> void :
 		0: _bg_lago(c, ext, r)
 		1: _bg_rio(c, ext, r)
 		2: _bg_mar(c, ext, r)
-		_: _bg_palacio(c, ext, r)
+		3: _bg_palacio(c, ext, r)
+		4: _bg_gelo(c, ext, r)
+		5: _bg_caverna(c, ext, r)
+		6: _bg_pantano(c, ext, r)
+		_: _bg_nuvens(c, ext, r)
+	if event == "tempestade":
+		c.draw_rect(ext, Color(0.18, 0.2, 0.32, 0.38))
 	if mod == "noite":
 		c.draw_rect(ext, Color(0.04, 0.05, 0.22, 0.5))
 		for i in 40:
@@ -1124,12 +964,100 @@ func _bg_palacio(c: CanvasItem, ext: Rect2, r: RandomNumberGenerator) -> void :
 
 
 
-func _paint() -> void :
+# ---------------------------------------------------------------- águas de bônus
+
+func _bg_gelo(c: CanvasItem, ext: Rect2, r: RandomNumberGenerator) -> void:
+	# lago congelado: neve, placas de gelo, iglu e pinheiros nevados
+	c.draw_rect(ext, Color(0.9, 0.95, 1.0))
+	for i in int(ext.size.x * ext.size.y / 7000.0):
+		var p: = Vector2(r.randf_range(ext.position.x, ext.end.x), r.randf_range(ext.position.y, ext.end.y))
+		c.draw_circle(p, r.randf_range(2.0, 5.0), Color(0.78, 0.86, 0.96))
+	_blob(_pond(1.3), Color(0.72, 0.86, 0.98), INK, 3.0, c)
+	for k in 14:
+		var a: = TAU * k / 14.0
+		var p: = POND_C + Vector2(cos(a) * POND_R.x, sin(a) * POND_R.y) * 1.2
+		c.draw_line(p, p + Vector2(cos(a + 0.6), sin(a + 0.6)) * 26.0, Color(1, 1, 1, 0.8), 2.5, true)
+	for tp: Vector2 in [Vector2(330, 120), Vector2(990, 140), Vector2(300, 470), Vector2(1000, 470), Vector2(-40, 260), Vector2(1330, 300)]:
+		_blob(PackedVector2Array([tp + Vector2(0, -62), tp + Vector2(34, 10), tp + Vector2(-34, 10)]), Color(0.2, 0.45, 0.35), INK, 3.0, c)
+		_blob(PackedVector2Array([tp + Vector2(0, -62), tp + Vector2(18, -26), tp + Vector2(-18, -26)]), Color(1, 1, 1), INK, 2.0, c)
+		c.draw_rect(Rect2(tp + Vector2(-5, 10), Vector2(10, 14)), Color(0.45, 0.3, 0.2))
+	var ig: = Vector2(400, 40)
+	_blob(_ellipse(ig, Vector2(54, 40), 24).slice(12, 25), Color(0.96, 0.98, 1.0), INK, 3.0, c)
+	for k in 3:
+		c.draw_arc(ig, 18.0 + k * 12.0, PI, TAU, 12, Color(0.7, 0.8, 0.92), 2.0, true)
+	_pond_water(c, Color(0.92, 0.97, 1.0), 4.0)
+	_pier(c, Color(0.7, 0.78, 0.86))
+
+
+func _bg_caverna(c: CanvasItem, ext: Rect2, r: RandomNumberGenerator) -> void:
+	# caverna: pedra roxa, estalactites e cristais que brilham
+	c.draw_rect(ext, Color(0.2, 0.15, 0.28))
+	for i in 40:
+		var p: = Vector2(r.randf_range(ext.position.x, ext.end.x), r.randf_range(ext.position.y, ext.end.y))
+		_blob(_ellipse(p, Vector2(r.randf_range(20, 46), r.randf_range(12, 26)), 12), Color(0.26, 0.2, 0.36), Color(0, 0, 0, 0), 0.0, c)
+	var x: = ext.position.x
+	while x < ext.end.x:
+		var h: = r.randf_range(30, 80)
+		_blob(PackedVector2Array([Vector2(x, ext.position.y), Vector2(x + 34, ext.position.y), Vector2(x + 17, ext.position.y + 20 + h)]), Color(0.32, 0.25, 0.42), INK, 2.5, c)
+		x += r.randf_range(40, 80)
+	for cp: Vector2 in [Vector2(320, 500), Vector2(980, 520), Vector2(300, 160), Vector2(1000, 180), Vector2(-50, 420), Vector2(1330, 420)]:
+		for k in 3:
+			var b: = cp + Vector2((k - 1) * 18, 0)
+			var ht: = 40.0 + (8 - k * 10) * (1 if k != 1 else -2)
+			var col: = Color(0.6, 0.85, 1.0) if k != 1 else Color(0.85, 0.5, 1.0)
+			_blob(PackedVector2Array([b + Vector2(-9, 0), b + Vector2(0, -ht), b + Vector2(9, 0)]), col, INK, 2.0, c)
+		c.draw_circle(cp + Vector2(0, -20), 40, Color(0.7, 0.5, 1.0, 0.12))
+	_pond_water(c, Color(0.42, 0.36, 0.5), 5.0)
+	_pier(c, Color(0.5, 0.42, 0.36))
+
+
+func _bg_pantano(c: CanvasItem, ext: Rect2, r: RandomNumberGenerator) -> void:
+	# pântano: lama, raízes de mangue, cogumelos e névoa
+	_grass_fill(c, ext, r, Color(0.36, 0.45, 0.2))
+	for i in 30:
+		var p: = Vector2(r.randf_range(ext.position.x, ext.end.x), r.randf_range(ext.position.y, ext.end.y))
+		_blob(_ellipse(p, Vector2(r.randf_range(18, 40), r.randf_range(8, 16)), 12), Color(0.38, 0.3, 0.18), Color(0, 0, 0, 0), 0.0, c)
+	for tp: Vector2 in [Vector2(330, 90), Vector2(970, 110), Vector2(-40, 330), Vector2(1330, 330), Vector2(320, 520), Vector2(990, 540)]:
+		for k in 4:
+			var rt: = tp + Vector2(-30 + k * 20, 40)
+			c.draw_line(tp + Vector2(0, -10), rt, INK, 7.0, true)
+			c.draw_line(tp + Vector2(0, -10), rt, Color(0.45, 0.33, 0.2), 4.0, true)
+		_bush(c, tp + Vector2(0, -30), 1.1, Color(0.3, 0.45, 0.18))
+		_blob(_ellipse(tp + Vector2(36, 34), Vector2(10, 6)), Color(0.85, 0.3, 0.25), INK, 2.0, c)
+		c.draw_line(tp + Vector2(36, 38), tp + Vector2(36, 48), Color(0.95, 0.9, 0.8), 4.0)
+	_pond_water(c, Color(0.42, 0.35, 0.2), 4.0)
+	_reeds(c, [2.5, 2.8, 3.4, 0.3, 0.6, 6.0, 4.0, 5.2])
+	_pier(c, Color(0.5, 0.38, 0.22))
+
+
+func _bg_nuvens(c: CanvasItem, ext: Rect2, r: RandomNumberGenerator) -> void:
+	# céu com arco-íris; o lago é uma nuvem que flutua
+	c.draw_polygon(PackedVector2Array([ext.position, Vector2(ext.end.x, ext.position.y), ext.end, Vector2(ext.position.x, ext.end.y)]),
+		PackedColorArray([Color(0.45, 0.62, 0.98), Color(0.55, 0.7, 1.0), Color(0.98, 0.8, 0.92), Color(0.9, 0.8, 1.0)]))
+	var rc: = Vector2(646, 560)
+	var cols: = [Color(0.95, 0.3, 0.3), Color(1.0, 0.6, 0.2), Color(1.0, 0.9, 0.3), Color(0.4, 0.85, 0.4), Color(0.35, 0.6, 0.98), Color(0.6, 0.4, 0.9)]
+	for k in cols.size():
+		c.draw_arc(rc, 600.0 - k * 16.0, PI * 1.05, PI * 1.95, 48, Color(cols[k], 0.55), 16.0, true)
+	for i in 14:
+		var p: = Vector2(r.randf_range(ext.position.x, ext.end.x), r.randf_range(ext.position.y, ext.end.y))
+		_cloud(c, p, r.randf_range(0.6, 1.4), Color(1, 1, 1, 0.85))
+	_blob(_pond(1.24), Color(1, 1, 1), INK, 3.0, c)
+	_pond_water(c, Color(1.0, 1.0, 1.0), 4.0)
+	_pier(c, Color(0.95, 0.85, 0.6))
+
+
+func _cloud(c: CanvasItem, p: Vector2, s: float, col: Color) -> void:
+	for b: Vector3 in [Vector3(-26, 4, 18), Vector3(0, -6, 24), Vector3(26, 4, 18), Vector3(10, 8, 16), Vector3(-12, 8, 16)]:
+		c.draw_circle(p + Vector2(b.x, b.y) * s, b.z * s, col)
+
+
+func _paint() -> void:
 	_scene_live()
 	_left_panel()
 	_bar_panel()
 	match phase:
 		"intro": _intro_card()
+		"chefe": _boss_card()
 		"resultado":
 			if last == "pego":
 				_card()
@@ -1140,63 +1068,106 @@ func _paint() -> void :
 		_dex_card()
 
 
-func _scene_live() -> void :
+func _scene_live() -> void:
 	var ext: = _ext()
-
-	if wi == 1:
-		for i in 18:
-			var y: = 110.0 + (i * 53) % 360
-			var x: = fmod(time * (60.0 + (i % 4) * 18.0) + i * 157.0, ext.size.x + 120.0) + ext.position.x - 60.0
-			canvas.draw_line(Vector2(x, y), Vector2(x + 34, y), Color(1, 1, 1, 0.35), 3.0, true)
-	elif wi == 2:
-		for i in 14:
-			var y: = 90.0 + (i * 41) % 420
-			var x: = fmod(i * 137.0 + time * 14.0 * (1 + i % 3), ext.size.x + 80.0) + ext.position.x - 40.0
-			var wv: = 10.0 + 4.0 * sin(time * 2.0 + i)
-			canvas.draw_arc(Vector2(x, y), wv, PI * 1.15, PI * 1.85, 8, Color(1, 1, 1, 0.45), 3.0, true)
-
-		var gx: = fmod(time * 40.0, ext.size.x + 200.0) + ext.position.x - 100.0
-		var gy: = 30.0 + sin(time) * 6.0
-		var fl: = sin(time * 8.0) * 6.0
-		canvas.draw_polyline(PackedVector2Array([Vector2(gx - 16, gy - fl), Vector2(gx, gy), Vector2(gx + 16, gy - fl)]), INK, 3.0, true)
-	else:
-		for i in 7:
-			var a: = i * 2.1 + time * 0.12
-			var p: = POND_C + Vector2(cos(a) * POND_R.x * 0.55, sin(a * 1.3) * POND_R.y * 0.5)
-			var w: = 16.0 + 8.0 * sin(time * 1.7 + i)
-			canvas.draw_line(p - Vector2(w, 0), p + Vector2(w, 0), Color(1, 1, 1, 0.35), 3.0, true)
-		for pd: Array in pads:
-			_pad(pd[0], pd[1], pd[2] + sin(time * 0.8 + pd[1]) * 0.08, pd[3])
+	match wi:
+		1:
+			for i in 18:
+				var y: = 110.0 + (i * 53) % 360
+				var x: = fmod(time * (60.0 + (i % 4) * 18.0) + i * 157.0, ext.size.x + 120.0) + ext.position.x - 60.0
+				canvas.draw_line(Vector2(x, y), Vector2(x + 34, y), Color(1, 1, 1, 0.35), 3.0, true)
+		2:
+			for i in 14:
+				var y: = 90.0 + (i * 41) % 420
+				var x: = fmod(i * 137.0 + time * 14.0 * (1 + i % 3), ext.size.x + 80.0) + ext.position.x - 40.0
+				var wv: = 10.0 + 4.0 * sin(time * 2.0 + i)
+				canvas.draw_arc(Vector2(x, y), wv, PI * 1.15, PI * 1.85, 8, Color(1, 1, 1, 0.45), 3.0, true)
+			var gx: = fmod(time * 40.0, ext.size.x + 200.0) + ext.position.x - 100.0
+			var gy: = 30.0 + sin(time) * 6.0
+			var fl: = sin(time * 8.0) * 6.0
+			canvas.draw_polyline(PackedVector2Array([Vector2(gx - 16, gy - fl), Vector2(gx, gy), Vector2(gx + 16, gy - fl)]), INK, 3.0, true)
+		4:
+			# placas de gelo boiando
+			for i in 6:
+				var a: = i * 1.7 + time * 0.08
+				var p: = POND_C + Vector2(cos(a) * POND_R.x * 0.62, sin(a * 1.2) * POND_R.y * 0.55)
+				var pts: = PackedVector2Array()
+				for k in 6:
+					var aa: = TAU * k / 6.0 + i
+					pts.append(p + Vector2(cos(aa) * (18.0 + (k % 2) * 7.0), sin(aa) * (11.0 + (k % 3) * 3.0)))
+				_blob(pts, Color(0.95, 0.98, 1.0, 0.95), INK, 2.0)
+			for i in 30:
+				var dr: Array = drops_rain[i]
+				var sx: = ext.position.x + fmod(float(dr[0]) * ext.size.x + sin(time + i) * 30.0, ext.size.x)
+				var sy: = ext.position.y + fmod(float(dr[1]) * ext.size.y + time * 50.0 * float(dr[2]), ext.size.y)
+				canvas.draw_circle(Vector2(sx, sy), 3.0, Color(1, 1, 1, 0.9))
+		5:
+			# vagalumes de cristal
+			for i in 16:
+				var dr: Array = drops_rain[i]
+				var p: = Vector2(ext.position.x + float(dr[0]) * ext.size.x + sin(time * 0.6 + i) * 30.0, 60.0 + float(dr[1]) * 500.0 + cos(time * 0.8 + i) * 20.0)
+				var a: = 0.5 + 0.5 * sin(time * 2.5 + i * 1.3)
+				canvas.draw_circle(p, 8, Color(0.7, 0.5, 1.0, 0.18 * a))
+				canvas.draw_circle(p, 3, Color(0.85, 0.75, 1.0, 0.9 * a))
+		6:
+			# bolhas do pântano
+			for i in 10:
+				var k: = fmod(time * 0.6 + i * 0.37, 1.0)
+				var a: = i * 2.3
+				var p: = POND_C + Vector2(cos(a) * POND_R.x * 0.6, sin(a * 1.4) * POND_R.y * 0.55)
+				canvas.draw_arc(p + Vector2(0, -k * 10.0), 4.0 + k * 9.0, 0, TAU, 12, Color(0.85, 0.95, 0.6, 1.0 - k), 2.5, true)
+			for pd: Array in pads:
+				_pad(pd[0], pd[1] * 0.8, pd[2] + sin(time * 0.8 + pd[1]) * 0.08, false)
+		7:
+			for i in 6:
+				var x: = fmod(i * 233.0 + time * (10.0 + i * 3.0), ext.size.x + 200.0) + ext.position.x - 100.0
+				_cloud(canvas, Vector2(x, 40.0 + (i * 71) % 160), 0.8, Color(1, 1, 1, 0.75))
+		_:
+			for i in 7:
+				var a: = i * 2.1 + time * 0.12
+				var p: = POND_C + Vector2(cos(a) * POND_R.x * 0.55, sin(a * 1.3) * POND_R.y * 0.5)
+				var w: = 16.0 + 8.0 * sin(time * 1.7 + i)
+				canvas.draw_line(p - Vector2(w, 0), p + Vector2(w, 0), Color(1, 1, 1, 0.35), 3.0, true)
+			for pd: Array in pads:
+				_pad(pd[0], pd[1], pd[2] + sin(time * 0.8 + pd[1]) * 0.08, pd[3])
 	_bucket()
 	_fishing()
 	_weather(ext)
 	_banner()
 
 
-func _weather(ext: Rect2) -> void :
-	match mod:
-		"chuva":
-			for dr: Array in drops_rain:
-				var x: = ext.position.x + fmod(float(dr[0]) * ext.size.x + time * 120.0 * float(dr[2]), ext.size.x)
-				var y: = ext.position.y + fmod(float(dr[1]) * ext.size.y + time * 700.0 * float(dr[2]), ext.size.y)
-				canvas.draw_line(Vector2(x, y), Vector2(x - 6, y + 22), Color(0.85, 0.92, 1.0, 0.55), 2.0)
-		"vento":
-			for i in 14:
-				var dr: Array = drops_rain[i]
-				var w: = wind_at(fight) if not fight.is_empty() else sin(time * 0.9)
-				var x: = ext.position.x + fmod(float(dr[0]) * ext.size.x + time * 260.0 * float(dr[2]), ext.size.x)
-				var y: = ext.position.y + float(dr[1]) * ext.size.y + sin(time * 3.0 + i) * 20.0 - w * 10.0
-				if i % 2 == 0:
-					_blob(_ellipse(Vector2(x, y), Vector2(8, 4), 10, time * 4.0 + i), Color(0.55, 0.75, 0.3), INK, 1.5)
-				else:
-					canvas.draw_line(Vector2(x, y), Vector2(x + 50, y), Color(1, 1, 1, 0.4), 2.5, true)
-		"noite":
-			for i in 10:
-				var dr: Array = drops_rain[i]
-				var p: = Vector2(ext.position.x + float(dr[0]) * ext.size.x + sin(time * 0.7 + i) * 30.0, 100.0 + float(dr[1]) * 420.0 + cos(time * 0.9 + i) * 20.0)
-				var a: = 0.5 + 0.5 * sin(time * 3.0 + i * 1.7)
-				canvas.draw_circle(p, 7, Color(1, 1, 0.5, 0.2 * a))
-				canvas.draw_circle(p, 3, Color(1, 1, 0.6, 0.9 * a))
+func _weather(ext: Rect2) -> void:
+	var rain: = mod == "chuva" or event == "tempestade"
+	if rain:
+		for dr: Array in drops_rain:
+			var x: = ext.position.x + fmod(float(dr[0]) * ext.size.x + time * 120.0 * float(dr[2]), ext.size.x)
+			var y: = ext.position.y + fmod(float(dr[1]) * ext.size.y + time * 700.0 * float(dr[2]), ext.size.y)
+			canvas.draw_line(Vector2(x, y), Vector2(x - 6, y + 22), Color(0.85, 0.92, 1.0, 0.55), 2.0)
+	if event == "tempestade" and fmod(time, 5.0) < 0.12:
+		canvas.draw_rect(ext, Color(1, 1, 0.9, 0.35))
+	if mod == "vento" or event == "tempestade":
+		for i in 14:
+			var dr: Array = drops_rain[i]
+			var w: = wind_at(fight) if not fight.is_empty() else sin(time * 0.9)
+			var x: = ext.position.x + fmod(float(dr[0]) * ext.size.x + time * 260.0 * float(dr[2]), ext.size.x)
+			var y: = ext.position.y + float(dr[1]) * ext.size.y + sin(time * 3.0 + i) * 20.0 - w * 10.0
+			if i % 2 == 0:
+				_blob(_ellipse(Vector2(x, y), Vector2(8, 4), 10, time * 4.0 + i), Color(0.55, 0.75, 0.3), INK, 1.5)
+			else:
+				canvas.draw_line(Vector2(x, y), Vector2(x + 50, y), Color(1, 1, 1, 0.4), 2.5, true)
+	if mod == "noite":
+		for i in 10:
+			var dr: Array = drops_rain[i]
+			var p: = Vector2(ext.position.x + float(dr[0]) * ext.size.x + sin(time * 0.7 + i) * 30.0, 100.0 + float(dr[1]) * 420.0 + cos(time * 0.9 + i) * 20.0)
+			var a: = 0.5 + 0.5 * sin(time * 3.0 + i * 1.7)
+			canvas.draw_circle(p, 7, Color(1, 1, 0.5, 0.2 * a))
+			canvas.draw_circle(p, 3, Color(1, 1, 0.6, 0.9 * a))
+	if event == "cardume" and phase in ["pronto", "lancando", "esperando", "intro"]:
+		# cardume: sombras de peixinhos rodando no lago
+		for i in 9:
+			var a: = time * 0.9 + i * 0.25
+			var p: = POND_C + Vector2(cos(a) * 140.0, sin(a) * 80.0) + Vector2(sin(i * 3.1) * 20.0, cos(i * 1.7) * 14.0)
+			_fish_shadow(p, 26.0, -1.0 if sin(a) > 0.0 else 1.0, time * 10.0 + i)
 
 
 func _pad(c: Vector2, r: float, cut: float, flower: bool) -> void :
@@ -1228,91 +1199,117 @@ func _bucket() -> void :
 
 
 
-func _left_panel() -> void :
+func _left_panel() -> void:
 	canvas.draw_style_box(sb_paper, LEFT)
 	var cx: = LEFT.get_center().x
 	var x0: = LEFT.position.x
 	var y: = LEFT.position.y
-	var acc: Color = WORLDS[wi]["accent"]
-	var boss: bool = lv["goal"] == "chefe"
+	var acc: Color = water()["accent"]
+	var boss: = _boss_next() or boss_cast
+	var n: = PD.spot_count(plan)
 	var hr: = Rect2(x0 + 10, y + 10, LEFT.size.x - 20, 52)
 	canvas.draw_style_box(sbox_cached(Ui.RED if boss else acc.darkened(0.15), INK, 14, 3), hr)
-	_text(Vector2(cx, y + 36), ("CHEFE · Fase %d" if boss else "Fase %d") % lvl_i, 22, Color.WHITE, LEFT.size.x, 6)
-	_text(Vector2(cx, y + 55), String(WORLDS[wi]["name"]), 14, Color.WHITE, LEFT.size.x, 4)
-
-	_text(Vector2(cx, y + 92), "Meta", 16, INK.lightened(0.35), LEFT.size.x)
-	_text(Vector2(cx, y + 118), goal_text(lv) if not boss else String(species(lv["target"])["name"]), 19 if not boss else 17, INK, LEFT.size.x - 16)
-	var gv: = goal_value(lv, catches)
-	var gn: = float(lv["n"])
-	var br: = Rect2(x0 + 22, y + 132, LEFT.size.x - 44, 22)
-	canvas.draw_style_box(sbox_cached(Color(0.85, 0.8, 0.7), INK, 10, 2), br)
-	var k: = clampf(gv / maxf(0.01, gn), 0.0, 1.0)
-	if k > 0.02:
-		canvas.draw_style_box(sbox_cached(Ui.GREEN, INK, 10, 2), Rect2(br.position, Vector2(maxf(20.0, br.size.x * k), br.size.y)))
-	var gtxt: = ("%s / %s" % [kg_text(gv), kg_text(gn)]) if lv["goal"] == "peso" else "%d / %d" % [int(gv), int(gn)]
-	_text(Vector2(cx, br.position.y + 17), gtxt, 15, Color.WHITE, br.size.x, 4)
-
-	var yy: = y + 168
+	var head: = "CHEFE FINAL" if boss_kind == "final" else ("Ponto %d de %d" % [spot_i + 1, n])
+	_text(Vector2(cx, y + 34), head, 20, Color.WHITE, LEFT.size.x, 6)
+	_text(Vector2(cx, y + 54), String(water()["name"]), 14, Color.WHITE, LEFT.size.x, 4)
+	# rota: uma bolinha por ponto (cor da água), coroa no chefe final
+	var ry: = y + 84
+	var gap: = minf(24.0, (LEFT.size.x - 40) / maxf(1.0, n - 1))
+	var rx0: = cx - gap * (n - 1) * 0.5
+	canvas.draw_line(Vector2(rx0, ry), Vector2(rx0 + gap * (n - 1), ry), INK.lightened(0.4), 3.0)
+	for i in n:
+		var sp: Dictionary = plan["spots"][i]
+		var p: = Vector2(rx0 + gap * i, ry)
+		var col: Color = PD.WATERS[int(sp["water"])]["accent"]
+		var rr: = 9.0 if i == spot_i else 6.5
+		if i < spot_i:
+			col = col.darkened(0.35)
+		canvas.draw_circle(p, rr, col)
+		canvas.draw_arc(p, rr, 0, TAU, 16, INK, 2.5 if i == spot_i else 1.5, true)
+		if String(sp["boss_kind"]) == "final":
+			_crown(p + Vector2(0, -15), 0.7)
+		elif String(sp["boss_kind"]) == "meio":
+			_text(p + Vector2(0, -12), "!", 14, Ui.RED, 20, 3, Color.WHITE)
+		if i == spot_i:
+			canvas.draw_arc(p, rr + 4.0 + sin(time * 5.0) * 1.5, 0, TAU, 18, Color(1, 1, 1, 0.9), 2.0, true)
+	var yy: = ry + 22
+	# clima e evento
+	var chips: Array = []
 	if mod != "":
-		var mr: = Rect2(x0 + 14, yy, LEFT.size.x - 28, 44)
-		canvas.draw_style_box(sbox_cached(Color(0.3, 0.32, 0.5) if mod == "noite" else (Color(0.45, 0.55, 0.7) if mod == "chuva" else Color(0.75, 0.68, 0.45)), INK, 12, 2), mr)
-		_mod_icon(mr.position + Vector2(24, 22), mod)
-		_text(Vector2(mr.position.x + 44, mr.position.y + 19), String(MODS[mod]["name"]), 16, Color.WHITE, 0.0, 4)
-		_text(Vector2(mr.position.x + 44, mr.position.y + 37), String(MODS[mod]["desc"]), 12, Color.WHITE, 0.0, 3)
-		yy += 52
-
-	if timed:
-		var cc: = Vector2(cx, yy + 46)
-		var fr: = clock / maxf(1.0, float(lv["time"]))
-		canvas.draw_circle(cc, 38, Color(0.98, 0.98, 0.95))
-		canvas.draw_arc(cc, 30, - PI * 0.5, - PI * 0.5 + TAU * fr, 32, Ui.RED if fr < 0.2 else Ui.GREEN, 10.0, true)
-		canvas.draw_arc(cc, 38, 0, TAU, 32, INK, 3.0, true)
-		_text(cc + Vector2(0, 8), "%d" % ceili(clock), 24, INK, 70)
-		yy += 98
-	else:
-		_text(Vector2(cx, yy + 16), "Chances" if boss else "Lances", 18, INK, LEFT.size.x)
-		var per: = 5
-		for i in casts:
-			var row: = int(i / per)
-			var nrow: = mini(per, casts - row * per)
-			var p: = Vector2(cx + (i % per - (nrow - 1) * 0.5) * 40.0, yy + 44 + row * 36)
-			var used_i: = i < cast_n
-			var col: = Color(0.6, 0.55, 0.5) if used_i else Ui.RED
-			if used_i and _cast_result(i) == "pego":
-				col = Ui.GREEN
-			_bobber(p, 0.9, col, 0.0, used_i)
-		yy += 44 + 36 * ceili(casts / float(per)) - 6
-	if linha and not linha_used:
-		_text(Vector2(cx, yy + 4), "Linha de Aço pronta", 13, Ui.BLUE.darkened(0.2), LEFT.size.x)
-
-	yy += 14
+		chips.append([mod, String(MODS[mod]["name"]), String(MODS[mod]["desc"]), Color(0.3, 0.32, 0.5) if mod == "noite" else (Color(0.45, 0.55, 0.7) if mod == "chuva" else Color(0.75, 0.68, 0.45))])
+	if event != "":
+		chips.append([event, String(PD.EVENTS[event]["name"]), String(PD.EVENTS[event]["desc"]), Color(0.25, 0.55, 0.75) if event == "cardume" else Color(0.4, 0.3, 0.55)])
+	if bool(water()["bonus"]) and chips.size() < 2:
+		chips.append(["bonus", "Água de bônus", String(water().get("desc", "")), acc.darkened(0.25)])
+	for ch: Array in chips:
+		var mr: = Rect2(x0 + 12, yy, LEFT.size.x - 24, 40)
+		canvas.draw_style_box(sbox_cached(ch[3], INK, 12, 2), mr)
+		_mod_icon(mr.position + Vector2(22, 20), String(ch[0]))
+		_text(Vector2(mr.position.x + 42, mr.position.y + 17), String(ch[1]), 15, Color.WHITE, 0.0, 4)
+		_text(Vector2(mr.position.x + 42, mr.position.y + 33), String(ch[2]), 10, Color.WHITE, 0.0, 3)
+		yy += 46
+	# linhas do carretel (vidas) e chances contra o chefe
+	yy += 4
+	if boss_kind == "final" and (_boss_next() or boss_cast):
+		_text(Vector2(cx, yy + 14), "Chances contra o chefe", 15, INK, LEFT.size.x)
+		for i in int(plan["chances"]):
+			var p: = Vector2(cx + (i - (int(plan["chances"]) - 1) * 0.5) * 34.0, yy + 36)
+			_bobber(p, 0.85, Ui.RED if i < chances else Color(0.6, 0.55, 0.5), 0.0, i >= chances)
+		yy += 54
+	_text(Vector2(cx, yy + 14), "Linhas", 15, INK, LEFT.size.x)
+	var per: = 7
+	for i in lines0:
+		var p: = Vector2(cx + (i % per - (mini(per, lines0) - 1) * 0.5) * 26.0, yy + 34 + int(i / float(per)) * 24)
+		_spool(p, i < lines)
+	yy += 34 + 24 * ceili(lines0 / float(per)) - 8
+	if free_esc > 0:
+		_text(Vector2(cx, yy + 6), "linha reforçada x%d" % free_esc, 12, Ui.BLUE.darkened(0.2), LEFT.size.x)
+		yy += 12
+	if not boss_cast and not _boss_next():
+		_text(Vector2(cx, yy + 18), "Lance %d de %d" % [mini(cast_i + 1, spot_casts), spot_casts] + ("  · chefe!" if boss_pending else ""), 14, INK.lightened(0.2), LEFT.size.x)
+		yy += 22
+	yy += 8
 	canvas.draw_line(Vector2(x0 + 20, yy), Vector2(LEFT.end.x - 20, yy), INK.lightened(0.5), 2.0)
-	var room: = int((BAIT_BTN.position.y - 8 - (yy + 10)) / 40.0)
+	var room: = maxi(0, int((BAIT_BTN.position.y - 8 - (yy + 10)) / 34.0))
 	if catches.is_empty():
-		_text(Vector2(cx, yy + 30), "balde vazio", 15, INK.lightened(0.35), LEFT.size.x)
+		_text(Vector2(cx, yy + 28), "balde vazio", 15, INK.lightened(0.35), LEFT.size.x)
 	var from: = maxi(0, catches.size() - room)
 	for i in range(from, catches.size()):
 		var c: Dictionary = catches[i]
-		var ry: = yy + 30 + (i - from) * 40
-		_fish(Vector2(x0 + 40, ry - 5), 32.0, c["f"], 1.0, time * 3.0 + i)
-		_text(Vector2(x0 + 66, ry), String(c["f"]["name"]).split(" ")[0], 15, INK)
-		_text(Vector2(LEFT.end.x - 14 - 70, ry), kg_text(float(c["kg"])), 13, (RARITY[c["f"]["rarity"]]["color"] as Color).darkened(0.25), 0.0)
-
+		var cy: = yy + 26 + (i - from) * 34
+		_fish(Vector2(x0 + 36, cy - 5), 28.0, c["f"], 1.0, time * 3.0 + i)
+		_text(Vector2(x0 + 58, cy), String(c["f"]["name"]).split(" ")[0], 14, INK)
+		_text(Vector2(LEFT.end.x - 14 - 66, cy), kg_text(float(c["kg"])), 12, (RARITY[c["f"]["rarity"]]["color"] as Color).darkened(0.25), 0.0)
 	if _bait_ok() or bait_on:
 		var on: = bait_on
 		canvas.draw_style_box(sbox_cached(Color(0.95, 0.6, 0.55) if not on else Color(0.75, 0.9, 0.6), INK, 14, 3), BAIT_BTN)
 		_worm(BAIT_BTN.position + Vector2(28, 26))
 		_text(Vector2(BAIT_BTN.position.x + 52, BAIT_BTN.position.y + 22), "Minhocão" if not on else "Isca ativa!", 17, INK)
-		_text(Vector2(BAIT_BTN.position.x + 52, BAIT_BTN.position.y + 41), ("toque: usar (%d)" % item_count("minhocao")) if not on else "mais raros", 13, INK.lightened(0.2))
+		_text(Vector2(BAIT_BTN.position.x + 52, BAIT_BTN.position.y + 41), ("toque: usar (%d)" % item_count("minhocao")) if not on else "mais raros aqui", 13, INK.lightened(0.2))
 	var dex_ok: = _dex_ok()
 	canvas.draw_style_box(sbox_cached(Ui.BLUE if dex_ok else Color(0.6, 0.62, 0.68), INK, 14, 3), DEX_BTN)
 	_book(DEX_BTN.position + Vector2(30, 27))
 	_text(Vector2(DEX_BTN.position.x + 56, DEX_BTN.position.y + 25), "Peixedex", 19, Color.WHITE, 0.0, 5)
-	_text(Vector2(DEX_BTN.position.x + 56, DEX_BTN.position.y + 44), "%d / %d espécies" % [dex.size(), dex_total()], 13, Color.WHITE, 0.0, 3)
+	_text(Vector2(DEX_BTN.position.x + 56, DEX_BTN.position.y + 44), "%d / %d espécies" % [PD.dex_count(dex), dex_total()], 13, Color.WHITE, 0.0, 3)
 
 
-func _cast_result(i: int) -> String:
-	return results[i] if i < results.size() else ""
+# carretel de linha (vida): cheio ou vazio
+func _spool(p: Vector2, full: bool) -> void:
+	var col: = Color(0.85, 0.3, 0.25) if full else Color(0.78, 0.74, 0.7)
+	_blob(PackedVector2Array([p + Vector2(-9, -10), p + Vector2(9, -10), p + Vector2(9, 10), p + Vector2(-9, 10)]), Color(0.75, 0.55, 0.32), INK, 2.0)
+	canvas.draw_rect(Rect2(p + Vector2(-6, -7), Vector2(12, 14)), col)
+	if full:
+		for k in 3:
+			canvas.draw_line(p + Vector2(-6, -4 + k * 4), p + Vector2(6, -4 + k * 4), col.lightened(0.35), 1.5)
+	else:
+		canvas.draw_line(p + Vector2(-5, -5), p + Vector2(5, 5), INK.lightened(0.4), 2.0)
+
+
+func _crown(c: Vector2, s: float) -> void:
+	var w: = 12.0 * s
+	var h: = 10.0 * s
+	_blob(PackedVector2Array([c + Vector2(-w, h * 0.5), c + Vector2(-w, -h * 0.5), c + Vector2(-w * 0.5, 0), c + Vector2(0, -h * 0.7),
+		c + Vector2(w * 0.5, 0), c + Vector2(w, -h * 0.5), c + Vector2(w, h * 0.5)]), Ui.GOLD, INK, 2.0)
 
 
 func _mod_icon(c: Vector2, m: String) -> void :
@@ -1325,6 +1322,15 @@ func _mod_icon(c: Vector2, m: String) -> void :
 		"noite":
 			canvas.draw_circle(c, 12, Color(1.0, 0.95, 0.7))
 			canvas.draw_circle(c + Vector2(6, -4), 10, Color(0.3, 0.32, 0.5))
+		"cardume":
+			for k in 3:
+				_fish(c + Vector2(-6 + k * 5, -8 + k * 7), 14.0, {"color": Color(0.8, 0.9, 1.0), "color2": Color(0.4, 0.6, 0.9), "size": 1.0}, 1.0, time * 8.0 + k)
+		"tempestade":
+			for b: Vector3 in [Vector3(-8, -4, 9), Vector3(4, -8, 11), Vector3(12, -2, 8)]:
+				canvas.draw_circle(c + Vector2(b.x, b.y), b.z, Color(0.55, 0.55, 0.65))
+			_blob(PackedVector2Array([c + Vector2(2, 0), c + Vector2(-6, 10), c + Vector2(0, 10), c + Vector2(-4, 18), c + Vector2(8, 6), c + Vector2(2, 6)]), Ui.GOLD, INK, 1.5)
+		"bonus":
+			_sparkle(c, 12.0)
 		_:
 			for i in 3:
 				canvas.draw_arc(c + Vector2(-4, -8 + i * 8), 8, - PI * 0.9, PI * 0.4, 8, Color.WHITE, 3.0, true)
@@ -1362,7 +1368,9 @@ func _fishing() -> void :
 	var tip: = ROD_TIP
 	if phase == "briga":
 		tip += (bob - ROD_TIP).normalized() * 10.0 + Vector2(sin(time * 17.0) * 3.0, 0)
-	var rc: = Color(0.72, 0.45, 0.22) if not rod else Color(0.55, 0.75, 0.3)
+	var rc: = _rod_color()
+	# o pescador escolhido no píer, segurando a vara
+	ART.draw_hero(canvas, hero_look, hero_lv, HERO_R, time, false)
 	canvas.draw_line(ROD_BASE, tip, INK, 10.0, true)
 	canvas.draw_line(ROD_BASE, tip, rc, 6.0, true)
 	if rod:
@@ -1443,6 +1451,13 @@ func _fishing() -> void :
 		_text(bang + Vector2(0, 13), "!", 36, Color(1, 1, 1), 40, 6)
 
 
+func _rod_color() -> Color:
+	for g: String in ["vara_arpao", "vara_mestre", "vara_telescopica", "vara_carbono", "vara_fibra", "vara_bambu"]:
+		if gear_level(g) > 0:
+			return ART.rod_color(g)
+	return Color(0.72, 0.45, 0.22) if not rod else Color(0.55, 0.75, 0.3)
+
+
 func _rings_drops() -> void :
 	for rg: Array in rings:
 		var age: float = rg[1]
@@ -1502,7 +1517,87 @@ func _fish_shadow(c: Vector2, sz: float, dir: float, wig: float) -> void :
 
 
 
+# Chefes com corpo próprio: polvo, enguia e baleia.
+func _fish_special(c: Vector2, ln: float, f: Dictionary, dir: float, wig: float, shape: String) -> void:
+	var col: Color = f.get("color", Color.WHITE)
+	var col2: Color = f.get("color2", col.darkened(0.3))
+	var lw: = maxf(1.5, ln * 0.035)
+	match shape:
+		"polvo":
+			var r: = ln * 0.3
+			var hc: = c + Vector2(0, -r * 0.35)
+			for k in 6:
+				var bx: = -r * 0.8 + k * r * 0.32
+				var pts: = PackedVector2Array()
+				for j in 7:
+					var s: = j / 6.0
+					pts.append(c + Vector2(bx + sin(wig + k * 1.3 + s * 3.0) * r * 0.25 * s, r * 0.2 + s * r * 0.9))
+				canvas.draw_polyline(pts, INK, r * 0.28 + 3.0, true)
+				canvas.draw_polyline(pts, col2, r * 0.28, true)
+				canvas.draw_circle(pts[3], r * 0.05, col.lightened(0.4))
+			_blob(_ellipse(hc, Vector2(r * 1.0, r * 0.95), 22), col, INK, lw)
+			canvas.draw_colored_polygon(_ellipse(hc + Vector2(-r * 0.3, -r * 0.4), Vector2(r * 0.25, r * 0.18), 10), Color(1, 1, 1, 0.35))
+			# máscara de ladrão
+			var mask: = Rect2(hc + Vector2(-r * 0.85, -r * 0.05), Vector2(r * 1.7, r * 0.4))
+			canvas.draw_rect(mask, INK)
+			for s in [-1, 1]:
+				var e: = hc + Vector2(s * r * 0.38, r * 0.15)
+				canvas.draw_circle(e, r * 0.16, Color.WHITE)
+				canvas.draw_circle(e + Vector2(dir * r * 0.05, 0), r * 0.08, INK)
+			canvas.draw_arc(hc + Vector2(0, r * 0.55), r * 0.18, 0.2, PI - 0.2, 8, INK, lw, true)
+			# saquinho de moedas roubado
+			var bag: = c + Vector2(dir * r * 1.15, r * 0.5)
+			_blob(_ellipse(bag, Vector2(r * 0.32, r * 0.3), 12), Color(0.85, 0.72, 0.45), INK, lw * 0.7)
+			_text(bag + Vector2(0, r * 0.12), "$", int(maxf(8.0, r * 0.38)), Color(0.5, 0.35, 0.1), r)
+		"enguia":
+			var pts: = PackedVector2Array()
+			var n: = 16
+			for j in n:
+				var s: = j / float(n - 1)
+				pts.append(c + Vector2(dir * (s - 0.5) * ln * 1.1, sin(wig + s * 7.0) * ln * 0.09))
+			canvas.draw_polyline(pts, INK, ln * 0.2 + 4.0, true)
+			canvas.draw_polyline(pts, col, ln * 0.2, true)
+			for j in range(2, n - 2, 3):
+				canvas.draw_circle(pts[j], ln * 0.035, col2)
+			var hd: = pts[n - 1]
+			canvas.draw_circle(hd, ln * 0.13, col)
+			canvas.draw_arc(hd, ln * 0.13, 0, TAU, 14, INK, lw, true)
+			canvas.draw_circle(hd + Vector2(dir * ln * 0.03, -ln * 0.04), ln * 0.045, Color.WHITE)
+			canvas.draw_circle(hd + Vector2(dir * ln * 0.04, -ln * 0.04), ln * 0.022, INK)
+			# faíscas
+			for k in 3:
+				var sp: = pts[(k * 5 + int(wig * 2.0)) % n] + Vector2(0, -ln * 0.16)
+				canvas.draw_polyline(PackedVector2Array([sp, sp + Vector2(4, -6) * ln * 0.012, sp + Vector2(-2, -9) * ln * 0.012, sp + Vector2(5, -16) * ln * 0.012]), col2, maxf(1.5, ln * 0.02), true)
+		"baleia":
+			var rx: = ln * 0.55
+			var ry: = ln * 0.32
+			var tb: = c + Vector2(-dir * rx * 0.9, -ry * 0.1)
+			var sw: = sin(wig * 0.5) * ry * 0.2
+			_blob(PackedVector2Array([tb, tb + Vector2(-dir * ln * 0.25, -ry * 0.8 + sw), tb + Vector2(-dir * ln * 0.12, 0), tb + Vector2(-dir * ln * 0.25, ry * 0.5 + sw)]), col.darkened(0.15), INK, lw)
+			_blob(_ellipse(c, Vector2(rx, ry), 26), col, INK, lw)
+			canvas.draw_colored_polygon(_ellipse(c + Vector2(dir * rx * 0.1, ry * 0.45), Vector2(rx * 0.8, ry * 0.45), 18), col2)
+			for k in 4:
+				canvas.draw_line(c + Vector2(dir * rx * (0.5 - k * 0.25), ry * 0.15), c + Vector2(dir * rx * (0.45 - k * 0.25), ry * 0.8), col2.darkened(0.15), lw * 0.6)
+			var eye: = c + Vector2(dir * rx * 0.55, -ry * 0.1)
+			var awake: bool = fight.get("sp", {}).get("state", "sleep") == "awake" and phase == "briga" and f.get("id", "") == "baleia_dorminhoca"
+			if awake:
+				canvas.draw_circle(eye, ry * 0.18, Color.WHITE)
+				canvas.draw_circle(eye + Vector2(dir * ry * 0.05, 0), ry * 0.09, INK)
+			else:
+				canvas.draw_arc(eye, ry * 0.15, 0.2, PI - 0.2, 8, INK, lw, true)
+			# gorro de dormir
+			var hb: = c + Vector2(dir * rx * 0.1, -ry * 0.92)
+			_blob(PackedVector2Array([hb + Vector2(-rx * 0.35, 0), hb + Vector2(rx * 0.35, 0), hb + Vector2(-dir * rx * 0.6, -ry * 0.7)]), Color(0.4, 0.45, 0.85), INK, lw)
+			canvas.draw_circle(hb + Vector2(-dir * rx * 0.6, -ry * 0.7), ry * 0.13, Color.WHITE)
+			# jato
+			canvas.draw_line(c + Vector2(dir * rx * 0.2, -ry), c + Vector2(dir * rx * 0.2, -ry * 1.4), Color(0.8, 0.92, 1.0), lw * 1.5, true)
+
+
 func _fish(c: Vector2, ln: float, f: Dictionary, dir: float, wig: float) -> void :
+	var shape: String = f.get("shape", "")
+	if shape != "":
+		_fish_special(c, ln, f, dir, wig, shape)
+		return
 	var col: Color = f.get("color", Color(0.6, 0.75, 0.9))
 	var col2: Color = f.get("color2", col.darkened(0.3))
 	var rx: = ln * 0.5
@@ -1565,6 +1660,62 @@ func _fish(c: Vector2, ln: float, f: Dictionary, dir: float, wig: float) -> void
 			for k in 2:
 				var hb: = c + Vector2(dir * rx * (0.3 + k * 0.2), - ry * 0.85)
 				_blob(PackedVector2Array([hb, hb + Vector2(dir * ry * 0.4, - ry * 0.7), hb + Vector2(dir * ry * 0.3, 0)]), Ui.GOLD, INK, maxf(1.0, ln * 0.02))
+		"cachecol":
+			var nk: = c + Vector2(dir * rx * 0.3, 0)
+			canvas.draw_line(nk + Vector2(0, -ry * 0.9), nk + Vector2(0, ry * 0.9), INK, ry * 0.42 + 2.0)
+			canvas.draw_line(nk + Vector2(0, -ry * 0.9), nk + Vector2(0, ry * 0.9), col2, ry * 0.42)
+			_blob(PackedVector2Array([nk + Vector2(0, ry * 0.5), nk + Vector2(-dir * rx * 0.3, ry * 1.2), nk + Vector2(-dir * rx * 0.1, ry * 1.3)]), col2, INK, maxf(1.0, ln * 0.02))
+		"gelo":
+			for k in 3:
+				var sp: = c + Vector2(dir * (rx * 0.2 - k * rx * 0.3), -ry * 0.1 + (k % 2) * ry * 0.3)
+				_sparkle(sp, ry * 0.18)
+		"chifre_narval":
+			var nose: = c + Vector2(dir * rx * 0.9, -ry * 0.25)
+			var tipn: = nose + Vector2(dir * ln * 0.45, -ry * 0.5)
+			_blob(PackedVector2Array([nose + Vector2(0, -ry * 0.1), tipn, nose + Vector2(0, ry * 0.12)]), Color(0.98, 0.95, 0.85), INK, maxf(1.0, ln * 0.02))
+			for k in 3:
+				var q: = nose.lerp(tipn, 0.25 + k * 0.22)
+				canvas.draw_line(q + Vector2(0, -ry * 0.06), q + Vector2(-dir * ry * 0.06, ry * 0.06), INK, 1.0)
+		"cego":
+			canvas.draw_circle(eye, ry * 0.32, col)
+			canvas.draw_line(eye + Vector2(-ry * 0.2, 0), eye + Vector2(ry * 0.2, 0), INK, maxf(1.5, ln * 0.03), true)
+			canvas.draw_line(c + Vector2(dir * rx * 0.9, 0), c + Vector2(dir * rx * 1.25, -ry * 0.4), INK, maxf(1.0, ln * 0.02), true)
+		"lanterna":
+			var st: = c + Vector2(dir * rx * 0.3, -ry * 0.9)
+			var bulb: = st + Vector2(dir * ln * 0.3, -ry * 0.5)
+			canvas.draw_polyline(PackedVector2Array([st, st + Vector2(dir * ln * 0.12, -ry * 0.8), bulb]), INK, maxf(1.5, ln * 0.025), true)
+			canvas.draw_circle(bulb, ry * 0.5, Color(col2, 0.3))
+			canvas.draw_circle(bulb, ry * 0.22, col2)
+			canvas.draw_arc(bulb, ry * 0.22, 0, TAU, 10, INK, maxf(1.0, ln * 0.02), true)
+		"cristal":
+			for k in 3:
+				var cb2: = c + Vector2(dir * (-rx * 0.3 + k * rx * 0.3), -ry * 0.85)
+				_blob(PackedVector2Array([cb2 + Vector2(-ry * 0.15, 0), cb2 + Vector2(0, -ry * (0.5 + 0.2 * (k % 2))), cb2 + Vector2(ry * 0.15, 0)]), col2, INK, maxf(1.0, ln * 0.02))
+		"oculos":
+			canvas.draw_arc(eye, ry * 0.42, 0, TAU, 14, INK, maxf(1.5, ln * 0.03), true)
+			canvas.draw_line(eye + Vector2(-dir * ry * 0.42, 0), eye + Vector2(-dir * ry * 0.9, -ry * 0.1), INK, maxf(1.0, ln * 0.02), true)
+			for k in 2:
+				var m2: = c + Vector2(dir * rx * 0.85, ry * 0.2)
+				canvas.draw_polyline(PackedVector2Array([m2, m2 + Vector2(dir * ln * 0.08, ry * (0.5 + k * 0.4)), m2 + Vector2(dir * ln * 0.02, ry * (0.9 + k * 0.4))]), Color(0.95, 0.95, 0.95), maxf(1.5, ln * 0.03), true)
+		"musgo":
+			for k in 4:
+				var mp: = c + Vector2(dir * (rx * 0.3 - k * rx * 0.25), -ry * 0.75)
+				canvas.draw_circle(mp, ry * 0.18, col2)
+		"escamas":
+			for k in 8:
+				var ep: = c + Vector2(dir * (rx * 0.2 - (k % 4) * rx * 0.25), -ry * 0.2 + int(k / 4.0) * ry * 0.4)
+				canvas.draw_arc(ep, ry * 0.18, PI * 0.1, PI * 0.9, 6, col2, maxf(1.5, ln * 0.03), true)
+		"asas", "pegaso":
+			var wb: = c + Vector2(-dir * rx * 0.1, -ry * 0.5)
+			var flap: = sin(wig * 1.5) * ry * 0.5
+			_blob(PackedVector2Array([wb, wb + Vector2(-dir * rx * 0.7, -ry * 1.3 - flap), wb + Vector2(-dir * rx * 0.2, -ry * 0.9 - flap), wb + Vector2(dir * rx * 0.3, -ry * 0.2)]), Color(1, 1, 1, 0.95), INK, maxf(1.2, ln * 0.025))
+			if deco == "pegaso":
+				var hb2: = c + Vector2(dir * rx * 0.55, -ry * 0.8)
+				_blob(PackedVector2Array([hb2, hb2 + Vector2(dir * ry * 0.3, -ry * 0.9), hb2 + Vector2(dir * ry * 0.35, 0)]), col2, INK, maxf(1.0, ln * 0.02))
+		"arco":
+			var acs: = [Color(0.95, 0.35, 0.35), Color(1.0, 0.8, 0.3), Color(0.4, 0.85, 0.45), Color(0.4, 0.6, 1.0)]
+			for k in 4:
+				canvas.draw_line(c + Vector2(-dir * rx * 0.6, -ry * 0.3 + k * ry * 0.18), c + Vector2(dir * rx * 0.4, -ry * 0.3 + k * ry * 0.18), acs[k], maxf(1.5, ry * 0.15))
 		"coroa":
 			var cb: = c + Vector2(dir * rx * 0.2, - ry * 1.0)
 			var w: = rx * 0.5
@@ -1575,7 +1726,7 @@ func _fish(c: Vector2, ln: float, f: Dictionary, dir: float, wig: float) -> void
 
 
 func _banner() -> void :
-	if phase in ["resultado", "fim", "intro"]:
+	if phase in ["resultado", "fim", "intro", "chefe"]:
 		return
 	var w: = 480.0
 	var r: = Rect2(SCENE.get_center().x - w * 0.5, SCENE.position.y + 14, w, 48)
@@ -1586,8 +1737,12 @@ func _banner() -> void :
 		col = Color(1.0, 0.8, 0.75)
 	elif phase == "briga" and fight.get("boss", false):
 		col = Color(1.0, 0.75, 0.75)
+	var t: = msg
+	if hit_t > 0.0 and hit_msg != "" and phase == "briga":
+		t = hit_msg
+		col = Color(1.0, 0.92, 0.55) if int(hit_t * 8.0) % 2 == 0 else Color(1.0, 0.8, 0.5)
 	canvas.draw_style_box(sbox_cached(col, INK, 16, 3), r)
-	_text(Vector2(r.get_center().x, r.position.y + 33), msg, 21, INK, w - 20)
+	_text(Vector2(r.get_center().x, r.position.y + 33), t, 21, INK, w - 20)
 
 
 
@@ -1609,7 +1764,7 @@ func _bar_panel() -> void :
 		var by: = tr.end.y - fmod(time * 40.0 + i * 97.0, tr.size.y)
 		canvas.draw_arc(Vector2(tr.position.x + 14 + (i * 23) % 56, by), 4.0, 0, TAU, 8, Color(1, 1, 1, 0.4), 1.5, true)
 	var zy: = 0.0
-	var zh: float = float(RARITY["comum"]["zone"]) * (ROD_K if rod else 1.0)
+	var zh: float = minf(0.6, float(RARITY["comum"]["zone"]) * float(kit.get("zone", 1.0)))
 	var fy: = 0.5
 	var prog: = 0.0
 	var is_in: = false
@@ -1633,7 +1788,7 @@ func _bar_panel() -> void :
 		if tell:
 			fp.x += sin(time * 60.0) * 4.0
 		_fish(fp, 56.0 if boss else 46.0, fish, 1.0 if fv >= 0.0 else -1.0, time * 12.0)
-		if MODS[mod].get("dark", false) and fighting:
+		if dark() and fighting:
 
 			var dist: = absf(fy - (zy + zh * 0.5)) - zh * 0.5
 			var vis: = clampf(1.0 - dist / 0.18, 0.0, 1.0)
@@ -1644,6 +1799,7 @@ func _bar_panel() -> void :
 			for k in 2:
 				var sp: = fp + Vector2(cos(time * 6.0 + k * PI) * 34.0, sin(time * 6.0 + k * PI) * 14.0)
 				_sparkle(sp, 6.0)
+		_boss_fx(tr, fp)
 	else:
 		_text(Vector2(tr.get_center().x, tr.get_center().y + 10), "?", 46, Color(1, 1, 1, 0.5), 60)
 
@@ -1677,6 +1833,36 @@ func _bar_panel() -> void :
 		_blob(PackedVector2Array([arrow + Vector2(-12, - up2 * 6), arrow + Vector2(12, - up2 * 6), arrow + Vector2(0, up2 * 8)]), Ui.GREEN if holding else Color(0.7, 0.7, 0.7), INK, 2.0)
 
 
+# golpes dos chefes na trilha da faixa: aviso, tinta, choque, sono
+func _boss_fx(tr: Rect2, fp: Vector2) -> void:
+	if not fight.get("boss", false) or phase != "briga":
+		return
+	var sp: Dictionary = fight.get("sp", {})
+	var mv: String = fight["fish"]["move"]
+	if float(sp.get("tell", 0.0)) > 0.0 and mv in ["polvo", "enguia", "baleia"]:
+		var blink: = int(time * 12.0) % 2 == 0
+		canvas.draw_rect(tr, Color(1, 0.9, 0.2, 0.25 if blink else 0.1))
+		var warn: = {"polvo": "tentáculo!", "enguia": "vai dar choque!", "baleia": "bocejo..."}
+		_text(Vector2(tr.get_center().x, tr.position.y - 6), String(warn.get(mv, "!")), 15, Ui.GOLD, tr.size.x + 60, 5)
+	match String(sp.get("fx", "")):
+		"tinta":
+			var a: = clampf(float(sp.get("on", 0.0)) / 0.6, 0.0, 1.0)
+			for k in 5:
+				var bp: = fp + Vector2(sin(k * 2.1) * 22.0, cos(k * 1.3) * 40.0)
+				canvas.draw_circle(bp, 26.0 - k * 2.0, Color(0.1, 0.05, 0.15, 0.85 * a))
+		"choque":
+			var z: Dictionary = fight["zone"]
+			var zy: = tr.end.y - (float(z["y"]) + float(z["h"]) * 0.5) * tr.size.y
+			for k in 3:
+				var x: = tr.position.x + 10 + k * 30
+				var pts: = PackedVector2Array([Vector2(x, zy - 30), Vector2(x + 8, zy - 8), Vector2(x - 4, zy), Vector2(x + 10, zy + 28)])
+				canvas.draw_polyline(pts, Color(1.0, 0.95, 0.3), 4.0, true)
+	if mv == "baleia" and String(sp.get("state", "")) == "sleep":
+		for k in 3:
+			var zp: = fp + Vector2(20 + k * 10, -20 - k * 14 - fmod(time * 20.0, 14.0))
+			_text(zp, "z", 14 + k * 4, Color.WHITE, 0.0, 4)
+
+
 func _sparkle(p: Vector2, r: float) -> void :
 	var pts: = PackedVector2Array()
 	for i in 8:
@@ -1702,82 +1888,118 @@ func _paper(r: Rect2) -> void :
 	canvas.draw_style_box(sb_card, r)
 
 
-func _intro_card() -> void :
-	var boss: bool = lv["goal"] == "chefe"
-	var size: = Vector2(460, 340 if boss else 260)
+func _intro_card() -> void:
+	var size: = Vector2(470, 300)
 	var r: = Rect2(SCENE.get_center() - size * 0.5 + Vector2(0, -20), size)
+	var acc: Color = water()["accent"]
 	_shade()
 	_paper(r)
 	var rib: = Rect2(r.position + Vector2(18, 16), Vector2(r.size.x - 36, 44))
-	canvas.draw_style_box(sbox_cached(Ui.RED if boss else (WORLDS[wi]["accent"] as Color).darkened(0.1), INK, 12, 3), rib)
-	_text(Vector2(rib.get_center().x, rib.position.y + 32), ("CHEFE! Fase %d" if boss else "Fase %d") % lvl_i, 26, Color.WHITE, rib.size.x, 6)
+	canvas.draw_style_box(sbox_cached(acc.darkened(0.15), INK, 12, 3), rib)
+	var head: = "Ponto %d de %d" % [spot_i + 1, PD.spot_count(plan)]
+	if boss_kind == "final":
+		head = "Último ponto: o CHEFE!"
+	_text(Vector2(rib.get_center().x, rib.position.y + 32), head, 24, Color.WHITE, rib.size.x, 6)
 	var y: = r.position.y + 100
-	if boss:
-		var bf: = boss_of(wi)
-		var fc: = Vector2(r.get_center().x, y + 50)
-		for i in 12:
-			var a: = TAU * i / 12.0 + time * 0.4
-			canvas.draw_colored_polygon(PackedVector2Array([fc, fc + Vector2(cos(a - 0.12), sin(a - 0.12)) * 100.0, fc + Vector2(cos(a + 0.12), sin(a + 0.12)) * 100.0]), Color(Ui.RED, 0.15))
-		_fish(fc + Vector2(0, sin(time * 3.0) * 5.0), 170.0, bf, 1.0, time * 6.0)
-		y += 130
-		_text(Vector2(r.get_center().x, y + 20), String(bf["name"]), 30, INK, r.size.x - 20)
-		_text(Vector2(r.get_center().x, y + 52), "3 chances · a barra tem marcos: o que encheu fica", 16, INK.lightened(0.25), r.size.x - 20)
-	else:
-		_text(Vector2(r.get_center().x, y + 10), goal_text(lv), 32, INK, r.size.x - 20)
-		var sub: = ("em %d lances" % casts) if not timed else "antes do relógio zerar"
-		_text(Vector2(r.get_center().x, y + 46), sub, 20, INK.lightened(0.25), r.size.x - 20)
-		if mod != "":
-			_text(Vector2(r.get_center().x, y + 86), "%s: %s" % [MODS[mod]["name"], MODS[mod]["desc"]], 18, Ui.BLUE.darkened(0.3), r.size.x - 20)
-	_text(Vector2(r.get_center().x, r.end.y - 16), "toque para começar", 15, INK.lightened(0.4), r.size.x - 20)
+	_text(Vector2(r.get_center().x, y), String(water()["name"]), 32, INK, r.size.x - 20)
+	if bool(water()["bonus"]):
+		_text(Vector2(r.get_center().x, y + 28), "Água de bônus! " + String(water().get("desc", "")), 16, acc.darkened(0.45), r.size.x - 20)
+	# peixes que moram aqui (silhuetas dos que ainda não foram pescados)
+	var list: = PD.pool(wi)
+	for i in list.size():
+		var f: Dictionary = list[i]
+		var x: = r.get_center().x + (i - (list.size() - 1) * 0.5) * 66.0
+		var known: = dex.has(f["id"])
+		_fish(Vector2(x, y + 74 + sin(time * 3.0 + i) * 4.0), 50.0, f if known else {"color": Color(0.35, 0.33, 0.38), "color2": Color(0.25, 0.23, 0.28), "size": 1.0}, 1.0, time * 5.0 + i)
+	var line: = ""
+	if event != "":
+		line = "%s %s" % [String(PD.EVENTS[event]["name"]), String(PD.EVENTS[event]["desc"])]
+	elif mod != "":
+		line = "%s: %s" % [String(MODS[mod]["name"]), String(MODS[mod]["desc"])]
+	if boss_kind == "meio":
+		line = "No fim deste ponto: %s (chefe do meio)" % String(PD.BOSS_NAMES[spot["boss"]])
+	if line != "":
+		_text(Vector2(r.get_center().x, y + 132), line, 17, Ui.BLUE.darkened(0.3), r.size.x - 20)
+	_text(Vector2(r.get_center().x, y + 158), "%d lances · %d linha%s no carretel" % [spot_casts, lines, "" if lines == 1 else "s"], 16, INK.lightened(0.3), r.size.x - 20)
+	_text(Vector2(r.get_center().x, r.end.y - 14), "toque para pescar", 15, INK.lightened(0.4), r.size.x - 20)
 
 
-func _card() -> void :
+func _boss_card() -> void:
+	var size: = Vector2(480, 360)
+	var r: = Rect2(SCENE.get_center() - size * 0.5 + Vector2(0, -20), size)
+	var bf: = PD.species(String(spot["boss"]))
+	_shade()
+	_paper(r)
+	var rib: = Rect2(r.position + Vector2(18, 16), Vector2(r.size.x - 36, 44))
+	canvas.draw_style_box(sbox_cached(Ui.RED, INK, 12, 3), rib)
+	_text(Vector2(rib.get_center().x, rib.position.y + 32), "CHEFE FINAL!" if boss_kind == "final" else "Chefe do meio!", 26, Color.WHITE, rib.size.x, 6)
+	var fc: = Vector2(r.get_center().x, r.position.y + 160)
+	for i in 12:
+		var a: = TAU * i / 12.0 + time * 0.4
+		canvas.draw_colored_polygon(PackedVector2Array([fc, fc + Vector2(cos(a - 0.12), sin(a - 0.12)) * 110.0, fc + Vector2(cos(a + 0.12), sin(a + 0.12)) * 110.0]), Color(Ui.RED, 0.15))
+	_fish(fc + Vector2(0, sin(time * 3.0) * 5.0), 180.0, bf, 1.0, time * 6.0)
+	_text(Vector2(r.get_center().x, r.position.y + 270), String(bf["name"]), 30, INK, r.size.x - 20)
+	_text(Vector2(r.get_center().x, r.position.y + 298), String(PD.BOSS_TIP.get(bf["id"], "")), 16, Ui.RED.darkened(0.25), r.size.x - 20)
+	var sub: = ("%d chance%s · a barra tem marcos: o que encheu fica" % [chances, "" if chances == 1 else "s"]) if boss_kind == "final" else "Uma chance só: vale prêmio extra"
+	_text(Vector2(r.get_center().x, r.position.y + 324), sub, 15, INK.lightened(0.25), r.size.x - 20)
+
+
+func _card() -> void:
 	var f: = fish
 	var df: = difficulty(f["rarity"])
 	var rc: Color = df["color"]
-	var k: float = clamp(pt * 5.0, 0.0, 1.0)
+	var k: float = clampf(pt * 5.0, 0.0, 1.0)
 	var size: = Vector2(420, 350) * (0.94 + 0.06 * k)
 	var r: = Rect2(SCENE.get_center() - size * 0.5 + Vector2(0, -10), size)
 	_shade(k)
 	_paper(r)
 	var rib: = Rect2(r.position + Vector2(18, 16), Vector2(r.size.x - 36, 40))
 	canvas.draw_style_box(sbox_cached(rc, INK, 12, 3), rib)
-	_text(Vector2(rib.get_center().x, rib.position.y + 30), "Pegou! · %s" % df["name"], 24, Color(1, 1, 1), rib.size.x, 6)
+	_text(Vector2(rib.get_center().x, rib.position.y + 30), ("Pegou no bico! · %s" if pecked else "Pegou! · %s") % df["name"], 24, Color(1, 1, 1), rib.size.x, 6)
 	var fc: = r.position + Vector2(r.size.x * 0.5, 140)
 	for i in 12:
 		var a: = TAU * i / 12.0 + time * 0.4
 		canvas.draw_colored_polygon(PackedVector2Array([fc, fc + Vector2(cos(a - 0.12), sin(a - 0.12)) * 92.0, fc + Vector2(cos(a + 0.12), sin(a + 0.12)) * 92.0]), Color(rc, 0.18))
-	_fish(fc + Vector2(0, sin(time * 3.0) * 4.0), 150.0 * clamp(float(f["size"]), 0.85, 1.1), f, 1.0, time * 5.0)
+	_fish(fc + Vector2(0, sin(time * 3.0) * 4.0), 150.0 * clampf(float(f["size"]), 0.85, 1.1), f, 1.0, time * 5.0)
 	if f["rarity"] != "comum":
 		for i in 4:
 			_sparkle(fc + Vector2(cos(time + i * 1.6) * 110.0, sin(time * 1.3 + i * 1.6) * 60.0), 9.0)
 	_text(Vector2(r.get_center().x, r.position.y + 246), f["name"], 28, INK, r.size.x - 20)
 	_text(Vector2(r.get_center().x, r.position.y + 280), kg_text(kg_now), 24, INK.lightened(0.2), r.size.x - 20)
-	var prize: = ("+%d Peixe" % int(df["peixe"])) if int(df["peixe"]) > 0 else ""
-	if int(df["moedas"]) > 0:
-		prize += ("  " if prize != "" else "") + "+%d moedas" % int(df["moedas"])
+	var v: = PD.catch_value(catches[-1 - extra_n]) if not catches.is_empty() else {"peixe": 0, "moedas": 0}
+	var prize: = ("+%d Peixe" % int(v["peixe"])) if int(v["peixe"]) > 0 else ""
+	if int(v["moedas"]) > 0:
+		prize += ("  " if prize != "" else "") + "+%d moedas" % int(v["moedas"])
+	if extra_n > 0:
+		prize += "  +%d na rede" % extra_n
 	_text(Vector2(r.get_center().x, r.position.y + 318), prize, 22, Ui.GREEN.darkened(0.25), r.size.x - 20)
+	if treasure_now > 0:
+		_text(Vector2(r.get_center().x, r.position.y + 340), "Baú da Lontra!", 16, Ui.GOLD.darkened(0.3), r.size.x - 20)
 	if dex_new or dex_rec:
 		var tag: = r.position + Vector2(r.size.x - 70, 78)
 		var sr: = Rect2(tag - Vector2(64, 18), Vector2(128, 36))
 		canvas.draw_set_transform(tag, -0.2, Vector2.ONE)
-		canvas.draw_style_box(sbox_cached(Ui.RED if dex_new else Ui.BLUE, INK, 10, 3), Rect2( - sr.size * 0.5, sr.size))
+		canvas.draw_style_box(sbox_cached(Ui.RED if dex_new else Ui.BLUE, INK, 10, 3), Rect2(-sr.size * 0.5, sr.size))
 		_text(Vector2(0, 8), "NOVO!" if dex_new else "Recorde!", 20, Color.WHITE, 120, 4)
 		canvas.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
-func _miss_card() -> void :
+func _miss_card() -> void:
 	var size: = Vector2(400, 200)
 	var r: = Rect2(SCENE.get_center() - size * 0.5 + Vector2(0, -30), size)
 	_paper(r)
-	_text(Vector2(r.get_center().x, r.position.y + 50), msg, 26 if msg.length() < 26 else 18, Ui.RED.darkened(0.1) if last != "fugiu" or not linha_used else Ui.BLUE.darkened(0.2), r.size.x - 20)
+	_text(Vector2(r.get_center().x, r.position.y + 50), msg, 26 if msg.length() < 26 else 18, Ui.BLUE.darkened(0.2) if last == "salvo" else Ui.RED.darkened(0.1), r.size.x - 20)
 	_fish_shadow(r.position + Vector2(r.size.x * 0.5 + sin(time * 2.0) * 60.0, 100), 80.0, 1.0 if cos(time * 2.0) > 0 else -1.0, time * 9.0)
-	var who: = "O %s mandou lembranças." % str(fish.get("name", "peixe")).split(" ")[0] if last == "fugiu" else "Isca nova, fé renovada."
+	var who: = "Isca nova, fé renovada."
+	if last in ["fugiu", "salvo", "chefe_fugiu"]:
+		who = "O %s mandou lembranças." % str(fish.get("name", "peixe")).split(" ")[0]
+	if last == "chefe_fugiu" and boss_kind == "final" and chances > 0:
+		who = "Ainda tem %d chance%s!" % [chances, "" if chances == 1 else "s"]
 	_text(Vector2(r.get_center().x, r.position.y + 160), who, 19, INK, r.size.x - 20)
 
 
-func _end_card() -> void :
-	var size: = Vector2(480, 340)
+func _end_card() -> void:
+	var size: = Vector2(500, 370)
 	var r: = Rect2(SCENE.get_center() - size * 0.5 + Vector2(0, -20), size)
 	_shade()
 	_paper(r)
@@ -1786,45 +2008,52 @@ func _end_card() -> void :
 		var pop: = clampf(pt * 3.0 - i * 0.5, 0.0, 1.0)
 		_star(Vector2(r.get_center().x + (i - 1) * 64, r.position.y + 96 - (8 if i == 1 else 0)), 26.0 * (0.6 + 0.4 * pop), i < stars and pop > 0.5)
 	var n: = catches.size()
-	_text(Vector2(r.get_center().x, r.position.y + 150), "%s · %d peixe%s" % [goal_text(lv), n, "" if n == 1 else "s"] if n > 0 else "Nenhum peixe. Os peixes agradecem.", 18, INK.lightened(0.2), r.size.x - 20)
+	_text(Vector2(r.get_center().x, r.position.y + 150), "%d peixe%s · %d ponto%s · %d chefe%s" % [n, "" if n == 1 else "s", spot_i + 1, "" if spot_i == 0 else "s", bosses_won.size(), "" if bosses_won.size() == 1 else "s"] if n > 0 else "Nenhum peixe. Os peixes agradecem.", 18, INK.lightened(0.2), r.size.x - 20)
 	var show: = mini(n, 6)
 	for i in show:
-		var x: = r.get_center().x + (i - (show - 1) * 0.5) * 70.0
-		_fish(Vector2(x, r.position.y + 200 + sin(time * 3.0 + i) * 5.0), 48.0, catches[n - show + i]["f"], 1.0, time * 6.0 + i)
-	var rw: = rewards_for(catches)
-	_chip(Vector2(r.get_center().x - 64, r.position.y + 280), "%d" % rw["peixe"], Ui.RES_COLOR.get("peixe", Color(0.5, 0.75, 0.95)), "peixe")
-	_chip(Vector2(r.get_center().x + 64, r.position.y + 280), "%d" % rw["moedas"], Ui.GOLD, "moeda")
+		var x: = r.get_center().x + (i - (show - 1) * 0.5) * 72.0
+		_fish(Vector2(x, r.position.y + 205 + sin(time * 3.0 + i) * 5.0), 52.0, catches[n - show + i]["f"], 1.0, time * 6.0 + i)
+	var rw: = PD.rewards_for(catches)
+	_chip(Vector2(r.get_center().x - 64, r.position.y + 290), "%d" % rw["peixe"], Ui.RES_COLOR.get("peixe", Color(0.5, 0.75, 0.95)), "peixe")
+	_chip(Vector2(r.get_center().x + 64, r.position.y + 290), "%d" % rw["moedas"], Ui.GOLD, "moeda")
 	if not new_ids.is_empty():
-		_text(Vector2(r.get_center().x, r.end.y - 12), "+%d na Peixedex!" % new_ids.size(), 16, Ui.BLUE.darkened(0.2), r.size.x - 20)
+		_text(Vector2(r.get_center().x, r.end.y - 14), "+%d na Peixedex!" % new_ids.size(), 16, Ui.BLUE.darkened(0.2), r.size.x - 20)
 
 
-
-func _dex_card() -> void :
+func _dex_card() -> void:
 	var ext: = _ext()
 	canvas.draw_rect(ext, Color(0, 0, 0, 0.5))
 	var r: = DEX_CARD
 	_paper(r)
-	_text(Vector2(r.get_center().x, r.position.y + 42), "Peixedex", 34, INK, r.size.x)
-	_text(Vector2(r.get_center().x, r.position.y + 68), "%d de %d espécies · toque para fechar" % [dex.size(), dex_total()], 16, INK.lightened(0.3), r.size.x)
-	var cw: = (r.size.x - 40) / 4.0
-	for w in 4:
-		var x0: = r.position.x + 20 + w * cw
-		var hr: = Rect2(x0 + 4, r.position.y + 84, cw - 8, 34)
-		canvas.draw_style_box(sbox_cached((WORLDS[w]["accent"] as Color).darkened(0.1), INK, 10, 2), hr)
-		_text(Vector2(hr.get_center().x, hr.position.y + 24), String(WORLDS[w]["name"]), 16, Color.WHITE, hr.size.x, 4)
+	_text(Vector2(r.get_center().x, r.position.y + 40), "Peixedex", 32, INK, r.size.x)
+	var half: = int(ceil(dex_total() * PD.ENGUIA_DEX))
+	var have: = PD.dex_count(dex)
+	var sub: = "%d de %d espécies · toque para fechar" % [have, dex_total()]
+	if have < half:
+		sub += " · com %d a Enguia Elétrica aparece" % half
+	_text(Vector2(r.get_center().x, r.position.y + 64), sub, 15, INK.lightened(0.3), r.size.x)
+	var cw: = (r.size.x - 24) / 8.0
+	for w in 8:
+		var x0: = r.position.x + 12 + w * cw
+		var hr: = Rect2(x0 + 3, r.position.y + 78, cw - 6, 40)
+		canvas.draw_style_box(sbox_cached((PD.WATERS[w]["accent"] as Color).darkened(0.15), INK, 10, 2), hr)
+		var nm: String = PD.WATERS[w]["name"]
+		var parts: = nm.split(" ")
+		_text(Vector2(hr.get_center().x, hr.position.y + 17), parts[0], 13, Color.WHITE, hr.size.x, 4)
+		_text(Vector2(hr.get_center().x, hr.position.y + 34), " ".join(parts.slice(1)), 11, Color.WHITE, hr.size.x, 3)
 		var list: Array = FISH[w]
 		for i in list.size():
 			var f: Dictionary = list[i]
-			var y: = r.position.y + 130 + i * 67
+			var y: = r.position.y + 124 + i * 70
 			var got: Dictionary = dex.get(f["id"], {})
-			var row: = Rect2(x0 + 4, y, cw - 8, 61)
+			var row: = Rect2(x0 + 3, y, cw - 6, 64)
 			var boss: bool = f["rarity"] == "chefe"
 			canvas.draw_style_box(sbox_cached(Color(1, 0.9, 0.88) if boss else Color(1, 1, 1, 0.6), Color(0, 0, 0, 0.2), 10, 2), row)
+			var fc: = row.position + Vector2(row.size.x * 0.5, 24)
 			if got.is_empty():
-				_fish(row.position + Vector2(36, 31), 46.0, {"color": Color(0.35, 0.33, 0.38), "color2": Color(0.25, 0.23, 0.28), "size": 1.0}, 1.0, 0.0)
-				_text(row.position + Vector2(70, 27), "???", 17, INK.lightened(0.4))
-				_text(row.position + Vector2(70, 48), String(RARITY[f["rarity"]]["name"]), 13, (RARITY[f["rarity"]]["color"] as Color).darkened(0.1))
+				_fish(fc, 40.0, {"color": Color(0.35, 0.33, 0.38), "color2": Color(0.25, 0.23, 0.28), "size": 1.0}, 1.0, 0.0)
+				_text(Vector2(fc.x, row.position.y + 58), "???" if not boss else "Chefe ???", 12, (RARITY[f["rarity"]]["color"] as Color).darkened(0.1), row.size.x)
 			else:
-				_fish(row.position + Vector2(36, 31), 46.0, f, 1.0, time * 3.0 + i)
-				_text(row.position + Vector2(70, 26), String(f["name"]), 14, INK, 0.0)
-				_text(row.position + Vector2(70, 47), "x%d · %s" % [int(got.get("n", 0)), kg_text(float(got.get("kg", 0.0)))], 13, (RARITY[f["rarity"]]["color"] as Color).darkened(0.25))
+				_fish(fc, 40.0, f, 1.0, time * 3.0 + i)
+				_text(Vector2(fc.x, row.position.y + 50), String(f["name"]).split(" ")[0], 12, INK, row.size.x)
+				_text(Vector2(fc.x, row.position.y + 62), "x%d · %s" % [int(got.get("n", 0)), kg_text(float(got.get("kg", 0.0)))], 10, (RARITY[f["rarity"]]["color"] as Color).darkened(0.25), row.size.x)

@@ -1066,7 +1066,8 @@ func test_loja_abas() -> void:
 func test_loja_arte_e_numeros() -> void:
 	for id: String in MG.ids():
 		for it: Dictionary in MG.shop(id):
-			ok(ShopArt.has_art(id, String(it["id"])), "%s/%s tem desenho próprio" % [id, it["id"]])
+			# Fase 6: o jogo pode desenhar os próprios itens (draw_shop_item)
+			ok(ShopArt.has_art(id, String(it["id"])) or ShopArt.game_draws_items(id), "%s/%s tem desenho próprio" % [id, it["id"]])
 			ok(not Shop.changes(fresh(), id, it).is_empty(), "%s/%s mostra o que muda" % [id, it["id"]])
 	eq(ShopArt.art_name("x", "nada", "boost"), "_frasco", "consumível sem desenho vira frasco")
 	eq(ShopArt.art_name("x", "nada", "perm"), "_coroa", "para sempre sem desenho vira coroa")
@@ -1203,6 +1204,10 @@ func test_prog_xp_niveis() -> void:
 
 
 func test_prog_trilha() -> void:
+	# a Pescaria ganhou ROSTER/GEAR na Fase 6 (onda 1): aqui ela volta a ser o
+	# jogo "genérico" (mascote + equipamentos comuns) para testar a Trilha padrão
+	Prog.override_roster["pesca"] = [Prog.DEFAULT_HERO]
+	Prog.override_gear["pesca"] = []
 	var tr: Array = Prog.trail("pesca")
 	eq(tr.size(), 30, "30 níveis na Trilha")
 	for l in range(2, 31):
@@ -1233,6 +1238,8 @@ func test_prog_trilha() -> void:
 	ok(t.from_dict(JSON.parse_string(JSON.stringify(s.to_dict()))), "save carrega")
 	eq(t.mg_trail_pending("pesca"), [5], "trilha recebida sobrevive ao save")
 	eq(t.mg_plv("pesca"), 6, "nível sobrevive ao save")
+	Prog.override_roster.erase("pesca")
+	Prog.override_gear.erase("pesca")
 	eq(t.mg_gear_eq("pesca"), ["gear_trevo"], "equipados sobrevivem ao save (Lupa ficou guardada: 1 espaço até o nível 6)")
 
 
@@ -1468,3 +1475,271 @@ func test_prog_balanco() -> void:
 	ok(float(a3.get("plv10", 999)) >= 10.0 and float(a3.get("plv10", 999)) <= 22.0, "nível 10 do jogador em ~15 partidas (%s)" % a3.get("plv10", "nunca"))
 	ok(float(a3.get("plv30", 999)) >= 110.0 and float(a3.get("plv30", 999)) <= 200.0, "nível 30 em ~150 partidas (%s)" % a3.get("plv30", "nunca"))
 	ok(float(a7.get("h1@10", 999)) >= 60.0 and float(a7.get("h1@10", 999)) <= 150.0, "herói comum no 10 em ~100 partidas com 7 heróis (%s)" % a7.get("h1@10", "nunca"))
+
+
+# ---------------------------------------------------------------- Pescaria (Fase 6, onda 1)
+
+const PSC = preload("res://scripts/minigames/pesca_dados.gd")
+
+
+func _psc_kit(hid: String, lv: = 1, gear: = {}, pim: = 0) -> Dictionary:
+	var h: Dictionary = PSC.hero_def(hid)
+	var P: GDScript = load("res://scripts/minigames/prog.gd")
+	var pw: Array = []
+	for p: Dictionary in P.hero_powers(h, lv):
+		if p["on"]:
+			pw.append(p["id"])
+	return PSC.make_kit({"id": hid, "stats": P.hero_stats(h, lv), "powers": pw}, gear, pim)
+
+
+func test_psc_semente() -> void:
+	var k: = PSC.default_kit()
+	var a: Dictionary = PSC.gen_run(4242, 1, 6, k, {"dex_n": 10})
+	var b: Dictionary = PSC.gen_run(4242, 1, 6, k, {"dex_n": 10})
+	eq(JSON.stringify(a), JSON.stringify(b), "mesma semente = mesma rota")
+	var diff: = 0
+	for sd in 8:
+		if JSON.stringify(PSC.gen_run(100 + sd, 1, 6, k)) != JSON.stringify(a):
+			diff += 1
+	eq(diff, 8, "sementes diferentes = rotas diferentes")
+	var r1: Dictionary = PSC.sim_run(a, k, 4242)
+	var r2: Dictionary = PSC.sim_run(b, k, 4242)
+	eq(r1["catches"].size(), r2["catches"].size(), "robô: mesma partida, mesmos peixes")
+	eq(r1["win"], r2["win"], "robô: mesmo resultado")
+	# duração: 5..10 min -> 5..10 pontos, o último é o chefe final
+	for m in [5, 7, 10]:
+		var run: Dictionary = PSC.gen_run(77, 0, m, k)
+		eq(PSC.spot_count(run), m, "%d min = %d pontos" % [m, m])
+		eq(String(run["spots"][-1]["boss_kind"]), "final", "último ponto é o chefe final")
+		ok(String(run["spots"][-1]["boss"]) in PSC.BOSS_ORDER, "chefe final válido")
+	var run10: Dictionary = PSC.gen_run(78, 5, 10, k)
+	var mids: = 0
+	for sp: Dictionary in run10["spots"]:
+		if sp["boss_kind"] == "meio":
+			mids += 1
+	eq(mids, 1, "partida longa tem chefe do meio")
+	# variedade: águas e eventos mudam entre partidas
+	var waters: = {}
+	var events: = {}
+	for sd in 40:
+		for sp: Dictionary in PSC.gen_run(sd * 31, 2, 8, k)["spots"]:
+			waters[int(sp["water"])] = true
+			events[String(sp["event"])] = true
+	ok(waters.size() >= 6, "várias águas sorteadas (%d)" % waters.size())
+	ok(events.has("cardume") and events.has("tempestade"), "eventos cardume e tempestade aparecem")
+
+
+func test_psc_conteudo() -> void:
+	eq(PSC.ROSTER.size(), 7, "7 pescadores")
+	var names: = []
+	var rar: = {}
+	for h: Dictionary in PSC.ROSTER:
+		names.append(h["name"])
+		rar[h["rarity"]] = int(rar.get(h["rarity"], 0)) + 1
+		ok(h["powers"].has(5) and h["powers"].has(10), "%s tem poderes 5 e 10" % h["id"])
+		for st: String in ["forca", "faixa", "sorte", "reflexo", "calma"]:
+			ok(h["base"].has(st), "%s tem %s" % [h["id"], st])
+	eq(names, ["Pato Pescador", "Urso", "Lontra", "Garça", "Pinguim", "Gato", "Capivara"], "nomes aprovados")
+	ok((PSC.ROSTER[0]["lock"] as Dictionary).is_empty(), "o 1º é grátis")
+	eq(rar, {"comum": 3, "raro": 2, "epico": 2}, "raridades misturadas")
+	var lock_kinds: = {}
+	for h: Dictionary in PSC.ROSTER:
+		for k: String in h["lock"]:
+			lock_kinds[k] = true
+	ok(lock_kinds.size() >= 4, "travas variadas (%s)" % str(lock_kinds.keys()))
+	eq(PSC.GEAR.size(), 20, "20 equipamentos")
+	var slots: = {}
+	for g: Dictionary in PSC.GEAR:
+		slots[g["slot"]] = int(slots.get(g["slot"], 0)) + 1
+		eq((g["prices"] as Array).size(), 5, "%s: 5 preços" % g["id"])
+		eq((g["effects"] as Array).size(), 5, "%s: 5 efeitos" % g["id"])
+		eq((g["fx"] as Array).size(), 5, "%s: 5 valores" % g["id"])
+	eq(slots, {"vara": 6, "isca": 8, "barco": 4, "molinete": 1, "rede": 1}, "6 varas, 8 iscas, 4 barcos, molinete, rede")
+	eq(PSC.gear_def("barco_gelo")["lock"], {"lvl": 10}, "Quebra-Gelo trava no nível 10")
+	eq(PSC.dex_total(), 45, "45 espécies")
+	eq(PSC.BOSS_ORDER.size(), 7, "7 chefes")
+	for b: String in ["polvo_ladrao", "enguia_eletrica", "baleia_dorminhoca"]:
+		ok(not PSC.species(b).is_empty() and PSC.BOSS_NAMES.has(b), "chefe novo %s" % b)
+	eq(PSC.WATERS.size(), 8, "8 águas (4 de bônus)")
+	var cat: Array = MG.collection("pesca")
+	eq(cat.size(), 45, "coleção com 45 peças")
+	ok(cat[0]["id"] == "peixe_lambari", "ids da coleção compatíveis com a Peixedex antiga")
+	ok(MG.run_mode("pesca"), "Pescaria em RUN_MODE")
+	ok(MG.missions("pesca").size() >= 6, "missões da Pescaria")
+
+
+func test_psc_herois_jeito() -> void:
+	var pato: = _psc_kit("pato")
+	var urso: = _psc_kit("urso")
+	var lontra: = _psc_kit("lontra")
+	var garca: = _psc_kit("garca")
+	var gato: = _psc_kit("gato")
+	var capi: = _psc_kit("capivara")
+	var ping: = _psc_kit("pinguim")
+	ok(int(pato["lines"]) > int(urso["lines"]), "Pato: linha extra")
+	ok(float(urso["drag"]) > 0.0 and float(urso["gain"]) > float(pato["gain"]) and float(urso["zone"]) < float(pato["zone"]), "Urso: puxa forte, faixa menor")
+	ok(float(lontra["start"]) > float(pato["start"]) and float(lontra["dive"]) < 1.0, "Lontra: mergulha junto")
+	ok(float(garca["peck"]) > 0.0 and float(garca["bite"]) > float(pato["bite"]), "Garça: bica peixe raso")
+	ok(float(gato["rare"]) > float(pato["rare"]) * 1.4 and int(gato["night_vision"]) == 1, "Gato: atrai raros, enxerga no escuro")
+	ok(int(capi["calm"]) == 1 and float(capi["wind"]) == 0.0 and float(capi["loss"]) < float(pato["loss"]), "Capivara: linha estável")
+	ok(float(ping["boat"][PSC.W_GELO]) > 0.0, "Pinguim: gelo aparece")
+	# poderes 5 e 10 fazem efeito
+	eq(int(_psc_kit("pato", 5)["free_escape"]), 1, "Pato 5: escape grátis")
+	ok(float(_psc_kit("pato", 10)["boss_floor"]) > 0.3, "Pato 10: chefe começa no marco")
+	eq(int(_psc_kit("urso", 5)["patada"]), 1, "Urso 5: patada")
+	ok(float(_psc_kit("urso", 10)["boss_gain"]) > 1.2, "Urso 10: abraço")
+	ok(float(_psc_kit("lontra", 5)["rare"]) > float(lontra["rare"]) * 1.5, "Lontra 5: mergulho fundo")
+	ok(float(_psc_kit("lontra", 10)["treasure"]) > 0.0, "Lontra 10: tesouro")
+	ok(float(_psc_kit("garca", 5)["peck_rare"]) > 0.0, "Garça 5: bica raros")
+	eq(int(_psc_kit("garca", 10)["school_double"]), 1, "Garça 10: revoada")
+	ok(float(_psc_kit("pinguim", 5)["grav"]) < 1.0, "Pinguim 5: escorrega")
+	eq(int(_psc_kit("pinguim", 10)["ice_king"]), 1, "Pinguim 10: rei do gelo")
+	ok(float(_psc_kit("gato", 5)["bite_rare"]) > 1.0, "Gato 5: ronronar")
+	eq(int(_psc_kit("gato", 10)["lines"]), int(gato["lines"]) + 2, "Gato 10: sete vidas")
+	ok(float(_psc_kit("capivara", 5)["timeout"]) > 1.0, "Capivara 5: zen")
+	ok(float(_psc_kit("capivara", 10)["fizzle"]) > 0.0, "Capivara 10: amiga")
+	# Pinguim 10: toda partida tem gelo
+	for sd in 10:
+		ok(int(PSC.gen_run(sd, 0, 6, _psc_kit("pinguim", 10))["spots"][1]["water"]) == PSC.W_GELO, "Rei do Gelo: ponto de gelo (%d)" % sd)
+	# Garça bica: em 400 peixes comuns, ~35% vêm sem briga
+	var r: = RandomNumberGenerator.new()
+	r.seed = 3
+	var n: = 0
+	for i in 400:
+		if PSC.peck(PSC.species("lambari"), garca, r):
+			n += 1
+	ok(n > 100 and n < 180, "bicada da Garça (%d/400)" % n)
+	ok(not PSC.peck(PSC.species("lambari"), pato, r), "Pato não bica")
+
+
+func test_psc_equip_efeito() -> void:
+	var base: = _psc_kit("pato")
+	ok(float(_psc_kit("pato", 1, {"vara_bambu": 5})["zone"]) > float(base["zone"]) * 1.2, "Vara de Bambu aumenta a faixa")
+	ok(float(_psc_kit("pato", 1, {"vara_fibra": 3})["gain"]) > float(base["gain"]), "Vara de Fibra enche mais")
+	eq(int(_psc_kit("pato", 1, {"vara_mestre": 3})["boss_chances"]), 4, "Vara do Mestre 3: chance extra")
+	ok(float(_psc_kit("pato", 1, {"vara_arpao": 5})["finish_at"]) < 0.9, "Vara-Arpão finaliza antes")
+	ok(float(_psc_kit("pato", 1, {"isca_milho": 4})["wait"]) < 0.7, "Milho: mordida mais cedo")
+	ok(float(_psc_kit("pato", 1, {"isca_dourada": 2})["coin"]) > 1.2, "Isca Dourada: moedas")
+	eq(int(_psc_kit("pato", 1, {"rede": 5})["net"]), 3, "Rede 5: +3 peixes no cardume")
+	ok(float(_psc_kit("pato", 1, {"molinete": 1})["auto_gain"]) > 0.0, "Molinete puxa sozinho")
+	# molinete na briga: com o peixe fora da faixa a barra cai menos
+	var f: = PSC.species("lambari")
+	var spot: = {"water": 0, "mod": "", "event": "", "ramp": 0.0}
+	var drop: = func(k: Dictionary) -> float:
+		var r: = RandomNumberGenerator.new()
+		r.seed = 9
+		var fg: Dictionary = PSC.fight_new(f, r, spot, k)
+		fg["zone"]["h"] = 0.0
+		for i in 30:
+			PSC.fight_step(fg, false, PSC.DT, r)
+		return float(fg["prog"])
+	ok(float(drop.call(_psc_kit("pato", 1, {"molinete": 5}))) > float(drop.call(base)) + 0.05, "molinete segura a barra")
+	# barcos mudam onde se pesca
+	var count_w: = func(k: Dictionary, w: int) -> int:
+		var n: = 0
+		for sd in 60:
+			for sp: Dictionary in PSC.gen_run(sd, 0, 8, k)["spots"]:
+				if int(sp["water"]) == w and sp["boss_kind"] == "":
+					n += 1
+		return n
+	eq(int(count_w.call(base, PSC.W_GELO)), 0, "sem Quebra-Gelo não tem gelo")
+	ok(int(count_w.call(_psc_kit("pato", 1, {"barco_gelo": 3}), PSC.W_GELO)) > 20, "Quebra-Gelo libera o gelo")
+	ok(int(count_w.call(_psc_kit("pato", 1, {"barco_balao": 3}), PSC.W_NUVENS)) > int(count_w.call(base, PSC.W_NUVENS)) * 3, "Balão leva às nuvens")
+	ok(int(count_w.call(_psc_kit("pato", 1, {"barco_traineira": 3}), PSC.W_MAR)) > int(count_w.call(base, PSC.W_MAR)), "Traineira vai ao mar")
+	# raros: Camarão
+	var wr0: Dictionary = PSC.rarity_weights(spot, base)
+	var wr1: Dictionary = PSC.rarity_weights(spot, _psc_kit("pato", 1, {"isca_camarao": 5}))
+	ok(float(wr1["rara"]) > float(wr0["rara"]) * 1.5, "Camarão: mais raros")
+
+
+func test_psc_travas() -> void:
+	var k: = PSC.default_kit()
+	var guia: = func(dex_n: int) -> bool:
+		for sd in 120:
+			var run: Dictionary = PSC.gen_run(sd, 2, 10, k, {"dex_n": dex_n})
+			if run["final_boss"] == "enguia_eletrica" or run["mid_boss"] == "enguia_eletrica":
+				return true
+		return false
+	ok(not guia.call(0), "Enguia não aparece sem a Peixedex")
+	ok(not guia.call(22), "Enguia não aparece com 22 espécies")
+	ok(guia.call(23), "Enguia aparece com a Peixedex pela metade")
+	eq(PSC.dex_count({"lambari": {}}, {"peixe_bagre": true, "peixe_lambari": true, "xx": true}), 2, "conta espécies do dex e da coleção")
+	eq(int(PSC.make_kit({"id": "pato"}, {}, 3)["lines"]), int(PSC.make_kit({"id": "pato"}, {}, 0)["lines"]) - 1, "Pimenta 3 tira uma linha")
+	ok(float(PSC.make_kit({"id": "pato"}, {}, 5)["speed"]) > float(PSC.make_kit({"id": "pato"}, {}, 0)["speed"]), "Pimenta acelera os peixes")
+
+
+func test_psc_chefes() -> void:
+	var k: = PSC.default_kit()
+	var spot: = {"water": 5, "mod": "", "event": "", "ramp": 0.5}
+	var r: = RandomNumberGenerator.new()
+	r.seed = 1
+	# Polvo: com o peixe fora da faixa o tentáculo rouba barra
+	var fg: Dictionary = PSC.fight_new(PSC.species("polvo_ladrao"), r, spot, k, "final")
+	fg["prog"] = 0.6
+	fg["floor"] = 0.0
+	fg["zone"]["y"] = 0.0
+	fg["f"]["y"] = 0.9
+	fg["sp"]["tell"] = 0.01
+	eq(PSC.boss_special(fg, 0.05, r), "roubo", "Polvo rouba")
+	ok(float(fg["prog"]) < 0.5, "barra roubada")
+	# Enguia: choque encolhe a faixa
+	var fe: Dictionary = PSC.fight_new(PSC.species("enguia_eletrica"), r, spot, k, "final")
+	fe["sp"]["tell"] = 0.01
+	eq(PSC.boss_special(fe, 0.05, r), "choque", "Enguia dá choque")
+	ok(float(fe["zone"]["h"]) < float(fe["zone"]["h0"]), "faixa encolheu")
+	# Baleia: dorme e acorda
+	var fb: Dictionary = PSC.fight_new(PSC.species("baleia_dorminhoca"), r, spot, k, "final")
+	eq(String(fb["sp"]["state"]), "sleep", "Baleia começa dormindo")
+	var woke: = false
+	for i in 200:
+		if PSC.boss_special(fb, 0.05, r) == "acordou":
+			woke = true
+			break
+	ok(woke, "Baleia acorda")
+	# Capivara 10: metade dos golpes falha
+	var kc: = _psc_kit("capivara", 10)
+	var fails: = 0
+	for i in 200:
+		var f2: Dictionary = PSC.fight_new(PSC.species("enguia_eletrica"), r, spot, kc, "final")
+		f2["sp"]["tell"] = 0.01
+		if PSC.boss_special(f2, 0.05, r) == "falhou":
+			fails += 1
+	ok(fails > 60 and fails < 140, "Amiga de Todos: golpes falham (%d/200)" % fails)
+	# todos os chefes podem ser vencidos pelo robô
+	for b: String in PSC.BOSS_ORDER:
+		var wins: = 0
+		for sd in 6:
+			if PSC.sim_fight(PSC.species(b), sd, {"water": PSC.BOSS_HOME[b], "mod": "", "event": "", "ramp": 0.6}, k, "final")["ok"]:
+				wins += 1
+		ok(wins >= 2, "chefe %s vencível (%d/6)" % [b, wins])
+
+
+func test_psc_partida_robo() -> void:
+	var wins: = 0
+	var bosses: = 0
+	for sd in 12:
+		var k: = _psc_kit("pato", 3)
+		var run: Dictionary = PSC.gen_run(500 + sd, 0, 5, k, {"dex_n": 0})
+		var res: Dictionary = PSC.sim_run(run, k, 500 + sd)
+		if res["win"]:
+			wins += 1
+			ok(run["final_boss"] in res["bosses"], "vitória = chefe final pescado")
+		bosses += (res["bosses"] as Array).size()
+		ok(float(res["time"]) > 150.0 and float(res["time"]) < 700.0, "duração do robô %d s" % int(res["time"]))
+	ok(wins >= 7, "robô vence a Pimenta 0 quase sempre (%d/12)" % wins)
+	# Pimenta 5 com herói fraco é bem mais difícil
+	var w5: = 0
+	for sd in 12:
+		var k5: = _psc_kit("pato", 1, {}, 5)
+		if PSC.sim_run(PSC.gen_run(900 + sd, 5, 10, k5), k5, 900 + sd)["win"]:
+			w5 += 1
+	ok(w5 < wins, "Pimenta 5 é mais difícil (%d < %d)" % [w5, wins])
+	# prêmios e estatísticas
+	var cs: = [{"f": PSC.species("lambari"), "kg": 0.2, "w": 0}, {"f": PSC.species("pacu"), "kg": 5.0, "w": 7}]
+	var rw: Dictionary = PSC.rewards_for(cs)
+	eq(rw, {"peixe": 1, "moedas": 200}, "água das nuvens paga dobrado")
+	var st: Dictionary = PSC.run_stats(cs, [], 2)
+	eq(int(st["peixes"]), 2, "stats: peixes")
+	eq(int(st["lendas"]), 1, "stats: lendas")
+	eq(int(st["bonus"]), 1, "stats: água de bônus")
+	ok(not st.has("chefes"), "chefes vem da moldura (não duplica)")

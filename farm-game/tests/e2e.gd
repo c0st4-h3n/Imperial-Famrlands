@@ -1255,7 +1255,8 @@ func sc_prog_menu() -> void:
 		ok(await wait_until(func() -> bool: return g.mg_shell == null, 5.0), "saiu")
 	await _loja_window(Vector2i(1280, 720))
 	# jogos ainda sem ROSTER: mascote genérico, cenário genérico, Heróis funcionando
-	for gid: String in ["pesca", "cercadinho"]:
+	# (a Pescaria ganhou os 7 pescadores na Fase 6, onda 1: veja sc_psc_telas)
+	for gid: String in ["cercadinho"]:
 		ok(g.open_minigame(gid, true, false, 0, "balcao"), "%s: menu" % gid)
 		await secs(1.0)
 		ok(shown("balcao_heroi"), "%s: herói-padrão no menu" % gid)
@@ -1453,3 +1454,250 @@ func sc_prog_partida() -> void:
 	ok(shown("mg_balcao"), "menu")
 	await press("btn_balcao_exit")
 	ok(await wait_until(func() -> bool: return g.mg_shell == null, 5.0), "saiu")
+
+
+# ---------------------------------------------------------------- Pescaria (Fase 6, onda 1)
+
+const PSC_ID: = "pesca"
+const PSC_HEROES: = ["pato", "urso", "lontra", "garca", "pinguim", "gato", "capivara"]
+
+
+func _psc_state(st: RefCounted, hero: String, hlv: int, pim: = 0) -> void:
+	var P: GDScript = load("res://scripts/minigames/prog.gd")
+	st.mg_prog(PSC_ID)["tickets"] = 400
+	st.mg_add_xp(PSC_ID, P.xp_total(12) - st.mg_xp(PSC_ID))
+	st.mg_prog(PSC_ID)["meta"]["pimenta_max"] = maxi(pim, 2)
+	st.mg_prog(PSC_ID)["meta"]["pimenta_sel"] = pim
+	for h: String in PSC_HEROES:
+		st.mg_p6(PSC_ID)["heroes"][h] = {"lv": hlv, "cards": 3}
+	st.mg_hero_select(PSC_ID, hero)
+	st.mg_energy = 20
+
+
+func _psc_start(g: Node) -> Control:
+	ok(g.open_minigame(PSC_ID, true, false, 0, "balcao"), "pesca: menu")
+	await frames(3)
+	await secs(0.6)
+	await press("btn_balcao_play")
+	ok(await wait_until(func() -> bool: return g.mg_node != null, 5.0), "pesca: partida começou")
+	return g.mg_node
+
+
+# partida inteira (robô) com herói nível 10 e equipamento: vence o chefe final
+func sc_psc_partida() -> void:
+	var g: = game()
+	var st: RefCounted = g.st
+	await secs(0.5)
+	_psc_state(st, "lontra", 10)
+	st.mg_p6(PSC_ID)["gear"]["vara_bambu"] = 3
+	st.mg_p6(PSC_ID)["gear"]["molinete"] = 2
+	st.mg_gear_equip(PSC_ID, "vara_bambu")
+	st.mg_gear_equip(PSC_ID, "molinete")
+	var won: = false
+	for attempt in 2:
+		var node: = await _psc_start(g)
+		if node == null:
+			return
+		var run: Dictionary = node.ctx["run"]
+		eq_e2e(String(run["hero"]["id"]), "lontra", "herói escolhido na partida")
+		ok(is_equal_approx(float(node.kit["start"]), 0.4), "jeito da Lontra no kit")
+		ok(float(node.kit["auto_gain"]) > 0.0 and float(node.kit["zone"]) > 1.1, "equipamentos no kit")
+		eq_e2e(PSC_ID in MG.LIST, true, "registro")
+		var fb: String = node.plan["final_boss"]
+		ok(node.plan["spots"].size() == int(run["minutes_target"]), "pontos = minutos (%d)" % node.plan["spots"].size())
+		mg_got_result = false
+		node.finished.connect(_on_mg_finished)
+		node.autoplay()
+		await secs(2.0)
+		await shot("psc_partida_%d_a" % attempt)
+		await wait_until(func() -> bool: return mg_got_result or (is_instance_valid(node) and String(node.phase) == "briga" and bool(node.boss_cast)), MG_TIMEOUT)
+		if not mg_got_result:
+			await secs(0.3)
+			await shot("psc_partida_%d_chefe" % attempt)
+		ok(await wait_until(func() -> bool: return mg_got_result, MG_TIMEOUT), "partida terminou")
+		ok(await wait_until(func() -> bool: return shown("end_card"), 5.0), "cartão de fim")
+		await secs(1.2)
+		await shot("psc_partida_%d_fim" % attempt)
+		if mg_result.get("win", false):
+			won = true
+			ok(fb in (mg_result.get("bosses", []) as Array), "vitória com o chefe final pescado (%s)" % fb)
+			ok((mg_result.get("col", []) as Array).size() >= 3, "peças da coleção reportadas")
+			ok((mg_result.get("stats", {}) as Dictionary).has("peixes"), "estatísticas para as missões")
+			ok(float(mg_result.get("time", 0.0)) > 120.0, "tempo da partida (%d s de jogo)" % int(mg_result.get("time", 0.0)))
+		await press("btn_end_balcao")
+		await frames(3)
+		await press("btn_balcao_exit")
+		await wait_until(func() -> bool: return g.mg_shell == null, 5.0)
+		if won:
+			break
+	ok(won, "robô venceu o chefe final")
+
+
+# Pimenta 5: partida longa (10 pontos), mais difícil; vai até o fim
+func sc_psc_pimenta() -> void:
+	var g: = game()
+	var st: RefCounted = g.st
+	await secs(0.5)
+	_psc_state(st, "capivara", 10, 5)
+	var node: = await _psc_start(g)
+	if node == null:
+		return
+	eq_e2e(int(node.ctx["run"]["pimenta"]), 5, "Pimenta 5")
+	eq_e2e(node.plan["spots"].size(), 10, "10 pontos na Pimenta 5")
+	ok(int(node.lines) == int(node.kit["lines"]) and int(node.lines) <= 5, "linhas na Pimenta 5 (%d)" % node.lines)
+	mg_got_result = false
+	node.finished.connect(_on_mg_finished)
+	node.autoplay()
+	await secs(4.0)
+	await shot("psc_pimenta5_jogo")
+	ok(await wait_until(func() -> bool: return mg_got_result, MG_TIMEOUT), "partida da Pimenta 5 terminou")
+	ok(not mg_result.get("quit", false), "jogou até o fim")
+	print("    pesca pimenta 5: win=%s chefes=%s pontos=%s" % [mg_result.get("win"), mg_result.get("bosses"), mg_result.get("score")])
+	ok(await wait_until(func() -> bool: return shown("end_card"), 5.0), "cartão de fim")
+	await secs(1.2)
+	await shot("psc_pimenta5_fim")
+	await press("btn_end_exit")
+	await wait_until(func() -> bool: return g.mg_shell == null, 5.0)
+
+
+# prints de cada água, de cada chefe brigando, da Peixedex e do card de ponto
+func sc_psc_aguas() -> void:
+	var g: = game()
+	var st: RefCounted = g.st
+	await secs(0.5)
+	_psc_state(st, "pato", 7)
+	st.mg_prog(PSC_ID)["meta"]["dex"] = {"lambari": {"n": 3, "kg": 0.2}, "bagre": {"n": 1, "kg": 3.1}, "bacalhau": {"n": 1, "kg": 2.0},
+		"polvo_ladrao": {"n": 1, "kg": 40.0}, "voador": {"n": 2, "kg": 0.5}, "pegaso": {"n": 1, "kg": 12.0}, "lanterna": {"n": 1, "kg": 0.6},
+		"pirarucu": {"n": 1, "kg": 90.0}, "narval": {"n": 1, "kg": 100.0}}
+	var node: = await _psc_start(g)
+	if node == null:
+		return
+	await secs(1.0)
+	await shot("psc_ponto_intro")
+	var evs: = ["", "cardume", "tempestade", "", "", "cardume", "", ""]
+	var mds: = ["", "", "", "noite", "chuva", "", "vento", ""]
+	for w in 8:
+		node.test_scene(w, "", String(evs[w]), String(mds[w]))
+		await secs(0.8)
+		await shot("psc_agua_%d" % w)
+	var PDS: GDScript = load("res://scripts/minigames/pesca_dados.gd")
+	for b: String in PDS.BOSS_ORDER:
+		node.test_scene(int(PDS.BOSS_HOME[b]), b)
+		ok(String(node.phase) == "briga" and bool(node.fight.get("boss", false)), "briga com %s" % b)
+		await secs(3.2)
+		await shot("psc_chefe_%s" % b)
+	node.test_scene(5, "polvo_ladrao")
+	node._to("chefe")
+	await secs(0.6)
+	await shot("psc_chefe_card")
+	node._to("pronto")
+	node.dex_open = true
+	await secs(0.4)
+	await shot("psc_peixedex")
+	node.dex_open = false
+	node.quit()
+	await wait_until(func() -> bool: return shown("mg_balcao"), 5.0)
+	await press("btn_balcao_exit")
+	await wait_until(func() -> bool: return g.mg_shell == null, 5.0)
+
+
+# tela de Heróis com os 7 nos níveis 1, 5 e 10, menu e loja
+func sc_psc_telas() -> void:
+	var g: = game()
+	var st: RefCounted = g.st
+	await secs(0.5)
+	for lv: int in [1, 5, 10]:
+		_psc_state(st, "pato", lv)
+		ok(g.open_minigame(PSC_ID, true, false, 0, "balcao"), "menu (nível %d)" % lv)
+		await frames(3)
+		await secs(0.8)
+		if lv == 10:
+			await shot("psc_menu")
+		await press("btn_balcao_herois")
+		ok(shown("heroes_grid"), "tela de Heróis")
+		for h: String in PSC_HEROES:
+			ok(find("hero_card_" + h) != null, "carta %s" % h)
+		await secs(0.6)
+		await shot("psc_herois_nv%d" % lv)
+		if lv == 10:
+			for h: String in ["urso", "capivara"]:
+				await press("hero_card_" + h)
+				await secs(0.5)
+				await shot("psc_heroi_%s_nv10" % h)
+		await press("btn_heroes_back")
+		await press("btn_balcao_exit")
+		await wait_until(func() -> bool: return g.mg_shell == null, 5.0)
+	# trancados mostram o que falta (Gato: Pimenta 2; Capivara: coleção)
+	st.mg_p6(PSC_ID)["heroes"]["gato"]["lv"] = 0
+	st.mg_p6(PSC_ID)["heroes"]["capivara"]["lv"] = 0
+	st.mg_prog(PSC_ID)["meta"]["pimenta_max"] = 0
+	ok(g.open_minigame(PSC_ID, true, false, 0, "balcao"), "menu")
+	await frames(3)
+	await press("btn_balcao_herois")
+	await press("hero_card_capivara")
+	ok(shown("hero_falta"), "Capivara trancada mostra o que falta")
+	await secs(0.4)
+	await shot("psc_heroi_trancado")
+	await press("btn_heroes_back")
+	# loja: aba de equipamentos com varas, iscas, barcos, molinete e rede
+	await press("btn_balcao_shop")
+	ok(await wait_until(func() -> bool: return shown("shop_grid"), 3.0), "loja abriu")
+	await press("shop_tab_equip")
+	for gid: String in ["vara_bambu", "isca_minhoca", "barco_gelo", "molinete", "rede"]:
+		ok(find("shop_item_" + gid) != null, "loja tem %s" % gid)
+	await secs(0.5)
+	await shot("psc_loja_equip")
+	await press("shop_item_barco_gelo")
+	await secs(0.4)
+	await shot("psc_loja_barco_gelo")
+	var sc: Node = find("shop_scroll")
+	if sc is ScrollContainer:
+		(sc as ScrollContainer).scroll_vertical = 600
+		await secs(0.4)
+		await shot("psc_loja_equip_2")
+		(sc as ScrollContainer).scroll_vertical = 1400
+		await secs(0.4)
+		await shot("psc_loja_equip_3")
+	await press("shop_back")
+	await frames(3)
+	await press("btn_balcao_exit")
+	await wait_until(func() -> bool: return g.mg_shell == null, 5.0)
+
+
+# folhas de conferência: os 20 equipamentos e os 7 pescadores nos níveis 1/3/5/7/10
+func sc_psc_folhas() -> void:
+	await secs(0.5)
+	var ART: GDScript = load("res://scripts/minigames/pesca_arte.gd")
+	var PDS: GDScript = load("res://scripts/minigames/pesca_dados.gd")
+	var layer: = CanvasLayer.new()
+	layer.layer = 100
+	get_tree().root.add_child(layer)
+	var c: = Control.new()
+	c.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(c)
+	var font: Font = load("res://scripts/lib.gd").font(800)
+	var page: = [0]
+	c.draw.connect(func() -> void:
+		c.draw_rect(Rect2(Vector2.ZERO, c.size), Color(1.0, 0.96, 0.84))
+		if page[0] == 0:
+			for i in PDS.GEAR.size():
+				var gid: String = PDS.GEAR[i]["id"]
+				var r: = Rect2(20 + (i % 7) * 180, 20 + int(i / 7.0) * 230, 170, 170)
+				c.draw_rect(r, Color(0.9, 0.85, 0.72))
+				ok(ART.draw_shop_item(c, gid, r, 0.7), "desenho de %s" % gid)
+				c.draw_string(font, Vector2(r.position.x, r.end.y + 24), String(PDS.GEAR[i]["name"]), HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 18, Color(0.2, 0.1, 0.07))
+		else:
+			var lvs: = [1, 3, 5, 7, 10]
+			for hi in PDS.ROSTER.size():
+				for li in lvs.size():
+					var r: = Rect2(40 + li * 250, 10 + hi * 100, 98, 98)
+					ART.draw_hero(c, String(PDS.ROSTER[hi]["id"]), int(lvs[li]), r, 0.5)
+					c.draw_string(font, Vector2(r.end.x + 4, r.get_center().y), "%s nv%d" % [PDS.ROSTER[hi]["name"], lvs[li]], HORIZONTAL_ALIGNMENT_LEFT, 140, 14, Color(0.2, 0.1, 0.07))
+	)
+	await secs(0.3)
+	await shot("psc_folha_itens")
+	page[0] = 1
+	c.queue_redraw()
+	await secs(0.3)
+	await shot("psc_folha_herois")
+	layer.queue_free()

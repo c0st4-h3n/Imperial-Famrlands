@@ -728,7 +728,7 @@ func test_registry_decls() -> void:
 			ok(not seen.has(it["id"]), "%s: id %s único" % [id, it["id"]])
 			seen[it["id"]] = true
 			ok(int(it.get("price", -1)) >= 0, "%s: %s com preço" % [id, it["id"]])
-			ok(str(it.get("kind", "perm")) in ["boost", "skin", "mecanica", "perm", "upgrade"], "%s: %s tipo conhecido (%s)" % [id, it["id"], it.get("kind", "perm")])
+			ok(str(it.get("kind", "perm")) in ["boost", "skin", "mecanica", "perm", "upgrade", "gear"], "%s: %s tipo conhecido (%s)" % [id, it["id"], it.get("kind", "perm")])
 		ok(Shell.level_open(id, lv.size(), {}, true), "%s: OPEN_ALL abre a última fase" % id)
 		if lv.size() > 1:
 			ok(not Shell.level_open(id, 2, {}, false), "%s: fase 2 trancada sem estrela" % id)
@@ -1040,8 +1040,9 @@ const LOJA_UP: = {"id": "up_teste", "name": "Melhoria de Teste", "kind": "upgrad
 
 
 func test_loja_abas() -> void:
-	eq(Shop.tabs_for("sobrevivente", MG.shop("sobrevivente")), ["herois", "sempre"], "sobrevivente: heróis e para sempre")
-	eq(Shop.tabs_for("combo", MG.shop("combo")), ["sempre", "consum", "visual"], "combo: para sempre, consumíveis, visuais")
+	# Fase 6: todo jogo ganha a aba Equipamentos (Trevo e Lupa + os do jogo)
+	eq(Shop.tabs_for("sobrevivente", MG.shop("sobrevivente")), ["herois", "equip", "sempre"], "sobrevivente: heróis, equipamentos e para sempre")
+	eq(Shop.tabs_for("combo", MG.shop("combo")), ["equip", "sempre", "consum", "visual"], "combo: equipamentos, para sempre, consumíveis, visuais")
 	eq(Shop.tabs_for("pesca", MG.shop("pesca")), ["equip", "sempre", "consum", "visual"], "pesca: equipamentos, para sempre (melhorias da moldura), consumíveis, visuais")
 	eq(Shop.tabs_for("expedicao", MG.shop("expedicao")), ["equip", "sempre", "consum"], "expedição: relíquias e mochila são equipamento; melhorias da moldura em para sempre")
 	eq(Shop.tab_of("sobrevivente", {"id": "heroi_vaca", "kind": "skin", "slot": "heroi"}), "herois", "slot heroi vai para Heróis")
@@ -1161,3 +1162,309 @@ func test_loja_bloqueio() -> void:
 	ok(Shop.status(s, "pesca", pim, shop)["locked"], "precisa da Pimenta 2")
 	s.mg_prog("pesca")["meta"]["pimenta_max"] = 2
 	ok(not Shop.status(s, "pesca", pim, shop)["locked"], "Pimenta 2 aberta destrava")
+
+
+# ---------------------------------------------------------------- progressão (Fase 6)
+
+const Prog = preload("res://scripts/minigames/prog.gd")
+const PROG_ROSTER7: = [
+	{"id": "h1", "name": "Um", "rarity": "comum", "lock": {}, "base": {"hp": 100.0}, "growth": {"hp": 10.0},
+		"powers": {5: {"id": "p5", "name": "P5", "desc": "."}, 10: {"id": "p10", "name": "P10", "desc": "."}}},
+	{"id": "h2", "name": "Dois", "rarity": "comum", "lock": {"lvl": 3}, "base": {"hp": 90.0}, "growth": {"hp": 9.0}},
+	{"id": "h3", "name": "Três", "rarity": "raro", "lock": {"lvl": 5}, "base": {"hp": 80.0}, "growth": {"hp": 8.0}},
+	{"id": "h4", "name": "Quatro", "rarity": "raro", "lock": {"pimenta": 2}, "base": {"hp": 80.0}, "growth": {"hp": 8.0}},
+	{"id": "h5", "name": "Cinco", "rarity": "raro", "lock": {"boss": "rei"}, "base": {"hp": 80.0}, "growth": {"hp": 8.0}},
+	{"id": "h6", "name": "Seis", "rarity": "epico", "lock": {"lvl": 12, "col": 3}, "base": {"hp": 70.0}, "growth": {"hp": 7.0}},
+	{"id": "h7", "name": "Sete", "rarity": "epico", "lock": {"lvl": 20}, "base": {"hp": 70.0}, "growth": {"hp": 7.0}},
+]
+
+
+func test_prog_xp_niveis() -> void:
+	eq(Prog.level_of(0), 1, "começa no nível 1")
+	eq(Prog.xp_total(1), 0, "nível 1 = 0 XP")
+	for l in range(1, 30):
+		ok(Prog.xp_need(l) > 0, "nível %d tem custo" % l)
+		ok(Prog.xp_need(l + 1) >= Prog.xp_need(l) or l + 1 == 30, "curva não desce (%d)" % l)
+		eq(Prog.level_of(Prog.xp_total(l + 1)), l + 1, "xp_total(%d) chega no nível" % (l + 1))
+		eq(Prog.level_of(Prog.xp_total(l + 1) - 1), l, "um XP a menos fica no %d" % l)
+	eq(Prog.xp_need(30), 0, "30 é o máximo")
+	eq(Prog.level_of(999999), 30, "não passa de 30")
+	eq(Prog.level_bar(Prog.xp_total(4) + 7), [7, Prog.xp_need(4)], "barra dentro do nível")
+	var six_min: = Prog.match_xp(360.0, true, 0, 0)
+	ok(six_min > Prog.match_xp(360.0, false, 0, 0), "vitória dá mais XP")
+	ok(Prog.match_xp(360.0, true, 3, 2) > six_min, "Pimenta e chefes dão mais XP")
+	ok(float(six_min) / Prog.xp_need(1) > 0.3, "partida de 6 min passa de 1/3 do 1º nível")
+	ok(float(six_min) / Prog.xp_need(20) < 0.15, "e bem menos que isso lá no nível 20")
+	eq([Prog.slots(1), Prog.slots(5), Prog.slots(6), Prog.slots(12), Prog.slots(30)], [1, 1, 2, 3, 3], "espaços de equipamento abrem em 1, 6, 12")
+	var s: = fresh()
+	var r: Dictionary = s.mg_add_xp("pesca", Prog.xp_total(3) + 5)
+	eq([r["plv_from"], r["plv_to"]], [1, 3], "mg_add_xp sobe 2 níveis")
+	eq(s.mg_plv("pesca"), 3, "plv guardado")
+
+
+func test_prog_trilha() -> void:
+	var tr: Array = Prog.trail("pesca")
+	eq(tr.size(), 30, "30 níveis na Trilha")
+	for l in range(2, 31):
+		ok(String(tr[l - 1].get("kind", "")) in ["fichas", "bau", "cartas", "equip", "visual"], "nível %d tem recompensa conhecida" % l)
+	eq(tr[9], {"kind": "bau", "tier": "epico"}, "nível 10 dá baú épico")
+	eq(String(tr[29]["kind"]), "visual", "nível 30 dá o Pedestal de Ouro")
+	eq(tr[1], {"kind": "equip", "gear": "gear_trevo"}, "Trevo aparece no nível da trava dele")
+	var ts: Array = Prog.trail("sobrevivente")
+	eq(ts[2], {"kind": "cartas", "hero": "heroi_vaca", "n": 6}, "Vaca-Tanque aparece no nível 3")
+	var s: = fresh()
+	eq(s.mg_trail_pending("pesca"), [], "nada pendente no nível 1")
+	s.mg_add_xp("pesca", Prog.xp_total(5))
+	eq(s.mg_trail_pending("pesca"), [2, 3, 4, 5], "níveis 2 a 5 pendentes")
+	var t0: int = s.mg_tickets("pesca")
+	eq(String(s.mg_trail_claim("pesca", 2)["kind"]), "equip", "pega o equipamento")
+	eq(s.mg_gear_lv("pesca", "gear_trevo"), 1, "Trevo nível 1 ganho")
+	ok("gear_trevo" in s.mg_gear_eq("pesca"), "e já equipado no espaço livre")
+	eq(s.mg_trail_claim("pesca", 2), {}, "não pega duas vezes")
+	eq(s.mg_trail_claim("pesca", 9), {}, "não pega nível não alcançado")
+	s.mg_trail_claim("pesca", 3)
+	eq((s.mg_p6("pesca")["chests"] as Array).size(), 1, "baú da Trilha guardado")
+	s.mg_trail_claim("pesca", 4)
+	eq(s.mg_gear_lv("pesca", "gear_lupa"), 1, "Lupa do nível 4")
+	s.mg_add_xp("pesca", Prog.xp_total(6) - s.mg_xp("pesca"))
+	s.mg_trail_claim("pesca", 6)
+	eq(s.mg_tickets("pesca"), t0 + int(tr[5]["n"]), "fichas da Trilha")
+	var t: RefCounted = State.new()
+	ok(t.from_dict(JSON.parse_string(JSON.stringify(s.to_dict()))), "save carrega")
+	eq(t.mg_trail_pending("pesca"), [5], "trilha recebida sobrevive ao save")
+	eq(t.mg_plv("pesca"), 6, "nível sobrevive ao save")
+	eq(t.mg_gear_eq("pesca"), ["gear_trevo"], "equipados sobrevivem ao save (Lupa ficou guardada: 1 espaço até o nível 6)")
+
+
+func test_prog_baus_e_cartas() -> void:
+	eq(Prog.chest_tier(false, 0, 0), "comum", "derrota = comum")
+	eq(Prog.chest_tier(true, 1, 0), "raro", "vitória com chefe = raro")
+	eq(Prog.chest_tier(true, 2, 3), "epico", "vitória, chefes e Pimenta = épico")
+	Prog.override_roster["pesca"] = PROG_ROSTER7
+	var s: = fresh()
+	var m: Dictionary = s.mg_p6("pesca")
+	for tier: String in ["comum", "raro", "epico"]:
+		var c: Dictionary = Prog.roll_chest("pesca", m, tier, 7, s.mg_lock_ctx("pesca"))
+		var n: = 0
+		for k: String in c["cards"]:
+			n += int(c["cards"][k])
+			ok(k == "h1" or k == "h2", "%s: cartas só do liberado ou do próximo (%s)" % [tier, k])
+		ok(n >= 1, "%s: tem cartas" % tier)
+		ok(int(c["fichas"]) >= int(Prog.CHEST[tier]["fichas"][0]), "%s: tem fichas" % tier)
+	eq(Prog.roll_chest("pesca", m, "raro", 99, {}), Prog.roll_chest("pesca", m, "raro", 99, {}), "mesma semente, mesmo baú")
+	var t0: int = s.mg_tickets("pesca")
+	s.mg_chest_add("pesca", "epico", "teste")
+	var got: Dictionary = s.mg_chest_open("pesca")
+	eq(s.mg_tickets("pesca"), t0 + int(got["fichas"]) + int(got["fichas_extra"]), "fichas do baú somadas")
+	ok(s.mg_hero_cards("pesca", "h1") > 0 or s.mg_hero_cards("pesca", "h2") > 0, "cartas entraram")
+	eq(s.mg_chest_open("pesca"), {}, "fila vazia")
+	for i in 14:
+		s.mg_chest_add("pesca", "comum")
+	eq((s.mg_p6("pesca")["chests"] as Array).size(), 12, "fila de baús limitada a 12")
+	# herói no máximo troca carta por ficha
+	m["heroes"]["h1"] = {"lv": 10, "cards": 0}
+	var t1: int = s.mg_tickets("pesca")
+	eq(s.mg_cards_add("pesca", {"h1": 10}), 5, "10 cartas sobrando = 5 fichas")
+	eq(s.mg_tickets("pesca"), t1 + 5, "fichas creditadas")
+	# jogo sem ROSTER: herói-padrão genérico, sem quebrar
+	Prog.override_roster.erase("pesca")
+	var s2: = fresh()
+	eq(Prog.roster("cercadinho")[0]["id"], "mascote", "sem ROSTER usa o mascote")
+	s2.mg_chest_add("cercadinho", "raro")
+	var g2: Dictionary = s2.mg_chest_open("cercadinho")
+	ok(int(g2["cards"].get("mascote", 0)) > 0, "baú dá cartas do mascote")
+	eq(s2.mg_hero_sel("cercadinho"), "mascote", "mascote escolhido")
+
+
+func test_prog_custos_e_subir() -> void:
+	eq(Prog.UP_CARDS, [2, 4, 8, 12, 20, 30, 50, 80, 120], "cartas para subir")
+	eq(Prog.up_cost(1), {"cards": 2, "fichas": Prog.UP_FICHAS[0]}, "1 -> 2")
+	eq(Prog.up_cost(10), {}, "10 é o máximo")
+	var f: = 0
+	for i in 9:
+		ok(i == 0 or int(Prog.UP_FICHAS[i]) > f, "fichas crescentes")
+		f = int(Prog.UP_FICHAS[i])
+	var h: Dictionary = Prog.hero_def("sobrevivente", "espantalho")
+	eq(Prog.hero_stats(h, 1)["hp"], 100.0, "vida base")
+	eq(Prog.hero_stats(h, 4)["hp"], 124.0, "vida cresce 8 por nível")
+	eq(Prog.look_stage(2), 0, "visual muda só no 3")
+	eq([Prog.look_stage(3), Prog.look_stage(5), Prog.look_stage(7), Prog.look_stage(10)], [1, 2, 3, 4], "visuais 3, 5, 7, 10")
+	eq(Prog.hero_powers(h, 4)[0]["on"], false, "poder do 5 trancado no 4")
+	eq(Prog.hero_powers(h, 5)[0]["on"], true, "poder do 5 liberado")
+	var s: = fresh()
+	var id: = "sobrevivente"
+	eq(s.mg_hero_lv(id, "espantalho"), 1, "o primeiro herói começa no nível 1")
+	eq(s.mg_hero_up(id, "espantalho"), "sem_cartas", "sem cartas")
+	s.mg_cards_add(id, {"espantalho": 5})
+	eq(s.mg_hero_up(id, "espantalho"), "sem_fichas", "sem fichas")
+	s.mg_prog(id)["tickets"] = 10
+	eq(s.mg_hero_up(id, "espantalho"), "", "sobe")
+	eq([s.mg_hero_lv(id, "espantalho"), s.mg_hero_cards(id, "espantalho"), s.mg_tickets(id)], [2, 3, 10 - Prog.UP_FICHAS[0]], "nível 2, cartas e fichas gastas")
+	eq(s.mg_hero_up(id, "heroi_vaca"), "bloqueado", "trancado não sobe")
+	var info: Dictionary = s.mg_hero_info(id, "espantalho")
+	eq(info["next_stats"]["hp"], 116.0, "próximo nível mostrado")
+	s.mg_p6(id)["heroes"]["espantalho"]["lv"] = 10
+	eq(s.mg_hero_up(id, "espantalho"), "maximo", "não passa do 10")
+
+
+func test_prog_travas() -> void:
+	Prog.override_roster["pesca"] = PROG_ROSTER7
+	var s: = fresh()
+	var id: = "pesca"
+	eq(s.mg_heroes_refresh(id), [], "nada liberado no começo")
+	var miss: Array = Prog.lock_missing({"lvl": 12, "col": 3}, s.mg_lock_ctx(id), id)
+	eq(miss, ["Nível 12 do jogador", "Junte 3 peças da coleção"], "o que falta, em frases")
+	eq(Prog.lock_missing({"boss": "rei"}, {}, id), ["Vença o chefe Rei"], "chefe sem nome declarado")
+	eq(Prog.boss_name("sobrevivente", "corvo_rei"), "Corvo-Rei", "nome do chefe declarado")
+	s.mg_add_xp(id, Prog.xp_total(5))
+	eq(s.mg_heroes_refresh(id), ["h2", "h3"], "nível 5 libera h2 e h3")
+	s.mg_prog(id)["meta"]["pimenta_max"] = 2
+	eq(s.mg_heroes_refresh(id), ["h4"], "Pimenta 2 libera h4")
+	var run: Dictionary = s.mg_run_new(id)
+	s.mg_run_finish(id, {"win": true, "rewards": {}, "score": 10, "level": 1, "time": 200.0, "bosses": ["rei"]}, false, run)
+	eq(int(s.mg_p6(id)["bosses"].get("rei", 0)), 1, "chefe vencido guardado")
+	ok(s.mg_hero_lv(id, "h5") >= 1, "vencer o chefe libera h5")
+	eq(s.mg_hero_info(id, "h7")["missing"], ["Nível 20 do jogador"], "h7 ainda falta o nível")
+	eq(s.mg_hero_select(id, "h7"), "bloqueado", "não escolhe trancado")
+	eq(s.mg_hero_select(id, "h3"), "", "escolhe liberado")
+	eq(s.mg_hero_sel(id), "h3", "escolhido")
+	Prog.override_roster.erase(id)
+
+
+func test_prog_migracao() -> void:
+	var s: = fresh()
+	var p: Dictionary = s.mg_prog("sobrevivente")
+	p["unlocked"] = ["heroi_vaca", "heroi_pato", "perm_vida"]
+	p["equip"] = {"heroi": "heroi_pato"}
+	p["meta"] = {"up": {"up_bolso": 2}, "migrated5": true}
+	var raw: Dictionary = JSON.parse_string(JSON.stringify(s.to_dict()))
+	var t: RefCounted = State.new()
+	ok(t.from_dict(raw), "save antigo carrega")
+	eq(t.mg_hero_lv("sobrevivente", "heroi_vaca"), 1, "Vaca-Tanque comprada vira herói nível 1")
+	eq(t.mg_hero_lv("sobrevivente", "heroi_pato"), 1, "Pato-Ninja comprado vira herói nível 1 (mesmo com trava)")
+	eq(t.mg_hero_lv("sobrevivente", "espantalho"), 1, "Espantalho grátis")
+	eq(t.mg_hero_sel("sobrevivente"), "heroi_pato", "herói equipado vira o escolhido")
+	eq(t.mg_up_level("sobrevivente", "up_bolso"), 2, "melhorias continuam")
+	ok("perm_vida" in t.mg_prog("sobrevivente")["unlocked"], "compras para sempre continuam")
+	eq(t.mg_plv("sobrevivente"), 1, "nível do jogador começa em 1")
+	ok(bool(t.mg_p6("sobrevivente")["migrated6"]), "migração marcada")
+	# loja antiga ainda vende o herói: comprar libera na tela de Heróis
+	var u: = fresh()
+	u.mg_prog("sobrevivente")["tickets"] = 50
+	eq(u.mg_shop_buy("sobrevivente", "heroi_vaca"), "", "compra a Vaca na loja")
+	eq(u.mg_hero_lv("sobrevivente", "heroi_vaca"), 1, "Vaca liberada")
+	eq(u.mg_hero_sel("sobrevivente"), "heroi_vaca", "e escolhida")
+	eq(u.mg_hero_select("sobrevivente", "espantalho"), "", "volta para o Espantalho")
+	ok(not u.mg_prog("sobrevivente")["equip"].has("heroi"), "slot antigo limpo para o herói grátis")
+
+
+func test_prog_equip() -> void:
+	var s: = fresh()
+	var id: = "sobrevivente"
+	eq(s.mg_gear_buy(id, "gear_botas"), "bloqueado", "Botas precisam do nível 3")
+	eq(s.mg_gear_info(id, "gear_botas")["missing"], ["Nível 3 do jogador"], "o que falta")
+	eq(s.mg_gear_buy(id, "gear_chapeu"), "sem_fichas", "sem fichas")
+	s.mg_prog(id)["tickets"] = 200
+	eq(s.mg_gear_buy(id, "gear_chapeu"), "", "compra nível 1")
+	eq(s.mg_gear_eq(id), ["gear_chapeu"], "primeiro já entra no espaço")
+	for i in 4:
+		eq(s.mg_gear_buy(id, "gear_chapeu"), "", "sobe nível %d" % (i + 2))
+	eq(s.mg_gear_lv(id, "gear_chapeu"), 5, "nível 5")
+	eq(s.mg_gear_buy(id, "gear_chapeu"), "maximo", "não passa do 5")
+	eq(200 - s.mg_tickets(id), 5 + 10 + 18 + 30 + 45, "preços somados")
+	s.mg_add_xp(id, Prog.xp_total(12))
+	eq(s.mg_gear_buy(id, "gear_botas"), "", "Botas liberadas")
+	eq(s.mg_gear_eq(id), ["gear_chapeu", "gear_botas"], "2º espaço livre no nível 12")
+	eq(s.mg_gear_buy(id, "gear_trevo"), "", "Trevo")
+	eq(s.mg_gear_eq(id).size(), 3, "3 espaços")
+	s.mg_prog(id)["meta"]["pimenta_max"] = 1
+	eq(s.mg_gear_buy(id, "gear_ima"), "", "Ímã")
+	eq(s.mg_gear_equip(id, "gear_ima"), "sem_espaco", "4º não cabe")
+	eq(s.mg_gear_equip(id, "gear_trevo", false), "", "tira o Trevo")
+	eq(s.mg_gear_equip(id, "gear_ima"), "", "entra o Ímã")
+	var run: Dictionary = s.mg_run_new(id)
+	eq(run["hero"]["id"], "espantalho", "herói da partida")
+	eq(run["hero"]["stats"]["hp"], 160.0, "vida 100 + chapéu nível 5 (+60)")
+	eq(run["hero"]["stats"]["magnet"], 140.0, "ímã 120 + ímã nível 1 (+20)")
+	eq(run["gear"], [{"id": "gear_chapeu", "level": 5}, {"id": "gear_botas", "level": 1}, {"id": "gear_ima", "level": 1}], "equipamentos na partida")
+	# Trevo equipado aumenta o XP da partida
+	var s2: = fresh()
+	s2.mg_p6("pesca")["gear"]["gear_trevo"] = 5
+	s2.mg_gear_equip("pesca", "gear_trevo")
+	var r2: Dictionary = s2.mg_run_new("pesca")
+	s2.mg_run_finish("pesca", {"win": true, "rewards": {}, "score": 1, "level": 1, "time": 360.0, "xp": 100}, false, r2)
+	eq(int(s2.mg_last["xp"]), 130, "Trevo nível 5: +30% de XP")
+	# vitrine: equipamento na aba Equipamentos, sobe e equipa pela loja
+	var shop: Array = MG.shop(id)
+	var it: Dictionary = Shop.find_item(shop, "gear_chapeu")
+	eq(String(it["kind"]), "gear", "item da loja tipo gear")
+	eq(Shop.tab_of(id, it), "equip", "aba Equipamentos")
+	var st0: Dictionary = Shop.status(s2, id, it, shop)
+	eq([st0["level"], st0["max"], st0["action"], st0["price"]], [0, 5, "upgrade", 5], "status do equipamento novo")
+	s2.mg_prog(id)["tickets"] = 20
+	eq(Shop.buy(s2, id, it, shop), "", "compra pela vitrine")
+	ok(Shop.status(s2, id, it, shop)["equipped"], "equipado")
+	eq(Shop.toggle_equip(s2, id, it), "", "tira pela vitrine")
+	ok(not Shop.status(s2, id, it, shop)["equipped"], "desequipado")
+	eq(Shop.changes(s2, id, it)[0], ["Nível", "1/5", "2/5"], "o que muda: nível")
+
+
+func test_prog_fim_de_partida() -> void:
+	var s: = fresh()
+	var id: = "sobrevivente"
+	var run: Dictionary = s.mg_run_new(id)
+	eq(String(run["hero"]["id"]), "espantalho", "ctx.run.hero")
+	ok(run["gear"] is Array, "ctx.run.gear")
+	var t0: int = s.mg_tickets(id)
+	s.mg_run_finish(id, {"win": true, "rewards": {}, "score": 50, "level": 1, "time": 360.0, "bosses": 1}, false, run)
+	var last: Dictionary = s.mg_last
+	eq(int(last["xp"]), Prog.match_xp(360.0, true, 0, 1), "XP calculado pela moldura")
+	eq(String(last["chest_tier"]), "raro", "vitória com chefe = baú raro")
+	eq(int(last["chest_idx"]), 0, "baú na fila")
+	eq(s.mg_tickets(id), t0 + int(last["tickets"]), "baú não mexe nas fichas antes de abrir")
+	var got: Dictionary = s.mg_chest_open(id, int(last["chest_idx"]))
+	eq(String(got["tier"]), "raro", "abre o baú do fim")
+	ok(int(got["fichas"]) > 0, "deu fichas")
+	var run2: Dictionary = s.mg_run_new(id)
+	s.mg_run_finish(id, {"win": false, "rewards": {}, "score": 0, "level": 1, "quit": true}, false, run2)
+	ok(not s.mg_last.has("xp"), "desistir não dá XP nem baú")
+	eq((s.mg_p6(id)["chests"] as Array).size(), 0, "fila vazia")
+
+
+# n8: robô de balanço. Mostra a tabela (FARM_UNIT=prog_balanco para ver).
+func test_prog_balanco() -> void:
+	var rows: Array = []
+	for cfg: Array in [["sobrevivente", "3 heróis (Espantalho)"], ["pesca", "7 heróis (roster de teste)"]]:
+		var gid: String = cfg[0]
+		if gid == "pesca":
+			Prog.override_roster["pesca"] = PROG_ROSTER7
+		var acc: = {}
+		var seeds: = 4
+		for sd in seeds:
+			var s: = fresh()
+			var r: Dictionary = Prog.simulate(s, gid, 260, 11 + sd)
+			for k: Variant in r["plv"]:
+				acc["plv%d" % int(k)] = float(acc.get("plv%d" % int(k), 0.0)) + float(r["plv"][k]) / seeds
+			for k: Variant in r["heroes"]:
+				acc[str(k)] = float(acc.get(str(k), 0.0)) + float(r["heroes"][k]) / seeds
+		rows.append([cfg[1], acc])
+		Prog.override_roster.erase("pesca")
+	print("    BALANÇO (média de 4 robôs, partidas até o marco):")
+	for row: Array in rows:
+		var a: Dictionary = row[1]
+		var parts: = []
+		for k: String in ["plv5", "plv10", "plv20", "plv30"]:
+			parts.append("nível %s: %s" % [k.substr(3), str(snappedf(float(a.get(k, -1)), 0.1)) if a.has(k) else "—"])
+		print("      %s | %s" % [row[0], ", ".join(parts)])
+		var hp: = []
+		var ks: Array = a.keys()
+		ks.sort()
+		for k: String in ks:
+			if k.contains("@") and not k.ends_with("@1"):
+				hp.append("%s %s" % [k, str(snappedf(float(a[k]), 0.1))])
+		print("        heróis: " + ", ".join(hp))
+	var a3: Dictionary = rows[0][1]
+	var a7: Dictionary = rows[1][1]
+	ok(float(a3.get("plv10", 999)) >= 10.0 and float(a3.get("plv10", 999)) <= 22.0, "nível 10 do jogador em ~15 partidas (%s)" % a3.get("plv10", "nunca"))
+	ok(float(a3.get("plv30", 999)) >= 110.0 and float(a3.get("plv30", 999)) <= 200.0, "nível 30 em ~150 partidas (%s)" % a3.get("plv30", "nunca"))
+	ok(float(a7.get("h1@10", 999)) >= 60.0 and float(a7.get("h1@10", 999)) <= 150.0, "herói comum no 10 em ~100 partidas com 7 heróis (%s)" % a7.get("h1@10", "nunca"))

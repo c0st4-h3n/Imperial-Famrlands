@@ -47,6 +47,42 @@ const HEROES: = {
 }
 const PERKS: = ["perm_vida", "perm_ima", "perm_botas", "perm_arma"]
 
+# Fase 6 (modelo provisório): os 3 heróis que o jogo já tinha viram ROSTER.
+# A onda 1 troca por 7 personagens com poderes de verdade; aqui os atributos
+# já valem na partida (ctx.run.hero.stats) e os poderes ainda são só texto.
+const ROSTER: = [
+	{"id": "espantalho", "name": "Espantalho", "rarity": "comum", "lock": {},
+		"base": {"hp": 100.0, "speed": 185.0, "magnet": 120.0}, "growth": {"hp": 8.0, "speed": 2.0, "magnet": 4.0},
+		"powers": {5: {"id": "palha_dupla", "name": "Palha Dupla", "desc": "O bodoque atira um grão a mais."},
+			10: {"id": "rei_da_horta", "name": "Rei da Horta", "desc": "Pragas fogem quando a vida está cheia."}},
+		"desc": "O guardião da horta. Equilibrado e cheio de palha."},
+	{"id": "heroi_vaca", "name": "Vaca-Tanque", "rarity": "raro", "lock": {"lvl": 3},
+		"base": {"hp": 160.0, "speed": 158.0, "magnet": 120.0, "armor": 0.3}, "growth": {"hp": 12.0, "speed": 1.5, "armor": 0.01},
+		"powers": {5: {"id": "muu_atordoante", "name": "Muu Atordoante", "desc": "Um mugido que paralisa as pragas por perto."},
+			10: {"id": "estouro", "name": "Estouro da Boiada", "desc": "Atropela tudo numa corrida curta."}},
+		"desc": "Couro grosso e muita vida, mas anda devagar."},
+	{"id": "heroi_pato", "name": "Pato-Ninja", "rarity": "epico", "lock": {"lvl": 6, "pimenta": 1},
+		"base": {"hp": 75.0, "speed": 240.0, "magnet": 175.0, "dodge": 0.25}, "growth": {"hp": 5.0, "speed": 3.0, "dodge": 0.01},
+		"powers": {5: {"id": "bomba_fumaca", "name": "Bomba de Fumaça", "desc": "Some por um instante e as pragas se perdem."},
+			10: {"id": "mil_penas", "name": "Mil Penas", "desc": "Uma chuva de penas afiadas em volta."}},
+		"desc": "Rapidíssimo, ímã grande e desvia de tiros. Pouca vida."},
+]
+const GEAR: = [
+	{"id": "gear_chapeu", "name": "Chapéu Remendado", "rarity": "comum", "lock": {}, "max_level": 5,
+		"prices": [5, 10, 18, 30, 45], "stats": {"hp": [10.0, 20.0, 32.0, 45.0, 60.0]},
+		"effects": ["+10 de vida", "+20 de vida", "+32 de vida", "+45 de vida", "+60 de vida"],
+		"desc": "Um chapéu cheio de remendos que aguenta bicada de corvo."},
+	{"id": "gear_botas", "name": "Botas de Corrida", "rarity": "comum", "lock": {"lvl": 3}, "max_level": 5,
+		"prices": [6, 12, 20, 32, 48], "stats": {"speed": [6.0, 12.0, 18.0, 26.0, 34.0]},
+		"effects": ["+6 de velocidade", "+12 de velocidade", "+18 de velocidade", "+26 de velocidade", "+34 de velocidade"],
+		"desc": "Solado de borracha de pneu de trator."},
+	{"id": "gear_ima", "name": "Ímã de Ferradura", "rarity": "raro", "lock": {"pimenta": 1}, "max_level": 5,
+		"prices": [8, 15, 25, 40, 60], "stats": {"magnet": [20.0, 40.0, 60.0, 85.0, 110.0]},
+		"effects": ["+20 de ímã", "+40 de ímã", "+60 de ímã", "+85 de ímã", "+110 de ímã"],
+		"desc": "Puxa os grãos de milho de bem longe."},
+]
+const BOSS_NAMES: = {"corvo_rei": "Corvo-Rei", "toupeira_gigante": "Toupeira Gigante", "abobora_assombrada": "Abóbora Assombrada"}
+
 
 static func levels() -> Array:
 	return NT.list()
@@ -1221,8 +1257,26 @@ static func night_for(lvl: int, day: = -1) -> Dictionary:
 
 
 func hero_id() -> String:
+	var rh: = String(run_hero().get("id", ""))
+	if HEROES.has(rh):
+		return rh
 	var h: = equipped("heroi")
 	return h if HEROES.has(h) and has_item(h) else "espantalho"
+
+
+# Fase 6: nível do herói e equipamentos somam nos atributos (diferença para a base).
+func _apply_hero_stats() -> void :
+	var st6: Variant = run_hero().get("stats", {})
+	if not st6 is Dictionary or (st6 as Dictionary).is_empty():
+		return
+	var h: Dictionary = HEROES[sim.hero]
+	var d_hp: = float(st6.get("hp", h["hp"])) - float(h["hp"])
+	sim.max_hp += d_hp
+	sim.hp = sim.max_hp
+	sim.speed += float(st6.get("speed", h["speed"])) - float(h["speed"])
+	sim.magnet += float(st6.get("magnet", h["magnet"])) - float(h["magnet"])
+	sim.armor = clampf(sim.armor + float(st6.get("armor", h["armor"])) - float(h["armor"]), 0.0, 0.7)
+	sim.dodge = clampf(sim.dodge + float(st6.get("dodge", h["dodge"])) - float(h["dodge"]), 0.0, 0.6)
 
 
 func perks() -> Array:
@@ -1237,6 +1291,7 @@ func build() -> void :
 	night = night_for(cur_level())
 	sim = Sim.new(int(night.get("seed", ctx.get("seed", 7))), 1.0)
 	sim.setup(night, hero_id(), perks())
+	_apply_hero_stats()
 	font = L.font(800)
 	for k in 20:
 		unit.append(Vector2(cos(TAU * k / 20.0), sin(TAU * k / 20.0)))

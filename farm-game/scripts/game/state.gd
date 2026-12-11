@@ -1528,6 +1528,7 @@ func mg_prog(id: String) -> Dictionary:
 		mg_progress[id] = mg_blank()
 		# progresso nascido nesta versão não tem estrela antiga para converter
 		mg_progress[id]["meta"]["migrated5"] = true
+		_prog6().ensure(id, mg_progress[id])
 	return mg_progress[id]
 
 
@@ -1656,6 +1657,13 @@ func mg_shop_buy(id: String, item_id: String, shop: Array = []) -> String:
 		p["unlocked"].append(item_id)
 		if kind == "skin":
 			p["equip"][String(item.get("slot", "skin"))] = item_id
+		if String(item.get("slot", "")) == "heroi":
+			# Fase 6: o herói comprado entra na tela de Heróis já escolhido
+			var hs: Dictionary = mg_p6(id)["heroes"]
+			var e: Dictionary = hs.get(item_id, {"lv": 0, "cards": 0})
+			e["lv"] = maxi(1, int(e.get("lv", 0)))
+			hs[item_id] = e
+			mg_p6(id)["hero_sel"] = item_id
 	events.append(["mg_buy", id, item_id])
 	return ""
 
@@ -1669,6 +1677,8 @@ func mg_equip(id: String, slot: String, item: String) -> String:
 	if not item in p["unlocked"]:
 		return "bloqueado"
 	p["equip"][slot] = item
+	if slot == "heroi" and mg_hero_lv(id, item) >= 1:
+		mg_p6(id)["hero_sel"] = item
 	return ""
 
 
@@ -1717,6 +1727,8 @@ func mg_progress_from(raw: Variant) -> void :
 		for i in range(1, mini(cw, 60) + 1):
 			p["stars"][str(i)] = 1
 	mg_migrate5()
+	for id: String in mg_progress:
+		_prog6().ensure(id, mg_progress[id])
 
 
 
@@ -1852,6 +1864,8 @@ func mg_run_new(id: String, daily: = false, pimenta: = -1) -> Dictionary:
 		inv[boost] = int(inv.get(boost, 0)) + kit
 		mg_prog(id)["meta"]["inv"] = inv
 		run["kit"] = {boost: kit}
+	run["hero"] = mg_run_hero(id)
+	run["gear"] = mg_run_gear(id)
 	return run
 
 
@@ -1929,7 +1943,8 @@ func mg_run_finish(id: String, result: Dictionary, featured: = false, run: Dicti
 	var quit: bool = result.get("quit", false)
 	var pim: = clampi(int(run.get("pimenta", 0)), 0, MG_PIMENTA_MAX)
 	var score: = int(result.get("score", 0))
-	var bosses: = int(result.get("bosses", 0))
+	var boss_ids: Array = result.get("bosses") if result.get("bosses") is Array else []
+	var bosses: = boss_ids.size() if result.get("bosses") is Array else int(result.get("bosses", 0))
 	var secs: = float(result.get("time", 0.0))
 	# Kit de Partida: o consumível grátis que sobrou não fica no inventário
 	var kit: Dictionary = run.get("kit", {})
@@ -2036,10 +2051,370 @@ func mg_run_finish(id: String, result: Dictionary, featured: = false, run: Dicti
 	last["pimenta_open"] = pim_open
 	last["win"] = win
 	last["got"] = got.duplicate()
+	if not quit:
+		_mg_finish6(id, result, run, last, win, pim, bosses, boss_ids, secs)
 	mg_last = last
 	return got
 
 
+
+
+
+# ============================================================================
+# Fase 6: nível do jogador por jogo, Trilha, heróis (cartas + fichas), baús e
+# equipamentos. As regras moram em scripts/minigames/prog.gd; aqui só se lê e
+# grava st.mg_progress[id].meta (chaves listadas no topo de prog.gd).
+# Erros devolvidos: "" | "bloqueado" | "maximo" | "sem_cartas" | "sem_fichas" |
+# "sem_espaco" | "nada".
+# ============================================================================
+
+func _prog6() -> GDScript:
+	return load("res://scripts/minigames/prog.gd")
+
+
+func mg_p6(id: String) -> Dictionary:
+	return _prog6().ensure(id, mg_prog(id))
+
+
+func mg_xp(id: String) -> int:
+	return int(mg_p6(id)["xp"])
+
+
+func mg_plv(id: String) -> int:
+	return int(mg_p6(id)["plv"])
+
+
+func mg_lock_ctx(id: String) -> Dictionary:
+	var m: = mg_p6(id)
+	return {"plv": int(m["plv"]), "bosses": m["bosses"], "pim_max": mg_pimenta_max(id), "col": mg_col_owned(id).size()}
+
+
+func mg_hero_lv(id: String, hid: String) -> int:
+	return int(mg_p6(id)["heroes"].get(hid, {}).get("lv", 0))
+
+
+func mg_hero_cards(id: String, hid: String) -> int:
+	return int(mg_p6(id)["heroes"].get(hid, {}).get("cards", 0))
+
+
+func mg_hero_sel(id: String) -> String:
+	return String(mg_p6(id)["hero_sel"])
+
+
+func mg_hero_select(id: String, hid: String) -> String:
+	if mg_hero_lv(id, hid) < 1:
+		return "bloqueado"
+	var p: = mg_prog(id)
+	p["meta"]["hero_sel"] = hid
+	# espelha no slot antigo "heroi" para os jogos que ainda leem equipped("heroi")
+	if hid in p["unlocked"]:
+		p["equip"]["heroi"] = hid
+	else:
+		p["equip"].erase("heroi")
+	return ""
+
+
+# Libera os heróis cujas travas já foram cumpridas. Devolve os ids novos.
+func mg_heroes_refresh(id: String) -> Array:
+	var P: = _prog6()
+	var hs: Dictionary = mg_p6(id)["heroes"]
+	var ctx: = mg_lock_ctx(id)
+	var out: Array = []
+	for h: Dictionary in P.roster(id):
+		var hid: = String(h["id"])
+		var e: Dictionary = hs.get(hid, {"lv": 0, "cards": 0})
+		if int(e.get("lv", 0)) < 1 and P.lock_ok(h.get("lock", {}), ctx):
+			e["lv"] = 1
+			hs[hid] = e
+			out.append(hid)
+			events.append(["mg_hero_new", id, hid])
+	return out
+
+
+# Tudo que a tela de Heróis precisa de um herói.
+func mg_hero_info(id: String, hid: String) -> Dictionary:
+	var P: = _prog6()
+	var h: Dictionary = P.hero_def(id, hid)
+	var lv: = mg_hero_lv(id, hid)
+	var cost: Dictionary = P.up_cost(lv)
+	var cards: = mg_hero_cards(id, hid)
+	var miss: Array = P.lock_missing(h.get("lock", {}), mg_lock_ctx(id), id) if lv < 1 else []
+	return {"def": h, "id": hid, "lv": lv, "cards": cards, "unlocked": lv >= 1, "cost": cost,
+		"missing": miss, "rarity": String(h.get("rarity", "comum")), "max": lv >= P.HERO_MAX,
+		"stats": P.hero_stats(h, maxi(lv, 1)), "next_stats": P.hero_stats(h, mini(maxi(lv, 1) + 1, P.HERO_MAX)),
+		"powers": P.hero_powers(h, lv), "selected": mg_hero_sel(id) == hid,
+		"can_up": lv >= 1 and not cost.is_empty() and cards >= int(cost.get("cards", 0)) and mg_tickets(id) >= int(cost.get("fichas", 0))}
+
+
+func mg_hero_up(id: String, hid: String) -> String:
+	var P: = _prog6()
+	var lv: = mg_hero_lv(id, hid)
+	if lv < 1:
+		return "bloqueado"
+	var cost: Dictionary = P.up_cost(lv)
+	if cost.is_empty():
+		return "maximo"
+	var e: Dictionary = mg_p6(id)["heroes"][hid]
+	if int(e["cards"]) < int(cost["cards"]):
+		return "sem_cartas"
+	if mg_tickets(id) < int(cost["fichas"]):
+		return "sem_fichas"
+	e["cards"] = int(e["cards"]) - int(cost["cards"])
+	mg_prog(id)["tickets"] = mg_tickets(id) - int(cost["fichas"])
+	e["lv"] = lv + 1
+	events.append(["mg_hero_up", id, hid, lv + 1])
+	return ""
+
+
+# Soma cartas; herói no nível máximo troca a sobra por fichas (2 cartas = 1).
+func mg_cards_add(id: String, cards: Dictionary) -> int:
+	var P: = _prog6()
+	var hs: Dictionary = mg_p6(id)["heroes"]
+	var extra: = 0
+	for hid: Variant in cards:
+		var k: = str(hid)
+		if P.hero_def(id, k).is_empty():
+			continue
+		var e: Dictionary = hs.get(k, {"lv": 0, "cards": 0})
+		if int(e.get("lv", 0)) >= P.HERO_MAX:
+			extra += int(cards[hid]) / 2
+		else:
+			e["cards"] = int(e.get("cards", 0)) + int(cards[hid])
+		hs[k] = e
+	if extra > 0:
+		mg_prog(id)["tickets"] = mg_tickets(id) + extra
+	return extra
+
+
+func mg_gear_lv(id: String, gid: String) -> int:
+	return int(mg_p6(id)["gear"].get(gid, 0))
+
+
+func mg_gear_eq(id: String) -> Array:
+	return mg_p6(id)["gear_eq"]
+
+
+func mg_gear_slots(id: String) -> int:
+	return _prog6().slots(mg_plv(id))
+
+
+func mg_gear_info(id: String, gid: String) -> Dictionary:
+	var P: = _prog6()
+	var g: Dictionary = P.gear_def(id, gid)
+	var lv: = mg_gear_lv(id, gid)
+	var mx: int = P.gear_max(g) if not g.is_empty() else 0
+	var prices: Array = g.get("prices", [])
+	var miss: Array = P.lock_missing(g.get("lock", {}), mg_lock_ctx(id), id) if lv < 1 else []
+	return {"def": g, "id": gid, "lv": lv, "max": mx, "price": int(prices[lv]) if lv < mx and lv < prices.size() else -1,
+		"locked": not miss.is_empty(), "missing": miss, "equipped": gid in mg_gear_eq(id),
+		"rarity": String(g.get("rarity", "comum"))}
+
+
+# Compra o nível 1 ou sobe o equipamento (até 5) com fichas.
+func mg_gear_buy(id: String, gid: String) -> String:
+	var gi: = mg_gear_info(id, gid)
+	if (gi["def"] as Dictionary).is_empty():
+		return "nada"
+	if gi["locked"]:
+		return "bloqueado"
+	if int(gi["price"]) < 0:
+		return "maximo"
+	if mg_tickets(id) < int(gi["price"]):
+		return "sem_fichas"
+	mg_prog(id)["tickets"] = mg_tickets(id) - int(gi["price"])
+	mg_p6(id)["gear"][gid] = int(gi["lv"]) + 1
+	events.append(["mg_gear", id, gid, int(gi["lv"]) + 1])
+	# o primeiro equipamento já entra num espaço livre
+	if int(gi["lv"]) == 0 and mg_gear_eq(id).size() < mg_gear_slots(id):
+		mg_gear_equip(id, gid, true)
+	return ""
+
+
+func mg_gear_equip(id: String, gid: String, on: = true) -> String:
+	var eq: Array = mg_gear_eq(id)
+	if not on:
+		eq.erase(gid)
+		return ""
+	if gid in eq:
+		return ""
+	if mg_gear_lv(id, gid) < 1:
+		return "bloqueado"
+	if eq.size() >= mg_gear_slots(id):
+		return "sem_espaco"
+	var slot: = String(_prog6().gear_def(id, gid).get("slot", ""))
+	if slot != "":
+		for o: String in eq.duplicate():
+			if String(_prog6().gear_def(id, o).get("slot", "")) == slot:
+				eq.erase(o)
+	eq.append(gid)
+	return ""
+
+
+# Níveis da Trilha alcançados e ainda não recebidos.
+func mg_trail_pending(id: String) -> Array:
+	var m: = mg_p6(id)
+	var out: Array = []
+	for l in range(2, int(m["plv"]) + 1):
+		if not l in m["trail_claimed"]:
+			out.append(l)
+	return out
+
+
+# Recebe a recompensa do nível l da Trilha. Devolve o que foi dado ({} = nada).
+func mg_trail_claim(id: String, l: int) -> Dictionary:
+	if not l in mg_trail_pending(id):
+		return {}
+	var r: Dictionary = _prog6().trail(id)[l - 1]
+	mg_p6(id)["trail_claimed"].append(l)
+	var out: = mg_reward_apply(id, r, "trilha_%d" % l)
+	events.append(["mg_trail", id, l])
+	return out
+
+
+func mg_reward_apply(id: String, r: Dictionary, src: = "") -> Dictionary:
+	var m: = mg_p6(id)
+	var out: = r.duplicate()
+	match String(r.get("kind", "")):
+		"fichas":
+			mg_prog(id)["tickets"] = mg_tickets(id) + int(r.get("n", 0))
+		"bau":
+			mg_chest_add(id, String(r.get("tier", "comum")), src)
+		"cartas":
+			mg_cards_add(id, {String(r.get("hero", "")): int(r.get("n", 0))})
+			mg_heroes_refresh(id)
+		"equip":
+			var gid: = String(r.get("gear", ""))
+			if not _prog6().gear_def(id, gid).is_empty():
+				m["gear"][gid] = maxi(1, int(m["gear"].get(gid, 0)))
+				if m["gear_eq"].size() < mg_gear_slots(id) and not gid in m["gear_eq"]:
+					m["gear_eq"].append(gid)
+		"visual":
+			var vid: = String(r.get("id", ""))
+			if vid != "" and not vid in m["visuals"]:
+				m["visuals"].append(vid)
+	return out
+
+
+const MG_CHESTS_MAX: = 12
+
+
+# Guarda um baú na fila (no máximo 12; o excedente vira fichas na hora).
+func mg_chest_add(id: String, tier: String, src: = "") -> bool:
+	var ch: Array = mg_p6(id)["chests"]
+	if ch.size() >= MG_CHESTS_MAX:
+		var fr: Array = _prog6().CHEST.get(tier, _prog6().CHEST["comum"])["fichas"]
+		mg_prog(id)["tickets"] = mg_tickets(id) + int(fr[0])
+		return false
+	ch.append({"tier": tier, "src": src})
+	return true
+
+
+# Abre o baú guardado idx: sorteia, aplica e devolve {tier, cards, fichas}.
+func mg_chest_open(id: String, idx: = 0) -> Dictionary:
+	var ch: Array = mg_p6(id)["chests"]
+	if idx < 0 or idx >= ch.size():
+		return {}
+	var c: Dictionary = ch.pop_at(idx)
+	var seed: = absi(hash("bau|%s|%s|%d|%d" % [id, String(c.get("src", "")), mg_xp(id), mg_tickets(id)]))
+	var got: Dictionary = _prog6().roll_chest(id, mg_p6(id), String(c["tier"]), seed, mg_lock_ctx(id))
+	mg_chest_apply(id, got)
+	return got
+
+
+func mg_chest_apply(id: String, got: Dictionary) -> void:
+	mg_prog(id)["tickets"] = mg_tickets(id) + int(got.get("fichas", 0))
+	got["fichas_extra"] = mg_cards_add(id, got.get("cards", {}))
+	got["heroes_new"] = mg_heroes_refresh(id)
+	events.append(["mg_chest", id, String(got.get("tier", ""))])
+
+
+func mg_add_xp(id: String, n: int) -> Dictionary:
+	var P: = _prog6()
+	var m: = mg_p6(id)
+	var x0: = int(m["xp"])
+	var l0: = int(m["plv"])
+	m["xp"] = x0 + maxi(0, n)
+	m["plv"] = P.level_of(int(m["xp"]))
+	if int(m["plv"]) > l0:
+		events.append(["mg_plv", id, int(m["plv"])])
+	return {"xp_from": x0, "xp_to": int(m["xp"]), "plv_from": l0, "plv_to": int(m["plv"])}
+
+
+# O que a partida recebe em ctx.run.hero e ctx.run.gear.
+func mg_run_hero(id: String) -> Dictionary:
+	var P: = _prog6()
+	var hid: = mg_hero_sel(id)
+	var h: Dictionary = P.hero_def(id, hid)
+	var lv: = maxi(1, mg_hero_lv(id, hid))
+	var stats: Dictionary = P.hero_stats(h, lv)
+	# equipamentos com "stats" somam direto nos atributos do herói
+	for gid: String in mg_gear_eq(id):
+		var g: Dictionary = P.gear_def(id, gid)
+		var gs: Variant = g.get("stats", {})
+		var glv: = mg_gear_lv(id, gid)
+		if gs is Dictionary and glv > 0:
+			for k: Variant in gs:
+				var arr: Array = gs[k]
+				stats[k] = float(stats.get(k, 0.0)) + float(arr[mini(glv, arr.size()) - 1])
+	var pw: Array = []
+	for p: Dictionary in P.hero_powers(h, lv):
+		if p["on"]:
+			pw.append(String(p["id"]))
+	return {"id": hid, "level": lv, "stats": stats, "powers": pw, "rarity": String(h.get("rarity", "comum"))}
+
+
+func mg_run_gear(id: String) -> Array:
+	var out: Array = []
+	for gid: String in mg_gear_eq(id):
+		out.append({"id": gid, "level": mg_gear_lv(id, gid)})
+	return out
+
+
+func _gear_eq_level(id: String, gid: String) -> int:
+	return mg_gear_lv(id, gid) if gid in mg_gear_eq(id) else 0
+
+
+# Fim de partida da Fase 6: chefes, XP/nível, baú aberto na hora e heróis novos.
+func _mg_finish6(id: String, result: Dictionary, run: Dictionary, last: Dictionary, win: bool, pim: int,
+		bosses: int, boss_ids: Array, secs: float) -> void:
+	var P: = _prog6()
+	var m: = mg_p6(id)
+	for b: Variant in boss_ids:
+		m["bosses"][str(b)] = int(m["bosses"].get(str(b), 0)) + 1
+	var daily: = bool(run.get("daily", false))
+	var xp: int = int(result["xp"]) if result.has("xp") else P.match_xp(secs, win, pim, bosses, daily)
+	var trevo: = _gear_eq_level(id, P.GEAR_TREVO)
+	if trevo > 0:
+		var pct: Array = P.gear_def(id, P.GEAR_TREVO).get("xp_pct", [])
+		xp = int(round(xp * (1.0 + float(pct[mini(trevo, pct.size()) - 1]) / 100.0)))
+	var trail_before: = mg_trail_pending(id)
+	var lv: = mg_add_xp(id, xp)
+	var tier: String = P.chest_tier(win, bosses, pim, daily)
+	var lupa: = _gear_eq_level(id, P.GEAR_LUPA)
+	var lucky: = false
+	if lupa > 0 and tier != "epico":
+		var pct2: Array = P.gear_def(id, P.GEAR_LUPA).get("chest_pct", [])
+		var rr: = RandomNumberGenerator.new()
+		rr.seed = absi(hash("lupa|%s|%d|%d" % [id, int(run.get("seed", 0)), int(m["xp"])]))
+		if rr.randf() * 100.0 < float(pct2[mini(lupa, pct2.size()) - 1]):
+			tier = P.tier_up(tier)
+			lucky = true
+	# o baú do fim entra na fila; o cartão de fim abre na hora (mg_chest_open)
+	if not mg_chest_add(id, tier, "fim"):
+		tier = ""
+	var new_h: Array = mg_heroes_refresh(id)
+	var trail_new: Array = []
+	for l: int in mg_trail_pending(id):
+		if not l in trail_before:
+			trail_new.append(l)
+	last["xp"] = xp
+	last.merge(lv, true)
+	last["chest_tier"] = tier
+	last["chest_idx"] = (m["chests"] as Array).size() - 1 if tier != "" else -1
+	last["chest_lupa"] = lucky
+	last["heroes_new"] = new_h
+	last["trail_new"] = trail_new
+	last["boss_ids"] = boss_ids.duplicate()
 
 
 func festivals_built() -> int:

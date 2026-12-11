@@ -35,6 +35,37 @@ extends Control
 # Helpers para o jogo: run_ctx(), mg_elapsed(), pimenta(), up_level(item_id), is_daily().
 # Nível da melhoria = meta.up[item_id] (0 se não tem), já copiado em ctx.run.ups.
 # ============================================================================
+# CONTRATO DA PROGRESSÃO (Fase 6) — regras em prog.gd, telas em shell.gd
+# ============================================================================
+# O menu do jogo (balcão) tem herói escolhido, nível do jogador (1–30) com
+# Trilha, até 3 espaços de equipamento, baús e a tela de Heróis. O jogo declara
+# (tudo opcional; sem ROSTER a moldura usa o herói-padrão genérico de prog.gd):
+#
+#   const ROSTER := [               # personagens jogáveis; o 1º é grátis (nível 1)
+#       {id, name, rarity: "comum"|"raro"|"epico",
+#        lock: {lvl?: int, boss?: String, pimenta?: int, col?: int},
+#        base: {stat: valor}, growth: {stat: valor por nível},
+#        powers: {5: {id, name, desc}, 10: {id, name, desc}}, desc}, ...]
+#   const GEAR := [                 # equipamentos (nível 1–5, até 3 equipados)
+#       {id, name, rarity, slot?, lock, max_level: 5, prices: [5 preços],
+#        effects: [5 textos], desc, stats?: {stat: [bônus por nível]}}, ...]
+#       (stats somam sozinhos em ctx.run.hero.stats; o resto o jogo lê com
+#        gear_level(id). slot igual = só um equipado por vez.)
+#   const TRAIL := {nivel: recompensa}   # troca prêmios da Trilha padrão:
+#       {kind: "fichas", n} | {kind: "bau", tier} | {kind: "cartas", hero, n}
+#       {kind: "equip", gear} | {kind: "visual", id, name}
+#   const BOSS_NAMES := {boss_id: "Nome"}   # para o texto das travas
+#   static func draw_hero(ci: CanvasItem, hero_id: String, level: int, rect: Rect2, t: float)
+#       desenho do herói no nível (muda em 3, 5, 7 e 10). Sem ela, hero_art.gd
+#       desenha um genérico com sino (3), capacete (5), armadura (7), coroa (10).
+#
+# Na partida: ctx.run.hero = {id, level, stats, powers: [ids], rarity}
+#             ctx.run.gear = [{id, level}]
+# Helpers: hero_stat(name, def), has_power(id), gear_level(id), hero_id().
+# Fim: finish(..., {xp?: int, bosses?: [boss_id, ...] ou n, stats}). Sem xp a
+# moldura calcula pelo tempo, vitória, Pimenta e chefes; o baú (comum/raro/
+# épico) sai da vitória + chefes + Pimenta e abre no cartão de fim.
+# ============================================================================
 
 signal finished(result: Dictionary)
 
@@ -244,7 +275,7 @@ func finish(win: bool, rewards: Dictionary, score: = 0, extra: = {}) -> void :
 		"stars": clampi(int(extra.get("stars", 1 if win else 0)), 0, 3)}
 	if win and r["stars"] < 1:
 		r["stars"] = 1
-	for k: String in ["tickets", "progress_meta", "quit", "col", "stats", "bosses"]:
+	for k: String in ["tickets", "progress_meta", "quit", "col", "stats", "bosses", "xp"]:
 		if extra.has(k):
 			r[k] = extra[k]
 	r["time"] = float(extra["time"]) if extra.has("time") else mg_elapsed()
@@ -279,6 +310,40 @@ func is_daily() -> bool:
 
 func up_level(item_id: String) -> int:
 	return int(run_ctx().get("ups", progress().get("meta", {}).get("up", {})).get(item_id, 0))
+
+
+# ---------------------------------------------------------------- Fase 6: herói e equipamentos
+
+func run_hero() -> Dictionary:
+	var h: Variant = run_ctx().get("hero", {})
+	return h if h is Dictionary else {}
+
+
+func hero_id() -> String:
+	return String(run_hero().get("id", ""))
+
+
+func hero_level() -> int:
+	return int(run_hero().get("level", 1))
+
+
+func hero_stat(stat: String, def: = 0.0) -> float:
+	var s: Variant = run_hero().get("stats", {})
+	return float((s as Dictionary).get(stat, def)) if s is Dictionary else def
+
+
+func has_power(power_id: String) -> bool:
+	var p: Variant = run_hero().get("powers", [])
+	return p is Array and power_id in (p as Array)
+
+
+func gear_level(gear_id: String) -> int:
+	var g: Variant = run_ctx().get("gear", [])
+	if g is Array:
+		for e: Variant in g:
+			if e is Dictionary and String(e.get("id", "")) == gear_id:
+				return int(e.get("level", 0))
+	return 0
 
 
 func cur_level() -> int:

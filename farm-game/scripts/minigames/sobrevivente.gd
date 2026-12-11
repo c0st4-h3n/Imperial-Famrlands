@@ -1448,6 +1448,9 @@ func _big_mound(s: Vector2, ph: float) -> void :
 
 # altura do sprite IA por tipo de praga (o raio de colisão fica em SIM.K_R)
 const PEST_H: = [52.0, 50.0, 40.0, 54.0, 150.0, 40.0, 56.0, 150.0, 160.0, 0.0, 46.0, 44.0, 70.0, 74.0, 50.0, 150.0, 165.0, 160.0]
+# para onde o desenho IA olha: 1 direita, -1 esquerda (estático e animado)
+const PEST_FACE: = [-1, -1, 1, 1, -1, 1, 1, 1, 1, 1, 1, 1, -1, 1, 1, -1, 1, 1]
+const PEST_ANIM: = {4: [-1.0, 7.0, 1.3], 12: [1.0, 10.0, 1.0]}
 const PEST_FLY: = [false, false, false, false, false, false, true, false, false, false, false, true, false, false, true, false, false, true]
 
 
@@ -1455,7 +1458,7 @@ func _pest(k: int, s: Vector2, et: float, fl: float, look: Vector2, i: int, icon
 	var flip: = -1.0 if look.x < 0.0 else 1.0
 	var spr: = SPR.tex("sobrevivente", "p_%d" % k)
 	if spr != null:
-		_pest_sprite(spr, k, s, et, fl, flip, icon, solid, half)
+		_pest_sprite(spr, k, s, et, fl, flip, icon, solid, half, i)
 		return
 	match k:
 		0:
@@ -1503,7 +1506,7 @@ func _pest(k: int, s: Vector2, et: float, fl: float, look: Vector2, i: int, icon
 
 
 
-func _pest_sprite(spr: Texture2D, k: int, s: Vector2, et: float, fl: float, flip: float, icon: bool, solid: bool, half: bool) -> void :
+func _pest_sprite(spr: Texture2D, k: int, s: Vector2, et: float, fl: float, flip: float, icon: bool, solid: bool, half: bool, i: = 0) -> void :
 	var h: float = PEST_H[k]
 	var foot: = s + Vector2(0, h * 0.42)
 	var fly: bool = PEST_FLY[k]
@@ -1523,9 +1526,19 @@ func _pest_sprite(spr: Texture2D, k: int, s: Vector2, et: float, fl: float, flip
 	var mod: = SPR.flash(fl, 1.0 if solid else 0.35)
 	if half:
 		mod = Color(mod.r * 1.25, mod.g * 0.8, mod.b * 0.8, mod.a)
+	var face: float = PEST_FACE[k]
+	if PEST_ANIM.has(k) and not icon:
+		var fr: = SPR.frames("sobrevivente", "a_p%d" % k)
+		if not fr.is_empty():
+			var an: Array = PEST_ANIM[k]
+			spr = fr[int(maxf(et, 0.0) * float(an[1]) + i) % fr.size()]
+			face = an[0]
+			h *= float(an[2])
+			hop *= 0.3
+			sq = 1.0
 	var tr: = _base * Transform2D(0.0, Vector2(1.0 / sqrt(sq), sq), 0.0, foot - Vector2(0, hop))
 	ci.draw_set_transform_matrix(tr)
-	SPR.draw(ci, spr, Vector2.ZERO, h, flip, mod)
+	SPR.draw(ci, spr, Vector2.ZERO, h, flip * face, mod)
 	_xf(Vector2.ZERO)
 
 

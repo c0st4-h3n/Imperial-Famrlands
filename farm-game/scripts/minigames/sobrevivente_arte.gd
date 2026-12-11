@@ -169,6 +169,11 @@ static func hero(ci: CanvasItem, id: String, level: int, center: Vector2, k: flo
 	var tilt: = sin(t * 11.0) * 0.06 if moving else 0.0
 	_b = Transform2D(0.0, Vector2(k * flip, k), 0.0, center)
 	var spr: = SP.tex("sobrevivente", "h_%s_%d" % [id, clampi(stage_of(level), 0, 4)])
+	if spr != null and moving and not sil:
+		var fr: = SP.frames("sobrevivente", "a_%s_%d_andar" % [id, clampi(stage_of(level), 0, 4)])
+		if not fr.is_empty():
+			spr = fr[int(t * 9.0) % fr.size()]
+			bob = 0.0
 	if spr != null:
 		_tf()
 		_shadow(86.0, 44.0)

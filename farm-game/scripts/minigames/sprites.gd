@@ -26,6 +26,22 @@ static func tex(game: String, name: String) -> Texture2D:
 	return t
 
 
+# quadros de animação <nome>_0.._N (para no primeiro que faltar)
+static func frames(game: String, name: String) -> Array:
+	var key: = "#" + game + "/" + name
+	if _cache.has(key):
+		return _cache[key]
+	var out: = []
+	if enabled:
+		for f in 16:
+			var t: = tex(game, "%s_%d" % [name, f])
+			if t == null:
+				break
+			out.append(t)
+	_cache[key] = out
+	return out
+
+
 static func draw(ci: CanvasItem, t: Texture2D, foot: Vector2, h: float, flip: = 1.0, mod: = Color.WHITE) -> void:
 	var sz: = t.get_size()
 	var w: = h * sz.x / sz.y

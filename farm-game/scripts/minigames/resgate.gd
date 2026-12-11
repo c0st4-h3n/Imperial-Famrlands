@@ -524,6 +524,10 @@ const ANIMALS: = [
 const COL: = {RACAO: Color(1.0, 0.78, 0.18), LAVA: Color(1.0, 0.36, 0.1), LODO: Color(0.45, 0.68, 0.18), 
 	AGUA: Color(0.3, 0.62, 1.0), PEDRA: Color(0.55, 0.53, 0.52), CORVO: Color(0.15, 0.14, 0.2)}
 const INK: = Color(0.2, 0.1, 0.07)
+const SPR = preload("res://scripts/minigames/sprites.gd")
+# bicho -> sprites IA a_<i>_<0 medo | 1 feliz | 2 susto>
+const ANIMAL_IA: = {"Pintinho": 0, "Leitão": 1, "Coelhinho": 2, "Bezerro": 3, "Patinho": 4, "Cordeirinho": 5}
+const MOOD_IA: = {"medo": 0, "feliz": 1, "susto": 2}
 const WOOD_A: = Color(0.74, 0.5, 0.28)
 const WOOD_B: = Color(0.6, 0.38, 0.2)
 const BACK: = Color(0.98, 0.9, 0.72)
@@ -554,6 +558,7 @@ func build() -> void :
 	font = L.font(800)
 	canvas = Control.new()
 	canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	canvas.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	canvas.mouse_filter = Control.MOUSE_FILTER_STOP
 	canvas.draw.connect(_paint)
 	canvas.gui_input.connect(_input)
@@ -894,6 +899,11 @@ func _draw_animal() -> void :
 
 
 static func critter(cv: CanvasItem, an: Dictionary, base: Vector2, s: float, mood: String, t: float) -> void :
+	var sp: = SPR.tex("resgate", "a_%d_%d" % [ANIMAL_IA.get(an["name"], -1), MOOD_IA.get(mood, 0)])
+	if sp != null:
+		var sq: = 1.0 + sin(t * 3.0) * 0.025
+		SPR.draw(cv, sp, base + Vector2(0, 4) * s, 96.0 * s / sq)
+		return
 	var ink: = INK
 	var bc: Color = an["body"]
 	var belly: Color = an["belly"]
@@ -1014,6 +1024,10 @@ func _particle(i: int) -> void :
 
 
 func _crow(c: Vector2, flap: bool, s: float, alpha: float) -> void :
+	var sp: = SPR.tex("resgate", "corvo_asa" if flap else "corvo")
+	if sp != null:
+		SPR.draw_fit(canvas, sp, Rect2(c - Vector2(32, 34) * s, Vector2(64, 60) * s), Color(1, 1, 1, alpha))
+		return
 	var body_c: = Color(0.17, 0.16, 0.24, alpha)
 	var ink: = Color(INK, alpha)
 

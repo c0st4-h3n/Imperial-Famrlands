@@ -14,6 +14,7 @@ extends RefCounted
 const Ui = preload("res://scripts/game/ui.gd")
 const L = preload("res://scripts/lib.gd")
 const MGR = preload("res://scripts/minigames/registry.gd")
+const SPR = preload("res://scripts/minigames/sprites.gd")
 
 const INK: = Color(0.2, 0.1, 0.07)
 const WHITE: = Color(1, 1, 1)
@@ -881,7 +882,24 @@ static func _dado_osso() -> void :
 
 # ---------------------------------------------------------------- genéricos
 
+# Sprite pixel art (art/ia/geral/loja_*.png) no lugar do desenho em código.
+# Cabe num quadro de ~170 x 170 com um leve balanço; false = sem sprite.
+static func _ia(nome: String, hop: = 0.0) -> bool:
+	var t: Texture2D = SPR.tex("geral", "loja_" + nome)
+	if t == null:
+		return false
+	if _ci.texture_filter != CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS:
+		_ci.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	_shadow(80.0, 62.0)
+	_tf(Vector2(0, - hop), sin(_t * 1.8) * 0.04)
+	SPR.draw_fit(_ci, t, Rect2(-85, -88, 170, 170))
+	_tf()
+	return true
+
+
 static func _frasco() -> void :
+	if _ia("frasco", absf(sin(_t * 2.0)) * 4.0):
+		return
 	_shadow(80.0, 50.0)
 	var liq: = _game_color()
 	_tf(Vector2(0, 6), sin(_t * 1.8) * 0.06)
@@ -900,6 +918,8 @@ static func _frasco() -> void :
 
 
 static func _caixa() -> void :
+	if _ia("caixa", absf(sin(_t * 2.0)) * 4.0):
+		return
 	_shadow(80.0, 70.0)
 	var wood: = Color(0.72, 0.5, 0.28)
 	var hop: = maxf(0.0, sin(_t * 3.0)) * 6.0
@@ -925,6 +945,8 @@ static func _gear(c: Vector2, r: float, col: Color) -> void :
 
 
 static func _coroa() -> void :
+	if _ia("coroa", absf(sin(_t * 2.0)) * 4.0):
+		return
 	_shadow(78.0, 60.0)
 	_tf(Vector2(0, 4 + sin(_t * 2.0) * 5.0), sin(_t * 1.3) * 0.05)
 	var s: = 64.0
@@ -943,6 +965,8 @@ static func _coroa() -> void :
 
 
 static func _paleta() -> void :
+	if _ia("paleta", absf(sin(_t * 2.0)) * 4.0):
+		return
 	_shadow(78.0, 66.0)
 	_tf(Vector2(0, 6), sin(_t * 1.5) * 0.08)
 	var pts: = _ellp(Vector2.ZERO, 82, 62, 30)
@@ -961,6 +985,9 @@ static func _paleta() -> void :
 
 
 static func _misterio() -> void :
+	if _ia("misterio", sin(_t * 2.0) * 4.0):
+		_text(Vector2(0, -30 + sin(_t * 2.0) * 4.0), "?", 44, WHITE, 8)
+		return
 	_shadow(80.0, 50.0)
 	var bob: = sin(_t * 2.0) * 4.0
 	_disc(Vector2(0, -36 + bob), 30, Color(0.4, 0.36, 0.42), 4.0)
@@ -987,6 +1014,9 @@ static func _game_color() -> Color:
 # Melhorias genéricas da moldura (valem em todos os jogos).
 # Bolso Fundo: saco de pano engolindo fichas que caem.
 static func _bolso_fundo() -> void :
+	if _ia("bolso", absf(sin(_t * 2.0)) * 4.0):
+		_text(Vector2(0, 46), "+3", 30, WHITE, 6)
+		return
 	_shadow(74.0, 66.0)
 	for k in 4:
 		var ph: = fposmod(_t * 0.7 + k * 0.25, 1.0)
@@ -1005,6 +1035,9 @@ static func _bolso_fundo() -> void :
 
 # Cesto Maior: cesto de vime transbordando de moedas e frutas.
 static func _cesto_maior() -> void :
+	if _ia("cesto", absf(sin(_t * 3.0)) * 5.0):
+		_text(Vector2(70, -60), "+30%", 26, WHITE, 6)
+		return
 	_shadow(70.0, 74.0)
 	var bounce: = absf(sin(_t * 3.0)) * 6.0
 	for k in 5:
@@ -1025,6 +1058,9 @@ static func _cesto_maior() -> void :
 
 # Kit de Partida: caixa de presente que pula e abre a tampa.
 static func _kit_partida() -> void :
+	if _ia("kit", maxf(0.0, sin(_t * 2.6)) * 12.0):
+		_sparkle(Vector2(62, -70), 12.0, _t * 3.0)
+		return
 	var hop: = maxf(0.0, sin(_t * 2.6)) * 14.0
 	_shadow(70.0, 64.0 - hop)
 	var box: = Color(0.36, 0.62, 0.9)
@@ -1046,6 +1082,9 @@ static func _kit_partida() -> void :
 
 # Trevo de 4 folhas balançando, com brilhinhos de XP.
 static func _trevo() -> void :
+	if _ia("trevo", absf(sin(_t * 2.0)) * 4.0):
+		_text(Vector2(52, 66), "XP", 26, Ui.GOLD, 8)
+		return
 	_shadow(74.0, 46.0)
 	_tf(Vector2(0, 6), sin(_t * 2.2) * 0.12)
 	_ci.draw_line(Vector2(0, 10), Vector2(10, 70), INK, 9.0, true)
@@ -1066,6 +1105,8 @@ static func _trevo() -> void :
 
 # Lupa em cima de um baú, com o reflexo correndo pela lente.
 static func _lupa() -> void :
+	if _ia("lupa", absf(sin(_t * 2.0)) * 4.0):
+		return
 	_shadow(74.0, 66.0)
 	_tf(Vector2(0, 20))
 	_box(Rect2(-50, 0, 100, 50), Color(0.72, 0.5, 0.28))

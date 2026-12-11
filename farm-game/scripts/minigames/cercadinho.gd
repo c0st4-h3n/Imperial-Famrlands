@@ -17,6 +17,7 @@ const SHAPES: = [
 	[[0, 0], [1, 0], [2, 0], [0, 1], [1, 1], [2, 1], [0, 2], [1, 2], [2, 2]], 
 ]
 const CELL: = 62.0
+const SPR = preload("res://scripts/minigames/sprites.gd")
 const MAX_MOVES_AUTO: = 24
 
 var grid: Array = []
@@ -40,6 +41,9 @@ var sb_fence: StyleBoxFlat
 var sb_gold: StyleBoxFlat
 var sb_slot: StyleBoxFlat
 var sb_frame: StyleBoxFlat
+var sb_frame_ia: StyleBoxTexture
+var t_grama: Texture2D
+var t_cerca: Texture2D
 
 
 
@@ -134,9 +138,18 @@ func build() -> void :
 	sb_gold = Ui.sbox(Ui.GOLD, Color(0.66, 0.45, 0.06), 7, 2)
 	sb_slot = Ui.sbox(Ui.PAPER, Ui.INK, 18, 3)
 	sb_frame = Ui.sbox(Color(0.54, 0.35, 0.2), Ui.INK, 18, 4)
+	t_grama = SPR.tex("cercadinho", "grama")
+	t_cerca = SPR.tex("cercadinho", "cerca")
+	var mt: Texture2D = SPR.tex("cercadinho", "moldura")
+	if mt != null:
+		sb_frame_ia = StyleBoxTexture.new()
+		sb_frame_ia.texture = mt
+		sb_frame_ia.draw_center = false
+		sb_frame_ia.set_texture_margin_all(20)
 	canvas = Control.new()
 	canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	canvas.mouse_filter = Control.MOUSE_FILTER_STOP
+	canvas.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	canvas.draw.connect(_paint)
 	canvas.gui_input.connect(_input_board)
 	body.add_child(canvas)
@@ -194,6 +207,8 @@ func _paint() -> void :
 	_layout()
 	var bw: = CELL * N
 	canvas.draw_style_box(sb_frame, Rect2(board_o - Vector2(14, 14), Vector2(bw + 28, bw + 28)))
+	if sb_frame_ia != null:
+		canvas.draw_style_box(sb_frame_ia, Rect2(board_o - Vector2(18, 18), Vector2(bw + 36, bw + 36)))
 	for y in N:
 		for x in N:
 			var r: = Rect2(board_o + Vector2(x, y) * CELL + Vector2(2, 2), Vector2(CELL - 4, CELL - 4))
@@ -202,6 +217,8 @@ func _paint() -> void :
 				canvas.draw_style_box(sb_gold, r)
 			elif grid[k]:
 				_fence_cell(r)
+			elif t_grama != null:
+				canvas.draw_texture_rect(t_grama, r, false)
 			else:
 				canvas.draw_style_box(sb_cell, r)
 
@@ -228,6 +245,10 @@ func _paint() -> void :
 
 
 func _fence_cell(r: Rect2, dim: = false) -> void :
+	if t_cerca != null and t_grama != null:
+		canvas.draw_texture_rect(t_grama, r, false, Color(0.86, 0.9, 0.8) if not dim else Color(0.6, 0.6, 0.6))
+		SPR.draw_fit(canvas, t_cerca, r.grow(-r.size.x * 0.06), Color.WHITE if not dim else Color(0.6, 0.6, 0.6, 0.75))
+		return
 	canvas.draw_style_box(sb_fence, r)
 	var col: = Color(0.42, 0.27, 0.15, 0.5 if dim else 1.0)
 	canvas.draw_line(r.position + Vector2(5, r.size.y * 0.35), r.position + Vector2(r.size.x - 5, r.size.y * 0.35), col, 2.0)

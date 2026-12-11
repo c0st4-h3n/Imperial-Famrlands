@@ -19,6 +19,8 @@ const INFO: = {"name": "Volta do Imperador", "genre": "tabuleiro de dados", "lev
 	"cost": {"energia": 1}, "hint": "moedas, grãos, madeira e pedra"}
 
 const RING: = 24
+const SPR = preload("res://scripts/minigames/sprites.gd")
+const MIP: = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 const ROLLS: = 10
 const BOARD: = ["partida", "colheita", "castor", "corvo", "colheita", "festa", "pedreira", "mercado", 
 	"colheita", "chuva", "decreto", "corvo", 
@@ -273,6 +275,7 @@ func build() -> void :
 	canvas = Control.new()
 	canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	canvas.mouse_filter = Control.MOUSE_FILTER_PASS
+	canvas.texture_filter = MIP
 	canvas.draw.connect(_paint)
 	body.add_child(canvas)
 	stat_l = add_cached(_paint_static, canvas, true)
@@ -584,6 +587,8 @@ func _poly(pts: PackedVector2Array, col: Color, line: = 2.5) -> void :
 func _paint_static(c: Control) -> void :
 	var c0: = canvas
 	canvas = c
+	if c.texture_filter != MIP:
+		c.texture_filter = MIP
 	var full: = Rect2(board_o, Vector2(8 * CS, 6 * CS))
 	canvas.draw_style_box(sbox_cached(Color(0.54, 0.35, 0.2), Ui.INK, 20, 4), full.grow(12))
 	canvas.draw_style_box(sbox_cached(Color(0.33, 0.68, 0.92), Color(0.2, 0.45, 0.7), 18, 3), _inner().grow(-6))
@@ -757,8 +762,12 @@ func _die(c: Vector2, s: float, face: int, rot: float, scl: Vector2) -> void :
 	canvas.draw_set_transform(c, rot, scl)
 	var h: = s * 0.5
 	canvas.draw_style_box(sbox_cached(Color(0.2, 0.1, 0.07, 0.25), Color(0, 0, 0, 0), 22, 0), Rect2(Vector2( - h + 6, - h + 10), Vector2(s, s)))
-	canvas.draw_style_box(sbox_cached(Color(1, 0.99, 0.95), Ui.INK, 22, 4), Rect2(Vector2( - h, - h), Vector2(s, s)))
-	canvas.draw_rect(Rect2(Vector2( - h + 14, - h + 8), Vector2(s - 28, 7)), Color(1, 1, 1, 0.9))
+	var dt: = SPR.tex("dado", "dado")
+	if dt != null:
+		canvas.draw_texture_rect(dt, Rect2(Vector2( - h - 4, - h - 4), Vector2(s + 8, s + 8)), false)
+	else:
+		canvas.draw_style_box(sbox_cached(Color(1, 0.99, 0.95), Ui.INK, 22, 4), Rect2(Vector2( - h, - h), Vector2(s, s)))
+		canvas.draw_rect(Rect2(Vector2( - h + 14, - h + 8), Vector2(s - 28, 7)), Color(1, 1, 1, 0.9))
 	var o: = s * 0.26
 	var pips: = {1: [Vector2.ZERO], 2: [Vector2(-1, -1), Vector2(1, 1)], 3: [Vector2(-1, -1), Vector2.ZERO, Vector2(1, 1)], 
 		4: [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)], 
@@ -787,6 +796,11 @@ func _emperor(c: Vector2, s: float) -> void :
 	var air: = sin(hop * PI)
 	_oval(c + Vector2(0, 2), 24 * s * (1.0 - air * 0.3), 7 * s, Color(0, 0, 0, 0.25), 0.0)
 	c.y += bob
+	var em: = SPR.tex("dado", "imperador")
+	if em != null:
+		var sq: = 1.0 + sin(clock * 4.0) * 0.02
+		SPR.draw(canvas, em, c + Vector2(0, 2), 64.0 * s / sq)
+		return
 
 	for lx in [-6.0, 6.0]:
 		canvas.draw_line(c + Vector2(lx, -8) * s, c + Vector2(lx, 0) * s, Color(0.95, 0.55, 0.15), 3.5 * s)
@@ -809,6 +823,10 @@ func _emperor(c: Vector2, s: float) -> void :
 
 
 func _res_icon(key: String, c: Vector2) -> void :
+	var rt: = SPR.tex("dado", "r_" + key)
+	if rt != null:
+		SPR.draw_fit(canvas, rt, Rect2(c - Vector2(16, 16), Vector2(32, 32)))
+		return
 	match key:
 		"moedas":
 			_oval(c, 13, 13, Ui.GOLD, 2.5)
@@ -831,6 +849,10 @@ func _log(c: Vector2, s: float) -> void :
 
 
 func _icon(kind: String, c: Vector2, s: float) -> void :
+	var it: = SPR.tex("dado", "i_" + kind)
+	if it != null:
+		SPR.draw_fit(canvas, it, Rect2(c - Vector2(27, 27) * s, Vector2(54, 54) * s))
+		return
 	match kind:
 		"partida":
 			canvas.draw_line(c + Vector2(-14, 22) * s, c + Vector2(-14, -24) * s, Ui.INK, 4.0 * s)

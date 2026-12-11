@@ -163,6 +163,9 @@ const CRITTERS: = [
 	{"name": "Peru", "body": Color(0.55, 0.38, 0.28), "belly": Color(0.75, 0.5, 0.3), "ears": "crista", "snout": "bico"}, 
 ]
 const INK: = Color(0.2, 0.1, 0.07)
+const SPR = preload("res://scripts/minigames/sprites.gd")
+# cliente -> índice dos sprites IA cli_<i>_<0 normal | 1 impaciente | 2 bravo>
+const CLI_IA: = {"Galinha": 0, "Porco": 1, "Vaca": 2, "Coelho": 3, "Ovelha": 4, "Pato": 5, "Gato": 6, "Cachorro": 7, "Peru": 8}
 const SLOT_X: = [410.0, 650.0, 890.0]
 const QUEUE_X: = [1080.0, 1190.0]
 const FEET_Y: = 292.0
@@ -212,6 +215,7 @@ func build() -> void :
 		burners.append({"k": "", "t": 0.0})
 	canvas = Control.new()
 	canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	canvas.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	canvas.mouse_filter = Control.MOUSE_FILTER_STOP
 	canvas.draw.connect(_paint)
 	canvas.gui_input.connect(_input)
@@ -614,21 +618,29 @@ func _kitchen() -> void :
 	_stove()
 
 	var tc: = TRASH_C
+	var lixo: = SPR.tex("cozinha", "lixo")
+	if lixo != null:
+		SPR.draw(canvas, lixo, tc + Vector2(0, 34), 72.0)
 	var can: = PackedVector2Array([tc + Vector2(-24, -22), tc + Vector2(24, -22), tc + Vector2(19, 30), tc + Vector2(-19, 30)])
-	canvas.draw_colored_polygon(can, Color(0.45, 0.6, 0.55))
-	can.append(can[0])
-	canvas.draw_polyline(can, INK, 3)
-	for q in 3:
-		canvas.draw_line(tc + Vector2(-10 + q * 10, -14), tc + Vector2(-8 + q * 8, 24), Color(0.35, 0.48, 0.44), 3)
-	canvas.draw_style_box(sbox_cached(Color(0.52, 0.68, 0.62), INK, 6, 3), Rect2(tc + Vector2(-30, -34), Vector2(60, 12)))
+	if lixo == null:
+		canvas.draw_colored_polygon(can, Color(0.45, 0.6, 0.55))
+		can.append(can[0])
+		canvas.draw_polyline(can, INK, 3)
+		for q in 3:
+			canvas.draw_line(tc + Vector2(-10 + q * 10, -14), tc + Vector2(-8 + q * 8, 24), Color(0.35, 0.48, 0.44), 3)
+		canvas.draw_style_box(sbox_cached(Color(0.52, 0.68, 0.62), INK, 6, 3), Rect2(tc + Vector2(-30, -34), Vector2(60, 12)))
 	_txt("Lixo", tc + Vector2(-40, 54), 16, INK, 80, HORIZONTAL_ALIGNMENT_CENTER)
 
 	canvas.draw_style_box(sbox_cached(Color(0.78, 0.55, 0.32), INK, 26, 4), Rect2(500, 352, 280, 236))
 	canvas.draw_circle(PLATE_C + Vector2(4, 8), PLATE_R + 4, Color(0, 0, 0, 0.18))
-	canvas.draw_circle(PLATE_C, PLATE_R + 3, INK)
-	canvas.draw_circle(PLATE_C, PLATE_R, Color(1, 1, 1))
-	canvas.draw_arc(PLATE_C, PLATE_R - 10, 0, TAU, 48, Color(0.35, 0.6, 0.9), 4)
-	canvas.draw_arc(PLATE_C, PLATE_R - 30, PI * 1.1, PI * 1.5, 12, Color(0.9, 0.95, 1.0), 4)
+	var prato: = SPR.tex("cozinha", "prato")
+	if prato != null:
+		SPR.draw_fit(canvas, prato, Rect2(PLATE_C - Vector2.ONE * (PLATE_R + 6), Vector2.ONE * (PLATE_R + 6) * 2.0))
+	else:
+		canvas.draw_circle(PLATE_C, PLATE_R + 3, INK)
+		canvas.draw_circle(PLATE_C, PLATE_R, Color(1, 1, 1))
+		canvas.draw_arc(PLATE_C, PLATE_R - 10, 0, TAU, 48, Color(0.35, 0.6, 0.9), 4)
+		canvas.draw_arc(PLATE_C, PLATE_R - 30, PI * 1.1, PI * 1.5, 12, Color(0.9, 0.95, 1.0), 4)
 	for i in plate.size():
 		_food(plate[i], plate_spot(i, plate.size()), 1.15, true)
 	_txt("Prato", Vector2(500, 612), 18, INK, 280, HORIZONTAL_ALIGNMENT_CENTER)
@@ -688,12 +700,17 @@ func _pan(i: int) -> void :
 			var a: = TAU * q / 8.0 + anim_t * 0.6
 			_flame(c + Vector2(cos(a), sin(a)) * 44, 0.45 + 0.1 * sin(anim_t * 12.0 + q))
 
-	canvas.draw_line(c + Vector2(0, 40), c + Vector2(0, 64), INK, 12)
-	canvas.draw_line(c + Vector2(0, 42), c + Vector2(0, 62), Color(0.4, 0.28, 0.18), 7)
-	canvas.draw_circle(c, 43, INK)
-	canvas.draw_circle(c, 39, Color(0.32, 0.33, 0.38))
-	canvas.draw_circle(c, 31, Color(0.24, 0.25, 0.29))
-	canvas.draw_arc(c, 35, PI * 1.1, PI * 1.5, 10, Color(1, 1, 1, 0.3), 3)
+	var pan: = SPR.tex("cozinha", "panela")
+	if pan != null:
+		var ps: = pan.get_size()
+		canvas.draw_texture_rect(pan, Rect2(c.x - 48, c.y - 48, 96, 96 * ps.y / ps.x), false)
+	else:
+		canvas.draw_line(c + Vector2(0, 40), c + Vector2(0, 64), INK, 12)
+		canvas.draw_line(c + Vector2(0, 42), c + Vector2(0, 62), Color(0.4, 0.28, 0.18), 7)
+		canvas.draw_circle(c, 43, INK)
+		canvas.draw_circle(c, 39, Color(0.32, 0.33, 0.38))
+		canvas.draw_circle(c, 31, Color(0.24, 0.25, 0.29))
+		canvas.draw_arc(c, 35, PI * 1.1, PI * 1.5, 10, Color(1, 1, 1, 0.3), 3)
 	if not on:
 		return
 	var k: String = b["k"]
@@ -806,6 +823,13 @@ func _hand(p: Vector2) -> void :
 
 func _food(k: String, c: Vector2, s: float, cooked: bool, burnt: = false, heat: = 0.0) -> void :
 	var cv: = canvas
+	var fire: = ING.has(k) and needs_fire(k)
+	var sp: = SPR.tex("cozinha", "queimado" if burnt else (k + "_ok" if cooked and fire else k))
+	if sp != null:
+		# cru esquentando na frigideira: escurece aos poucos
+		var hm: = 1.0 - (heat * 0.25 if fire and not cooked and not burnt else 0.0)
+		SPR.draw_fit(cv, sp, Rect2(c - Vector2(21, 21) * s, Vector2(42, 42) * s), Color(hm, hm * 0.97, hm * 0.94))
+		return
 	if burnt:
 		_blob(c, Vector2(17, 13) * s, Color(0.16, 0.13, 0.12))
 		cv.draw_circle(c + Vector2(-5, -3) * s, 3 * s, Color(0.35, 0.3, 0.28))
@@ -925,6 +949,21 @@ static func _ball_s(cv: CanvasItem, c: Vector2, r: float, col: Color) -> void :
 
 
 static func critter(cv: CanvasItem, an: Dictionary, base: Vector2, s: float, mood: String, t: float) -> void :
+	var idx: int = CLI_IA.get(an["name"], -1)
+	if idx >= 0:
+		var m: = 0
+		var mod: = Color.WHITE
+		if mood == "impaciente":
+			m = 1
+		elif mood == "bravo":
+			# só o porco saiu bem na versão "bravo": os outros usam a impaciente avermelhada
+			m = 2 if idx == 1 else 1
+			mod = Color(1.0, 0.8, 0.78) if idx == 1 else Color(1.0, 0.68, 0.64)
+		var sp: = SPR.tex("cozinha", "cli_%d_%d" % [idx, m])
+		if sp != null:
+			var sq: = 1.0 + sin(t * 2.2) * 0.02
+			SPR.draw(cv, sp, base + Vector2(0, 2), 108.0 * s / sq, 1.0, mod)
+			return
 	var ink: = INK
 	var bc: Color = an["body"]
 	var belly: Color = an["belly"]

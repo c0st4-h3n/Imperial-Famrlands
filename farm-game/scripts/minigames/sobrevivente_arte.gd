@@ -13,6 +13,7 @@ extends RefCounted
 # ============================================================================
 
 const P = preload("res://scripts/minigames/prog.gd")
+const SP = preload("res://scripts/minigames/sprites.gd")
 
 const INK: = Color(0.2, 0.1, 0.07)
 const WHITE: = Color(1, 1, 1)
@@ -167,6 +168,23 @@ static func hero(ci: CanvasItem, id: String, level: int, center: Vector2, k: flo
 	var bob: = absf(sin(t * 11.0)) * 5.0 if moving else sin(t * 2.6) * 2.5
 	var tilt: = sin(t * 11.0) * 0.06 if moving else 0.0
 	_b = Transform2D(0.0, Vector2(k * flip, k), 0.0, center)
+	var spr: = SP.tex("sobrevivente", "h_%s_%d" % [id, clampi(stage_of(level), 0, 4)])
+	if spr != null:
+		_tf()
+		_shadow(86.0, 44.0)
+		var sq: = 1.0 + (absf(sin(t * 11.0)) * 0.05 if moving else sin(t * 2.6) * 0.02)
+		_b = Transform2D(0.0, Vector2(k * flip, k), 0.0, center) * Transform2D(tilt, Vector2(1.0 / sqrt(sq), sq), 0.0, Vector2(0, 88.0 - bob))
+		_tf()
+		var mod: = Color.WHITE
+		if sil:
+			mod = Color(SIL, 0.92)
+		elif _hurt:
+			mod = Color(2.2, 0.7, 0.7)
+		SP.draw(ci, spr, Vector2.ZERO, 196.0, 1.0, mod)
+		ci.draw_set_transform_matrix(Transform2D.IDENTITY)
+		_sil = false
+		_hurt = false
+		return
 	if st >= 4:
 		_aura(_aura_col(id))
 	_tf()
@@ -596,7 +614,7 @@ const ITEM_IDS: = ["arma_garfo", "arma_bodoque", "arma_abobora", "arma_espiga", 
 
 
 static func item(ci: CanvasItem, item_id: String, rect: Rect2, t: float) -> bool:
-	if not item_id in ITEM_IDS:
+	if not item_id in ITEM_IDS and SP.tex("sobrevivente", "i_" + item_id) == null:
 		return false
 	var k: = minf(rect.size.x, rect.size.y) / 200.0
 	if k <= 0.0:
@@ -615,6 +633,11 @@ static func item(ci: CanvasItem, item_id: String, rect: Rect2, t: float) -> bool
 	var bob: = sin(t * 2.2) * 4.0
 	_b = _b * Transform2D(0.0, Vector2.ONE, 0.0, Vector2(0, bob))
 	_tf()
+	var spr: = SP.tex("sobrevivente", "i_" + item_id)
+	if spr != null:
+		SP.draw_fit(ci, spr, Rect2(-78, -78, 156, 156))
+		ci.draw_set_transform_matrix(Transform2D.IDENTITY)
+		return true
 	_art(item_id, t)
 	ci.draw_set_transform_matrix(Transform2D.IDENTITY)
 	return true
@@ -641,6 +664,11 @@ static func weapon_icon(ci: CanvasItem, id: String, c: Vector2, k: float, t: flo
 	_hurt = false
 	_b = Transform2D(0.0, Vector2(k, k) * 0.62, 0.0, c)
 	_tf()
+	var spr: = SP.tex("sobrevivente", "i_arma_" + id)
+	if spr != null:
+		SP.draw_fit(ci, spr, Rect2(-80, -80, 160, 160))
+		ci.draw_set_transform_matrix(Transform2D.IDENTITY)
+		return
 	match id:
 		"foice":
 			_art("arma_foice", t)

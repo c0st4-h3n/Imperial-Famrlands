@@ -1,0 +1,48 @@
+extends RefCounted
+# Sprites gerados por IA (fase 7). Cada jogo guarda os seus PNGs em
+# res://art/ia/<jogo>/<nome>.png. Quem desenha pede a textura por nome; se o
+# arquivo não existir (ou a arte IA estiver desligada) recebe null e cai no
+# desenho por código, que continua sendo o fallback.
+#
+#   tex(jogo, nome) -> Texture2D|null
+#   draw(ci, tex, pé, altura, flip, mod)   sprite com a base (pé) no ponto
+#   draw_fit(ci, tex, rect, mod)           sprite centrado cabendo no retângulo
+
+static var enabled: = true
+static var _cache: = {}
+
+
+static func tex(game: String, name: String) -> Texture2D:
+	if not enabled:
+		return null
+	var key: = game + "/" + name
+	if _cache.has(key):
+		return _cache[key]
+	var path: = "res://art/ia/%s/%s.png" % [game, name]
+	var t: Texture2D = null
+	if ResourceLoader.exists(path):
+		t = load(path) as Texture2D
+	_cache[key] = t
+	return t
+
+
+static func draw(ci: CanvasItem, t: Texture2D, foot: Vector2, h: float, flip: = 1.0, mod: = Color.WHITE) -> void:
+	var sz: = t.get_size()
+	var w: = h * sz.x / sz.y
+	if flip < 0.0:
+		ci.draw_texture_rect(t, Rect2(foot.x + w * 0.5, foot.y - h, - w, h), false, mod)
+	else:
+		ci.draw_texture_rect(t, Rect2(foot.x - w * 0.5, foot.y - h, w, h), false, mod)
+
+
+static func draw_fit(ci: CanvasItem, t: Texture2D, rect: Rect2, mod: = Color.WHITE) -> void:
+	var sz: = t.get_size()
+	var k: = minf(rect.size.x / sz.x, rect.size.y / sz.y)
+	var s: = sz * k
+	ci.draw_texture_rect(t, Rect2(rect.get_center() - s * 0.5, s), false, mod)
+
+
+# brilho de dano: modulate acima de 1 clareia o sprite
+static func flash(fl: float, a: = 1.0) -> Color:
+	var b: = 1.0 + clampf(fl, 0.0, 1.0) * 2.5
+	return Color(b, b, b, a)

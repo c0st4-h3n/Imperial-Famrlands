@@ -18,6 +18,7 @@ const NT = preload("res://scripts/minigames/sobrevivente_noites.gd")
 const Sim = preload("res://scripts/minigames/sobrevivente_sim.gd")
 const PL = preload("res://scripts/minigames/sobrevivente_partida.gd")
 const ART = preload("res://scripts/minigames/sobrevivente_arte.gd")
+const SPR = preload("res://scripts/minigames/sprites.gd")
 const Prog = preload("res://scripts/minigames/prog.gd")
 
 const RUN_MODE: = true
@@ -531,6 +532,7 @@ func build() -> void :
 	canvas.mouse_filter = Control.MOUSE_FILTER_STOP
 	canvas.clip_contents = true
 	canvas.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
+	canvas.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	canvas.size = body.size
 	canvas.draw.connect(_paint)
 	canvas.gui_input.connect(_input_board)
@@ -1196,12 +1198,29 @@ func _flames() -> void :
 func _ground(view: Rect2) -> void :
 	var sz: = canvas.size
 	ci.draw_rect(Rect2(Vector2.ZERO, sz), MAP_GRASS[sim.map])
-	ci.draw_texture_rect_region(tex_grass, Rect2(Vector2.ZERO, sz), Rect2(view.position, sz))
+	var chao: = SPR.tex("sobrevivente", CHAO_IA[sim.map])
+	if chao != null:
+		ci.draw_texture_rect_region(chao, Rect2(Vector2.ZERO, sz), Rect2(view.position / CHAO_ESC, sz / CHAO_ESC), Color(0.62, 0.66, 0.6))
+		var ca: = ARENA.intersection(view)
+		if ca.size.x > 0.0 and ca.size.y > 0.0:
+			ci.draw_texture_rect_region(chao, Rect2(_w2s(ca.position), ca.size), Rect2(ca.position / CHAO_ESC, ca.size / CHAO_ESC))
+		return
+	else:
+		ci.draw_texture_rect_region(tex_grass, Rect2(Vector2.ZERO, sz), Rect2(view.position, sz))
 	var a: = ARENA.intersection(view)
 	if a.size.x <= 0.0 or a.size.y <= 0.0:
 		return
 	ci.draw_texture_rect_region(tex_soil, Rect2(_w2s(a.position), a.size), Rect2(a.position + SOIL_OFF, a.size))
 
+
+
+const CHAO_IA: = ["chao_horta", "chao_milharal", "chao_cemiterio"]
+const CHAO_ESC: = 2.0
+const HERO_IA_ESC: = 1.3
+# props IA por mapa: [sprite, altura]
+const PROP_IA: = [[["prop_5", 80.0], ["prop_1", 64.0], ["prop_8", 66.0], ["prop_7", 46.0]],
+	[["prop_0", 120.0], ["prop_6", 70.0], ["prop_3", 64.0], ["prop_0", 110.0]],
+	[["prop_2", 84.0], ["prop_4", 70.0], ["prop_3", 64.0], ["prop_2", 76.0]]]
 
 
 func _props(view: Rect2) -> void :
@@ -1221,6 +1240,13 @@ func _props(view: Rect2) -> void :
 				continue
 			var s: = _w2s(p)
 			var alt: = (h / 3) % 2 == 0
+			var pi: Array = PROP_IA[sim.map][(h / 3) % 4]
+			var ps: = SPR.tex("sobrevivente", String(pi[0]))
+			if ps != null:
+				var ph: float = pi[1]
+				_ell(s + Vector2(0, ph * 0.45), ph * 0.42, ph * 0.12, Color(0, 0, 0, 0.2))
+				SPR.draw(ci, ps, s + Vector2(0, ph * 0.5), ph, 1.0 if h % 2 == 0 else -1.0)
+				continue
 			match sim.map:
 				0:
 					if alt:
@@ -1420,8 +1446,17 @@ func _big_mound(s: Vector2, ph: float) -> void :
 
 
 
+# altura do sprite IA por tipo de praga (o raio de colisão fica em SIM.K_R)
+const PEST_H: = [52.0, 50.0, 40.0, 54.0, 150.0, 40.0, 56.0, 150.0, 160.0, 0.0, 46.0, 44.0, 70.0, 74.0, 50.0, 150.0, 165.0, 160.0]
+const PEST_FLY: = [false, false, false, false, false, false, true, false, false, false, false, true, false, false, true, false, false, true]
+
+
 func _pest(k: int, s: Vector2, et: float, fl: float, look: Vector2, i: int, icon: = false, solid: = true, half: = false) -> void :
 	var flip: = -1.0 if look.x < 0.0 else 1.0
+	var spr: = SPR.tex("sobrevivente", "p_%d" % k)
+	if spr != null:
+		_pest_sprite(spr, k, s, et, fl, flip, icon, solid, half)
+		return
 	match k:
 		0:
 			_ell(s + Vector2(0, 18), 13, 5, Color(0, 0, 0, 0.18))
@@ -1466,6 +1501,32 @@ func _pest(k: int, s: Vector2, et: float, fl: float, look: Vector2, i: int, icon
 		17:
 			_cursed_scarecrow(s, flip, et, fl, look, 2.4, true, half)
 
+
+
+func _pest_sprite(spr: Texture2D, k: int, s: Vector2, et: float, fl: float, flip: float, icon: bool, solid: bool, half: bool) -> void :
+	var h: float = PEST_H[k]
+	var foot: = s + Vector2(0, h * 0.42)
+	var fly: bool = PEST_FLY[k]
+	_ell(foot + Vector2(0, 2), h * 0.32, h * 0.1, Color(0, 0, 0, 0.12 if fly else 0.22))
+	var hop: = 0.0
+	var sq: = 1.0
+	if not icon:
+		if fly:
+			hop = 6.0 + sin(et * 6.0 + k) * 5.0
+		else:
+			hop = absf(sin(et * 9.0 + k)) * h * 0.07
+			sq = 1.0 + sin(et * 18.0 + k) * 0.04
+	if k == 4 and not icon:
+		var ph: = fmod(et, 5.0)
+		if ph > 3.2 and ph < 4.0 and fmod(anim, 0.2) < 0.1:
+			ci.draw_arc(s, 62.0, 0.0, TAU, 32, Color(1, 0.2, 0.15, 0.9), 5.0, true)
+	var mod: = SPR.flash(fl, 1.0 if solid else 0.35)
+	if half:
+		mod = Color(mod.r * 1.25, mod.g * 0.8, mod.b * 0.8, mod.a)
+	var tr: = _base * Transform2D(0.0, Vector2(1.0 / sqrt(sq), sq), 0.0, foot - Vector2(0, hop))
+	ci.draw_set_transform_matrix(tr)
+	SPR.draw(ci, spr, Vector2.ZERO, h, flip, mod)
+	_xf(Vector2.ZERO)
 
 
 func _pest_simple(k: int, s: Vector2, fl: float) -> void :
@@ -1880,7 +1941,7 @@ func _hero(s: Vector2) -> void :
 		_ell(s + Vector2(0, -6), 34, 30, Color(0.7, 0.7, 0.75, 0.35 + 0.1 * sin(anim * 9.0)))
 	var blink: = sim.invuln_t > 0.0 and sim.dash_t <= 0.0 and sim.invis_t <= 0.0 and fmod(anim, 0.16) < 0.08
 	if not blink:
-		ART.hero(ci, sim.hero, hero_lv_, s + Vector2(0, -6), 0.42, anim, flip, moving, hurt, false)
+		ART.hero(ci, sim.hero, hero_lv_, s + Vector2(0, -6), 0.42 * HERO_IA_ESC if SPR.enabled else 0.42, anim, flip, moving, hurt, false)
 	if sim.invis_t > 0.0:
 		# fumaça do Pato-Ninja por cima
 		for q in 6:

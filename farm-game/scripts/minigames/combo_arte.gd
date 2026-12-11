@@ -667,6 +667,12 @@ static func draw_pest(ci: CanvasItem, kind: String, hp: int, R: float, t: float)
 
 # Lodo de lesma por cima da peça (meio transparente, com gotas).
 static func draw_lodo(ci: CanvasItem, p: Vector2, R: float, t: float) -> void :
+	var sp: = SPR.tex("combo", "t_lodo")
+	if sp != null:
+		# lodo IA meio transparente, tremendo devagar
+		var w: = 1.0 + 0.05 * sin(t * 1.5)
+		SPR.draw_fit(ci, sp, Rect2(p - Vector2(R * 1.1 * w, R * 1.05 / w), Vector2(R * 2.2 * w, R * 2.1 / w)), Color(1, 1, 1, 0.72))
+		return
 	var col: = Color(0.45, 0.72, 0.25, 0.7)
 	var pts: = PackedVector2Array()
 	for k in 18:
@@ -687,6 +693,10 @@ static func draw_lodo(ci: CanvasItem, p: Vector2, R: float, t: float) -> void :
 # Joaninha (trava): casco vermelho de bolinhas, olhos de botão.
 static func draw_joaninha(ci: CanvasItem, p: Vector2, r: float, t: float) -> void :
 	var flap: = 0.08 * sin(t * 6.0)
+	var sp: = SPR.tex("combo", "t_joaninha")
+	if sp != null:
+		SPR.draw_fit(ci, sp, Rect2(p - Vector2(r * 1.25 * (1.0 + flap), r * 1.2), Vector2(r * 2.5 * (1.0 + flap), r * 2.4)))
+		return
 	D(ci, p + Vector2(0, -r * 0.62), r * 0.42, INK, 0.0)
 	for sx: float in [-1.0, 1.0]:
 		var half: = PackedVector2Array([p + Vector2(0, -r * 0.5)])
@@ -705,6 +715,10 @@ static func draw_joaninha(ci: CanvasItem, p: Vector2, r: float, t: float) -> voi
 
 
 static func draw_heart(ci: CanvasItem, c: Vector2, r: float, full: bool) -> void :
+	var sp: = SPR.tex("combo", "m_coracao")
+	if sp != null:
+		SPR.draw_fit(ci, sp, Rect2(c - Vector2(r, r) * 1.2, Vector2(r, r) * 2.4), Color.WHITE if full else Color(0.42, 0.38, 0.36, 0.55))
+		return
 	var pts: = PackedVector2Array()
 	for k in 30:
 		var a: = k * TAU / 30.0
@@ -858,6 +872,14 @@ static func draw_bencao(ci: CanvasItem, bid: String, rect: Rect2, t: float) -> v
 	var col: Color = BENCAO_COL.get(bid, GOLD)
 	D(ci, Vector2.ZERO, 46.0, col.darkened(0.25), 3.5)
 	D(ci, Vector2(0, -2), 40.0, col.lightened(0.15), 0.0)
+	var sp: = SPR.tex("combo", "bn_" + bid)
+	if sp != null:
+		# ícone IA dentro do disco colorido da bênção
+		SPR.draw_fit(ci, sp, Rect2(-33, -35 + sin(t * 2.4) * 1.5, 66, 66))
+		if bid == "jogadas":
+			draw_txt_plus(ci, Vector2(8, 22), "+3")
+		_end(ci)
+		return
 	match bid:
 		"jogadas":
 			E(ci, Vector2(0, 8), 22.0, 22.0, Color(0.85, 0.7, 0.45), 2.5)
@@ -923,15 +945,29 @@ static func draw_txt_plus(ci: CanvasItem, c: Vector2, s: String) -> void :
 # ---------------------------------------------------------------- loja
 
 static func draw_shop_item(ci: CanvasItem, item_id: String, rect: Rect2, t: float) -> bool:
+	var sp: = SPR.tex("combo", "l_" + item_id)
 	match item_id:
 		"gear_regador", "gear_cesto", "gear_chapeu", "gear_girassol", "gear_melancia", "gear_espantalho", "gear_buracos", "gear_hex", "visual_chapeu", "visual_doce":
 			pass
+		"galinha_bomba", "mais5", "skin_noite", "chuva", "bilhete":
+			# itens da loja do combo que o shop_art desenha; com sprite IA, desenha aqui
+			if sp == null:
+				return false
 		_:
 			return false
 	if not _frame(ci, rect):
 		return true
 	var bob: = sin(t * 2.4) * 4.0
 	shadow(ci, 66.0)
+	if sp != null:
+		SPR.draw_fit(ci, sp, Rect2(-82, -90 + bob, 164, 164))
+		if item_id == "mais5":
+			var f: Font = ThemeDB.fallback_font
+			var pos: = Vector2(-34, -2 + bob)
+			ci.draw_string_outline(f, pos, "+5", HORIZONTAL_ALIGNMENT_LEFT, -1, 50, 12, INK)
+			ci.draw_string(f, pos, "+5", HORIZONTAL_ALIGNMENT_LEFT, -1, 50, WHITE)
+		_end(ci)
+		return true
 	match item_id:
 		"gear_regador":
 			var tin: = Color(0.72, 0.76, 0.8)
@@ -1054,12 +1090,16 @@ static func draw_shop_item(ci: CanvasItem, item_id: String, rect: Rect2, t: floa
 		"visual_chapeu", "visual_doce":
 			ci.draw_set_transform(rect.get_center() + Vector2(0, 6 + bob) * (rect.size.x / 200.0), 0.0, Vector2(2.8, 2.8) * (minf(rect.size.x, rect.size.y) / 200.0))
 			var R: = 25.0
-			ci.draw_circle(Vector2(0, 3), R + 2.5, INK)
-			ci.draw_circle(Vector2(0, 3), R, Color(0.72, 0.17, 0.13))
-			ci.draw_circle(Vector2(-2, 1), R * 0.84, Color(0.93, 0.22, 0.17))
-			for a in 5:
-				var ang: = -PI / 2 + a * TAU / 5.0
-				E(ci, Vector2(0, -R * 0.68) + Vector2(cos(ang), sin(ang) * 0.5) * R * 0.28, R * 0.22, R * 0.09, Color(0.2, 0.55, 0.15), 0.0, ang)
+			var tom: = SPR.tex("combo", "c_tomate")
+			if tom != null:
+				SPR.draw_fit(ci, tom, Rect2(-R * 1.12, -R * 1.12, R * 2.24, R * 2.24))
+			else:
+				ci.draw_circle(Vector2(0, 3), R + 2.5, INK)
+				ci.draw_circle(Vector2(0, 3), R, Color(0.72, 0.17, 0.13))
+				ci.draw_circle(Vector2(-2, 1), R * 0.84, Color(0.93, 0.22, 0.17))
+				for a in 5:
+					var ang: = -PI / 2 + a * TAU / 5.0
+					E(ci, Vector2(0, -R * 0.68) + Vector2(cos(ang), sin(ang) * 0.5) * R * 0.28, R * 0.22, R * 0.09, Color(0.2, 0.55, 0.15), 0.0, ang)
 			if item_id == "visual_chapeu":
 				crop_hat(ci, R, 0)
 			else:

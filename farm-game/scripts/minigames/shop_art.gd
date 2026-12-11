@@ -13,6 +13,7 @@ extends RefCounted
 
 const Ui = preload("res://scripts/game/ui.gd")
 const L = preload("res://scripts/lib.gd")
+const MGR = preload("res://scripts/minigames/registry.gd")
 
 const INK: = Color(0.2, 0.1, 0.07)
 const WHITE: = Color(1, 1, 1)
@@ -76,7 +77,25 @@ static func art_name(game_id: String, item_id: String, kind: = "") -> String:
 	return GENERIC.get(kind, "_caixa")
 
 
+# Fase 6: o jogo pode desenhar os próprios itens com
+#   static func draw_shop_item(ci, item_id, rect, t) -> bool   (true = desenhou)
+static var _own: = {}
+
+
+static func game_draws_items(game_id: String) -> bool:
+	if not MGR.LIST.has(game_id):
+		return false
+	if not _own.has(game_id):
+		_own[game_id] = false
+		for m: Dictionary in MGR.script_of(game_id).get_script_method_list():
+			if String(m.get("name", "")) == "draw_shop_item":
+				_own[game_id] = true
+	return _own[game_id]
+
+
 static func draw_item(ci: CanvasItem, game_id: String, item_id: String, rect: Rect2, t: float, kind: = "") -> void :
+	if game_draws_items(game_id) and bool(MGR.script_of(game_id).call("draw_shop_item", ci, item_id, rect, t)):
+		return
 	var s: = minf(rect.size.x, rect.size.y) / LOGICAL
 	if s <= 0.0:
 		return

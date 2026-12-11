@@ -2111,3 +2111,149 @@ func sc_cmb_loja() -> void:
 		await secs(0.3)
 		await shot("cmb_loja_" + it)
 	await _loja_close(CMB_ID, shop)
+
+
+
+# ---------------------------------------------------------------- Espantalho Sobrevivente (Fase 6)
+
+func _esp_state(st: RefCounted, hid: String, hlv: int, pim: int, gear: Dictionary) -> void:
+	var id: = "sobrevivente"
+	st.mg_prog(id)["tickets"] = 200
+	st.mg_add_xp(id, 6000)
+	st.mg_prog(id)["meta"]["pimenta_max"] = maxi(pim, 1)
+	st.mg_prog(id)["meta"]["pimenta_sel"] = pim
+	st.mg_heroes_refresh(id)
+	var hs: Dictionary = st.mg_p6(id)["heroes"]
+	if not hs.has(hid):
+		hs[hid] = {"lv": 0, "cards": 0}
+	hs[hid]["lv"] = hlv
+	st.mg_hero_select(id, hid)
+	for gid: String in gear:
+		st.mg_p6(id)["gear"][gid] = int(gear[gid])
+		st.mg_gear_equip(id, gid)
+
+
+# espera algo da partida acontecer (sem passar do fim)
+func _esp_wait(g: Node, cond: Callable, timeout: float) -> bool:
+	return await wait_until(func() -> bool: return g.mg_node == null or mg_got_result or bool(cond.call(g.mg_node)), timeout)
+
+
+func _esp_boss_on(n: Node) -> bool:
+	var s: RefCounted = n.sim
+	for i in s.e_kind.size():
+		if s.alive(i) and s.is_boss(int(s.e_kind[i])):
+			return true
+	return false
+
+
+# partida inteira até vencer o chefe final, com fotos
+func sc_esp_partida() -> void:
+	var g: = game()
+	var st: RefCounted = g.st
+	await secs(0.5)
+	_esp_state(st, "espantalho", 10, 0, {"arma_garfo": 5, "gear_chapeu": 5, "arma_pimenta": 3})
+	ok(g.open_minigame("sobrevivente", true, false, 0, "balcao"), "menu")
+	await frames(3)
+	await secs(0.8)
+	await press("btn_balcao_play")
+	var n: Node = g.mg_node
+	if not ok(n != null, "partida começou"):
+		return
+	var run: Dictionary = n.ctx["run"]
+	eq_e2e(int(run["hero"]["level"]), 10, "Espantalho nível 10")
+	ok(n.sim.has_power("rei_da_horta") and n.sim.has_power("palha_dupla"), "poderes 5 e 10 ligados")
+	ok(n.sim.lv.has("pimenta") and n.sim.lv.has("forcado"), "armas da loja na partida")
+	ok(n.plan["nights"].size() >= 4, "plano com noites e 2 chefes")
+	await secs(0.5)
+	await shot("esp_intro")
+	mg_got_result = false
+	n.finished.connect(_on_mg_finished)
+	n.autoplay()
+	await _esp_wait(g, func(m: Node) -> bool: return m.phase == "play" and m.sim.clock > 25.0, 40.0)
+	await shot("esp_noite")
+	ok(await _esp_wait(g, func(m: Node) -> bool: return _esp_boss_on(m), 60.0), "chegou num chefe")
+	await secs(0.5)
+	await shot("esp_chefe_meio")
+	await _esp_wait(g, func(m: Node) -> bool: return m.night_i == m.plan["nights"].size() - 1 and _esp_boss_on(m), 90.0)
+	await secs(0.6)
+	await shot("esp_chefe_final")
+	var done: = await wait_until(func() -> bool: return mg_got_result, MG_TIMEOUT)
+	ok(done, "partida terminou")
+	ok(bool(mg_result.get("win", false)), "venceu o chefe final")
+	eq_e2e((mg_result.get("bosses", []) as Array).size(), 2, "2 chefes vencidos (%s)" % str(mg_result.get("bosses", [])))
+	ok(await wait_until(func() -> bool: return shown("end_card"), 6.0), "cartão de fim")
+	await secs(1.5)
+	await shot("esp_fim")
+	await press("btn_end_balcao")
+	await press("btn_balcao_exit")
+	await wait_until(func() -> bool: return g.mg_shell == null, 5.0)
+
+
+# Pimenta 5: mais difícil, partida mais longa, termina
+func sc_esp_pimenta() -> void:
+	var g: = game()
+	var st: RefCounted = g.st
+	await secs(0.5)
+	_esp_state(st, "heroi_vaca", 10, 5, {"arma_foice": 5, "gear_chapeu": 5, "arma_sino": 4})
+	ok(g.open_minigame("sobrevivente", true, false, 0, "balcao"), "menu")
+	await frames(3)
+	await secs(0.8)
+	await press("btn_balcao_play")
+	var n: Node = g.mg_node
+	if not ok(n != null, "partida começou"):
+		return
+	eq_e2e(int(n.ctx["run"]["pimenta"]), 5, "Pimenta 5 na partida")
+	ok(n.sim.pim_hp > 1.5, "pragas mais fortes")
+	ok(n.plan["nights"].size() >= 6, "Pimenta 5 = partida mais longa (%d noites)" % n.plan["nights"].size())
+	mg_got_result = false
+	n.finished.connect(_on_mg_finished)
+	n.autoplay()
+	await _esp_wait(g, func(m: Node) -> bool: return m.night_i >= 2 and m.sim.clock > 20.0, 60.0)
+	await shot("esp_pimenta5")
+	ok(await wait_until(func() -> bool: return mg_got_result, MG_TIMEOUT), "partida terminou")
+	print("  pimenta 5: venceu=%s chefes=%s" % [mg_result.get("win", false), mg_result.get("bosses", [])])
+	await wait_until(func() -> bool: return shown("end_card"), 6.0)
+	await press("btn_end_balcao")
+	await press("btn_balcao_exit")
+	await wait_until(func() -> bool: return g.mg_shell == null, 5.0)
+
+
+# tela de Heróis com os 7 em níveis 1/5/10, visuais e a loja de armas
+func sc_esp_herois() -> void:
+	var g: = game()
+	var st: RefCounted = g.st
+	await secs(0.5)
+	_esp_state(st, "espantalho", 10, 3, {})
+	var lvs: = {"espantalho": 10, "heroi_vaca": 5, "heroi_pato": 1, "galinha": 10, "porco": 5, "bode": 1, "coruja": 10}
+	for hid: String in lvs:
+		st.mg_p6("sobrevivente")["heroes"][hid] = {"lv": lvs[hid], "cards": 3}
+	ok(g.open_minigame("sobrevivente", true, false, 0, "balcao"), "menu")
+	await frames(3)
+	await secs(1.0)
+	await shot("esp_menu")
+	await press("btn_balcao_herois")
+	for hid: String in lvs:
+		ok(shown("hero_card_" + hid), "carta %s" % hid)
+	await secs(0.6)
+	await shot("esp_herois")
+	for hid: String in ["espantalho", "heroi_vaca", "heroi_pato", "galinha", "porco", "bode", "coruja"]:
+		await press("hero_card_" + hid)
+		for at: int in [1, 5, 10]:
+			await press("hero_look_%d" % at)
+			await secs(0.3)
+			await shot("esp_heroi_%s_%d" % [hid, at])
+			await press("hero_look_%d" % at)
+	await press("btn_heroes_back")
+	await press("btn_balcao_shop")
+	ok(await wait_until(func() -> bool: return shown("shop_grid"), 3.0), "loja abriu")
+	await press("shop_tab_equip")
+	await secs(0.4)
+	await shot("esp_loja")
+	for it: String in ["arma_foice", "arma_pimenta", "arma_sino"]:
+		await press("shop_item_" + it)
+		await secs(0.4)
+		await shot("esp_loja_" + it)
+	await press("shop_back")
+	await frames(3)
+	await press("btn_balcao_exit")
+	await wait_until(func() -> bool: return g.mg_shell == null, 5.0)

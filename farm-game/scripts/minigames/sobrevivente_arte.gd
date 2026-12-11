@@ -154,12 +154,15 @@ static func _bell(c: Vector2, r: float) -> void :
 
 # ---------------------------------------------------------------- heróis
 
+const DIRS: = ["frente", "lado", "costas"]
+
+
 static func stage_of(level: int) -> int:
 	return P.look_stage(level)
 
 
 static func hero(ci: CanvasItem, id: String, level: int, center: Vector2, k: float, t: float, flip: = 1.0,
-		moving: = false, hurt: = false, sil: = false) -> void :
+		moving: = false, hurt: = false, sil: = false, dir: = 0) -> void :
 	_ci = ci
 	_t = t
 	_sil = sil
@@ -168,12 +171,26 @@ static func hero(ci: CanvasItem, id: String, level: int, center: Vector2, k: flo
 	var bob: = absf(sin(t * 11.0)) * 5.0 if moving else sin(t * 2.6) * 2.5
 	var tilt: = sin(t * 11.0) * 0.06 if moving else 0.0
 	_b = Transform2D(0.0, Vector2(k * flip, k), 0.0, center)
-	var spr: = SP.tex("sobrevivente", "h_%s_%d" % [id, clampi(stage_of(level), 0, 4)])
-	if spr != null and moving and not sil:
-		var fr: = SP.frames("sobrevivente", "a_%s_%d_andar" % [id, clampi(stage_of(level), 0, 4)])
+	# dir: 0 = frente, 1 = lado (arte olha p/ direita; flip espelha), 2 = costas.
+	# Só o estágio 0 tem lado/costas e caminhada; os outros usam a frente.
+	var est: = clampi(stage_of(level), 0, 4)
+	var spr: Texture2D = null
+	if est == 0 and dir != 0 and not sil:
+		spr = SP.tex("sobrevivente", "h_%s_%s" % [id, DIRS[dir]])
+	if spr == null:
+		spr = SP.tex("sobrevivente", "h_%s_%d" % [id, est])
+	elif dir == 2:
+		flip = 1.0
+	if spr != null and moving and not sil and est == 0:
+		var fr: = SP.frames("sobrevivente", "a_%s_0_andar_%s" % [id, DIRS[dir]])
 		if not fr.is_empty():
-			spr = fr[int(t * 9.0) % fr.size()]
+			spr = fr[int(t * 14.0) % fr.size()]
 			bob = 0.0
+			tilt = 0.0
+			if dir != 1:
+				flip = 1.0
+	elif spr != null and est == 0 and dir == 0:
+		flip = 1.0
 	if spr != null:
 		_tf()
 		_shadow(86.0, 44.0)

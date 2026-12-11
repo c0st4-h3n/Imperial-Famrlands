@@ -1449,8 +1449,9 @@ func _big_mound(s: Vector2, ph: float) -> void :
 # altura do sprite IA por tipo de praga (o raio de colisão fica em SIM.K_R)
 const PEST_H: = [52.0, 50.0, 40.0, 54.0, 150.0, 40.0, 56.0, 150.0, 160.0, 0.0, 46.0, 44.0, 70.0, 74.0, 50.0, 150.0, 165.0, 160.0]
 # para onde o desenho IA olha: 1 direita, -1 esquerda (estático e animado)
-const PEST_FACE: = [-1, -1, 1, 1, -1, 1, 1, 1, 1, 1, 1, 1, -1, 1, 1, -1, 1, 1]
-const PEST_ANIM: = {12: [1.0, 10.0, 1.0], 0: [1.0, 8.0, 1.0], 1: [1.0, 7.0, 0.6], 2: [1.0, 9.0, 1.0], 5: [1.0, 11.0, 0.6], 7: [1.0, 8.0, 1.0], 10: [1.0, 5.0, 1.0], 13: [1.0, 7.0, 1.0], 15: [-1.0, 8.0, 1.0]}
+const PEST_FACE: = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+# [olhar, quadros/s, mult. de altura] — 12 quadros por ciclo
+const PEST_ANIM: = {0: [1.0, 12.0, 1.0], 1: [1.0, 12.0, 1.0], 2: [1.0, 12.0, 1.0], 3: [1.0, 12.0, 1.0], 4: [1.0, 12.0, 1.0], 5: [1.0, 12.0, 1.0], 6: [1.0, 16.0, 1.0], 7: [1.0, 12.0, 1.0], 8: [1.0, 12.0, 1.0], 10: [1.0, 8.0, 1.0], 11: [1.0, 16.0, 1.0], 12: [1.0, 12.0, 1.0], 13: [1.0, 12.0, 1.0], 14: [1.0, 16.0, 1.0], 15: [1.0, 12.0, 1.0], 16: [1.0, 12.0, 1.0], 17: [1.0, 16.0, 1.0]}
 const PEST_FLY: = [false, false, false, false, false, false, true, false, false, false, false, true, false, false, true, false, false, true]
 
 
@@ -1945,6 +1946,9 @@ func _hopper_king(s: Vector2, flip: float, et: float, fl: float, look: Vector2, 
 func _hero(s: Vector2) -> void :
 	var moving: = sim.move.length() > 0.1 or sim.dash_t > 0.0
 	var flip: = -1.0 if sim.face.x < -0.1 else 1.0
+	var dir: = 1
+	if absf(sim.face.y) > absf(sim.face.x) * 1.2:
+		dir = 0 if sim.face.y > 0.0 else 2
 	var hurt: = sim.hurt_t > 0.0 and fmod(anim, 0.12) < 0.06
 	if sim.dash_t > 0.0:
 		for q in 3:
@@ -1954,7 +1958,7 @@ func _hero(s: Vector2) -> void :
 		_ell(s + Vector2(0, -6), 34, 30, Color(0.7, 0.7, 0.75, 0.35 + 0.1 * sin(anim * 9.0)))
 	var blink: = sim.invuln_t > 0.0 and sim.dash_t <= 0.0 and sim.invis_t <= 0.0 and fmod(anim, 0.16) < 0.08
 	if not blink:
-		ART.hero(ci, sim.hero, hero_lv_, s + Vector2(0, -6), 0.42 * HERO_IA_ESC if SPR.enabled else 0.42, anim, flip, moving, hurt, false)
+		ART.hero(ci, sim.hero, hero_lv_, s + Vector2(0, -6), 0.42 * HERO_IA_ESC if SPR.enabled else 0.42, anim, flip, moving, hurt, false, dir)
 	if sim.invis_t > 0.0:
 		# fumaça do Pato-Ninja por cima
 		for q in 6:

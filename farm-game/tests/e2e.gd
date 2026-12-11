@@ -2257,3 +2257,123 @@ func sc_esp_herois() -> void:
 	await frames(3)
 	await press("btn_balcao_exit")
 	await wait_until(func() -> bool: return g.mg_shell == null, 5.0)
+
+
+# ---------------------------------------------------------------- perf3d (Fase 7)
+# Medição das telas 3D/globais: ilha (parada, perto, longe, câmera andando),
+# mapa, loja, ida e volta do parque, vilinha (parada, girando, prévia ao vivo)
+# e viagem. Imprime a tabela; com FARM_PERF_BASE=<json> mostra antes → depois.
+#   FARM_PERF_OUT=/tmp/x.json tools/t.sh e2e perf3d
+# Qualidade: a padrão do celular (FARM_PERF_Q muda: 0 Baixa, 1 Média, 2 Alta).
+const PerfProbe = preload("res://tests/perf_probe.gd")
+
+
+func _perf3d_quality(g: Node) -> void:
+	var q: = OS.get_environment("FARM_PERF_Q")
+	if q != "":
+		g.set_quality(int(q))
+	elif g.has_method("mobile_quality"):
+		g.set_quality(int(g.mobile_quality()))
+	else:
+		g.set_quality(1)
+
+
+func sc_perf3d() -> void:
+	var P: = PerfProbe.new(get_tree())
+	var g: = game()
+	await secs(1.0)
+	ok(await wait_until(func() -> bool: return g.world_idle(), 90.0), "mundo ocioso")
+	_perf3d_quality(g)
+	print("PERF qualidade: %s, escala 3D %.2f, MSAA %d, tela %s" % [g._quality_label(), get_viewport().scaling_3d_scale, get_viewport().msaa_3d, get_viewport().get_visible_rect().size])
+	await secs(1.0)
+	if OS.get_environment("FARM_PERF_XRAY") != "":
+		P.xray(g, 30, g.cam)
+	await P.sample("ilha_ociosa", 90)
+	g.cam_dist_goal = g.DIST_MIN
+	await secs(1.0)
+	await P.sample("ilha_perto", 60)
+	g.cam_dist_goal = g.dist_max()
+	await secs(1.0)
+	if OS.get_environment("FARM_PERF_XRAY") != "":
+		P.xray(g, 30, g.cam)
+	await P.sample("ilha_longe", 60)
+	g.cam_dist_goal = 40.0
+	await secs(1.0)
+	# câmera andando em círculo (arrasto contínuo)
+	var c0: Vector3 = g.cam_target
+	await P.watch("ilha_andando", func() -> void:
+		for i in 90:
+			var a: = i / 90.0 * TAU
+			g.cam_target = c0 + Vector3(cos(a), 0, sin(a)) * 8.0
+			g.cam_yaw = g.YAW + sin(a) * 0.4
+			await get_tree().process_frame)
+	g.cam_target = c0
+	g.cam_yaw = g.YAW
+	await secs(0.5)
+	await P.watch("abre_mapa", func() -> void:
+		await press("btn_map")
+		await secs(0.6))
+	await P.sample("mapa", 45)
+	await press("btn_map_close")
+	await P.watch("abre_loja", func() -> void:
+		await press("btn_shop")
+		await secs(0.6))
+	await P.sample("loja", 45)
+	await press("btn_shop_close")
+	await secs(0.3)
+	await P.watch("abre_loja_2", func() -> void:
+		await press("btn_shop")
+		await secs(0.3))
+	await press("btn_shop_close")
+	await secs(0.5)
+	# minigame aberto em cima da ilha: quanto a ilha (escondida) ainda gasta
+	P.track("ilha_ms", func() -> float: return float(g.proc_ms) if is_instance_valid(g) else 0.0)
+	if ok(g.open_minigame("dado", true, false, 0, "balcao"), "balcão do dado abriu"):
+		await secs(1.0)
+		var row: Dictionary = await P.sample("mg_sobre_ilha", 60)
+		print("PERF ilha escondida gasta %.3f ms/quadro (_process da ilha)" % float(row.get("ilha_ms", 0.0)))
+		g.mg_close()
+		await secs(0.5)
+	P.tracks.clear()
+	# ida para o parque: o pior quadro é o engasgo da troca de cena
+	await P.watch("ida_parque", func() -> void:
+		await press("btn_hub")
+		await wait_until(func() -> bool: return park() != null and bool(park().is_built) and not Flow.busy, 90.0))
+	var p: = park()
+	if not ok(p != null, "parque carregou"):
+		P.report()
+		return
+	await secs(1.0)
+	if OS.get_environment("FARM_PERF_XRAY") != "":
+		P.xray(p, 30, p.cam)
+	await P.sample("vila_parada", 90)
+	await P.watch("vila_girando", func() -> void:
+		for i in 3:
+			p.step(1)
+			await secs(0.6))
+	await _v6_settle(p)
+	await P.watch("vila_abre_previa", func() -> void:
+		p.open_card(p.facing)
+		await secs(0.8))
+	await P.sample("vila_previa", 90, {"previa": p.facing})
+	p.close_card()
+	await _v6_settle(p)
+	await P.watch("volta_ilha", func() -> void:
+		await press("btn_park_back")
+		await wait_until(func() -> bool: return game() != null and bool(game().booted) and not Flow.busy, 90.0))
+	g = game()
+	if g == null:
+		P.report()
+		return
+	await P.watch("ilha_assenta", func() -> void:
+		await wait_until(func() -> bool: return g.world_idle(), 90.0))
+	await secs(0.5)
+	await P.sample("ilha_ociosa_2", 60)
+	if OS.get_environment("FARM_PERF_TRAVEL") != "":
+		var nb: Array = g.st.neighbors("central")
+		if not nb.is_empty():
+			await P.watch("viagem_ida", func() -> void:
+				await _go(g, nb[0], 120.0))
+			await P.sample("ilha_vizinha", 60)
+	P.report()
+

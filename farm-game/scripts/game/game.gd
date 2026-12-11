@@ -67,10 +67,14 @@ var plate_bad: StandardMaterial3D
 var beavers: = {}
 var beaver_job: = {}
 
+# "px" (Fase 7): teto da resolução 3D interna, em pixels do lado menor da tela.
+# Num celular 1080p a Média fica nos mesmos 0.75 (810 px); em telas maiores
+# (1440p, tablets) a escala desce até dar esses pixels, em vez de renderizar
+# 1.8x mais pixels com a mesma GPU de celular.
 const QUALITY: = [
-	{"name": "Baixa", "scale": 0.55, "msaa": Viewport.MSAA_DISABLED, "shadow": 1024, "soft": RenderingServer.SHADOW_QUALITY_HARD, "splits": DirectionalLight3D.SHADOW_ORTHOGONAL, "glow": false}, 
-	{"name": "Média", "scale": 0.75, "msaa": Viewport.MSAA_DISABLED, "shadow": 2048, "soft": RenderingServer.SHADOW_QUALITY_SOFT_LOW, "splits": DirectionalLight3D.SHADOW_ORTHOGONAL, "glow": true}, 
-	{"name": "Alta", "scale": 1.0, "msaa": Viewport.MSAA_2X, "shadow": 4096, "soft": RenderingServer.SHADOW_QUALITY_SOFT_HIGH, "splits": DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS, "glow": true}, 
+	{"name": "Baixa", "scale": 0.55, "px": 640, "msaa": Viewport.MSAA_DISABLED, "shadow": 1024, "soft": RenderingServer.SHADOW_QUALITY_HARD, "splits": DirectionalLight3D.SHADOW_ORTHOGONAL, "glow": false}, 
+	{"name": "Média", "scale": 0.75, "px": 900, "msaa": Viewport.MSAA_DISABLED, "shadow": 2048, "soft": RenderingServer.SHADOW_QUALITY_SOFT_LOW, "splits": DirectionalLight3D.SHADOW_ORTHOGONAL, "glow": true}, 
+	{"name": "Alta", "scale": 1.0, "px": 1200, "msaa": Viewport.MSAA_2X, "shadow": 4096, "soft": RenderingServer.SHADOW_QUALITY_SOFT_HIGH, "splits": DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS, "glow": true}, 
 ]
 var quality: = 2
 var quality_auto: = true
@@ -81,7 +85,9 @@ var fps_low: = 0
 var fps_now: = 0.0
 var sun: DirectionalLight3D
 var env: Environment
-var molds: = {}
+# Fase 7: os moldes (modelos já mesclados) e os terrenos ficam em L.keep, que
+# sobrevive à troca de cena: voltar da vilinha não remonta tudo de novo.
+var molds: Dictionary = L.keep("molds")
 var critters: = {}
 var helpers: = {}
 var marks: = {}
@@ -546,6 +552,9 @@ func _ready() -> void :
 	set_quality(quality)
 	_intro()
 	booted = true
+	# scripts dos minigames: compilados numa thread enquanto se joga (a vilinha e
+	# os minigames abrem sem travar) e guardados para a sessão
+	L.prefetch(MG.LIST.values())
 	if test_mode and OS.get_environment("FARM_MG") != "":
 		open_minigame.call_deferred(OS.get_environment("FARM_MG"), true, false, int(OS.get_environment("FARM_MG_LEVEL")) if OS.get_environment("FARM_MG_LEVEL") != "" else -1)
 	if sandbox:
@@ -621,7 +630,9 @@ func _apply_quality() -> void :
 	var c: Dictionary = QUALITY[quality]
 	var lo: Dictionary = QUALITY[maxi(0, quality - 1)] if q_drop > 0 else c
 	var vp: = get_viewport()
-	vp.scaling_3d_scale = c["scale"] * scale_extra * (TRAVEL_SCALE if q_drop == 2 else 1.0)
+	var short: = float(mini(vp.get_window().size.x, vp.get_window().size.y)) if vp.get_window() else 720.0
+	var base: = minf(float(c["scale"]), float(c["px"]) / maxf(short, 1.0))
+	vp.scaling_3d_scale = base * scale_extra * dyn_scale * (TRAVEL_SCALE if q_drop == 2 else 1.0)
 	vp.msaa_3d = lo["msaa"]
 	env.glow_enabled = lo["glow"]
 	sun.directional_shadow_max_distance = TRAVEL_SHADOW if q_drop == 2 else (90.0 if quality == 2 else 75.0)
@@ -727,17 +738,70 @@ func _farm_critter(c: Node3D) -> void :
 
 
 
+# Resolução dinâmica (Fase 7, só no modo Auto): mede o tempo de GPU do quadro e,
+# se passar do orçamento de 60 qps, baixa a resolução 3D em passos de 5% (até
+# DYN_MIN); com folga, sobe de volta. Não é salvo. GPU que não informa o tempo
+# (0) fica de fora, e com o 3D desligado (minigame) não mexe.
+const DYN_MIN: = 0.8
+const GPU_HIGH_MS: = 14.0
+const GPU_LOW_MS: = 9.5
+var dyn_scale: = 1.0
+var gpu_acc: = 0.0
+var gpu_n: = 0
+var gpu_on: = false
+
+
+func _dyn_res_tick() -> void :
+	var vp: = get_viewport()
+	if not quality_auto and dyn_scale != 1.0:
+		dyn_scale = 1.0
+		_apply_quality()
+	if not quality_auto or vp.disable_3d or Flow.busy:
+		gpu_acc = 0.0
+		gpu_n = 0
+		return
+	if not gpu_on:
+		gpu_on = true
+		RenderingServer.viewport_set_measure_render_time(vp.get_viewport_rid(), true)
+		return
+	gpu_acc += RenderingServer.viewport_get_measured_render_time_gpu(vp.get_viewport_rid())
+	gpu_n += 1
+
+
+func _dyn_res_window() -> void :
+	if gpu_n < 30:
+		return
+	var gpu_ms: = gpu_acc / gpu_n
+	gpu_acc = 0.0
+	gpu_n = 0
+	if gpu_ms <= 0.0:
+		return
+	var want: = dyn_scale
+	if gpu_ms > GPU_HIGH_MS:
+		want = maxf(DYN_MIN, dyn_scale - 0.05)
+	elif gpu_ms < GPU_LOW_MS:
+		want = minf(1.0, dyn_scale + 0.05)
+	if not is_equal_approx(want, dyn_scale):
+		dyn_scale = want
+		_apply_quality()
+
+
 func _perf_tick(d: float) -> void :
 	fps_t += d
 	fps_n += 1
+	_dyn_res_tick()
 	if fps_t < 2.0:
 		return
 	fps_now = fps_n / fps_t
 	fps_t = 0.0
 	fps_n = 0
 	ui.set_perf(fps_now, _quality_label())
-	if not quality_auto or not booted:
+	# minigame aberto (3D desligado) não conta: lentidão de um jogo 2D não deve
+	# baixar a qualidade da ilha para sempre
+	if not quality_auto or not booted or get_viewport().disable_3d:
+		fps_low = 0
 		return
+	_dyn_res_window()
 	fps_low = fps_low + 1 if fps_now < 27.0 else 0
 	if fps_low >= 2:
 		fps_low = 0
@@ -864,9 +928,13 @@ func _build_sea() -> void :
 			if clear:
 				sea.append(Transform3D(Basis(Vector3.UP, rot).scaled(Vector3(sc, sc * 0.5, sc)), Vector3(sp.x, y, sp.z)))
 	_spots = []
-	var sea_mm: = L.multimesh(self, L.sph(1.0, 6), cloud_mat(), sea)
-	sea_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	sea_mm.name = "mar_de_nuvens"
+	# Fase 7: o mar (~1300 nuvens, 48 mil triângulos) em quadrados de 40 m, um
+	# MultiMesh cada: inteiro, nunca saía da tela e era desenhado todo sempre
+	var sea_root: = Node3D.new()
+	sea_root.name = "mar_de_nuvens"
+	add_child(sea_root)
+	for mm: MultiMeshInstance3D in L.multimesh_split(sea_root, L.sph(1.0, 6), cloud_mat(), sea, L.cell_grid(40.0)):
+		mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 
@@ -1185,10 +1253,9 @@ func _mold_tpl(key: String, builder: Callable) -> Node3D:
 
 
 func _exit_tree() -> void :
-	for m: Node in molds.values():
-		m.free()
-	molds.clear()
-	L.maq_clear()
+	# os moldes (e o cache de maquete, que aponta para as malhas deles) ficam
+	# para a próxima ilha; são puros (dependem só da chave)
+	pass
 
 
 static func fmt_time(sec: float) -> String:
@@ -2423,7 +2490,7 @@ var bridge_nodes: = {}
 var blen: = {}
 var far_jobs: Array = []
 var pre: = {}
-var terrain_cache: = {}
+var terrain_cache: Dictionary = L.keep("terrenos")
 var sea_dirty: = false
 var traveling: = false
 var fly_goal: = Vector3.INF
@@ -2635,6 +2702,16 @@ func _far_step(j: Dictionary, deadline: int) -> bool:
 			return false
 	var live: = st
 	st = j["st"]
+	if not j.has("sig"):
+		# Fase 7: a maquete pronta fica guardada (entre cenas) com a "assinatura"
+		# do que ela mostra; se nada mudou, reaproveita em vez de remontar
+		j["sig"] = _maq_sig()
+		var hit: Array = maq_cache.get(j["id"], [])
+		if not hit.is_empty() and hit[0] == j["sig"]:
+			j["mesh"] = hit[1]
+			j["kinds"] = hit[2].duplicate()
+			j["i"] = (j["items"] as Array).size()
+			j["cached"] = true
 	if not j.has("terrain"):
 		j["terrain"] = true
 		node.add_child(_terrain(st))
@@ -2661,6 +2738,8 @@ func _far_step(j: Dictionary, deadline: int) -> bool:
 	if j["commit"] < order.size():
 		return false
 	var am: ArrayMesh = j["mesh"]
+	if not j.has("cached"):
+		maq_cache[j["id"]] = [j["sig"], am, (j["kinds"] as Array).duplicate()]
 	if am.get_surface_count() > 0:
 
 		var mi: = MeshInstance3D.new()
@@ -2684,6 +2763,21 @@ func _far_step(j: Dictionary, deadline: int) -> bool:
 	_sync_alias()
 	return true
 
+
+
+var maq_cache: Dictionary = L.keep("maquetes")
+
+
+# Tudo o que a maquete de uma ilha distante desenha (com `st` = a ilha espiada):
+# modelo, lugar, giro, obra e estágio da plantação de cada item.
+func _maq_sig() -> String:
+	var parts: = PackedStringArray([str(st.era()), str(D.ISLANDS[st.island]["theme"])])
+	for it: Dictionary in st.items.values():
+		var crop: = ""
+		if it["kind"] == "canteiro" and it["crop"] != "" and it["job"] == "":
+			crop = "%s%d" % [it["crop"], st.crop_stage(it)]
+		parts.append("%s@%s r%s j%s %s" % [_model_key(it), item_pos(it), str(it["rot"]), it["job"], crop])
+	return "\n".join(parts)
 
 
 func _maq_item(j: Dictionary, it: Dictionary) -> void :
@@ -3675,11 +3769,23 @@ func _pinch() -> float:
 var proc_ms: = 0.0
 func _process(d: float) -> void :
 	var t_proc: = Time.get_ticks_usec()
+	L.prefetch_tick()
 	if test_mode:
 		clock_t += d
 	st.tick(clock())
 	if not st.events.is_empty():
 		_after_change()
+	if mg_shell != null:
+		# Fase 7: minigame na frente (ilha escondida, 3D desligado): só o relógio,
+		# o contador de qps e o salvamento; câmera, LOD, destaques, gansos, HUD e
+		# as ilhas distantes (até 6 ms/quadro) esperam o minigame fechar
+		_perf_tick(d)
+		save_t += d
+		if dirty and save_t > 2.0:
+			save_t = 0.0
+			save_now()
+		proc_ms = (Time.get_ticks_usec() - t_proc) / 1000.0
+		return
 	if ghost and mode == "place":
 		ghost.position.y = 0.12 + sin(Time.get_ticks_msec() * 0.006) * 0.06
 	_fly(d)

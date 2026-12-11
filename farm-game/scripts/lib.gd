@@ -18,6 +18,46 @@ static var _meshes: = {}
 
 
 static var _fonts: = {}
+static var _keep: = {}
+
+
+static var _pending: Array = []
+
+
+# Fase 7: carrega scripts/recursos numa thread e guarda (L.keep("scripts")) para
+# a sessão toda. Os 11 minigames (~33 mil linhas) eram compilados de novo a cada
+# entrada na vilinha (o info() das barracas os carrega e, ao voltar para a
+# ilha, ninguém mais os segurava): ~600 ms de quadro travado no PC.
+static func prefetch(paths: Array) -> void:
+	var kept: = keep("scripts")
+	for p: String in paths:
+		if kept.has(p) or _pending.has(p):
+			continue
+		if ResourceLoader.has_cached(p):
+			kept[p] = load(p)
+		elif ResourceLoader.load_threaded_request(p) == OK:
+			_pending.append(p)
+
+
+# Chamar todo quadro (barato): recolhe o que a thread terminou.
+static func prefetch_tick() -> void:
+	if _pending.is_empty():
+		return
+	for p: String in _pending.duplicate():
+		var s: = ResourceLoader.load_threaded_get_status(p)
+		if s == ResourceLoader.THREAD_LOAD_LOADED:
+			keep("scripts")[p] = ResourceLoader.load_threaded_get(p)
+			_pending.erase(p)
+		elif s != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			_pending.erase(p)
+
+
+# Dicionário com nome que dura a sessão inteira (lib.gd fica carregado por
+# todas as cenas). Fase 7: cache de moldes/terrenos entre ilha e vilinha.
+static func keep(name: String) -> Dictionary:
+	if not _keep.has(name):
+		_keep[name] = {}
+	return _keep[name]
 
 
 
@@ -80,12 +120,27 @@ static func noise_tex() -> ImageTexture:
 
 
 
-static func bake(root: Node3D) -> void :
+# Mescla as peças estáticas (MeshInstance3D com material toon, sem script) de
+# `root` numa malha só, uma superfície por material: centenas de nós viram
+# poucos draw calls. Os filhos com script (bichos, moinhos...) são mesclados
+# cada um por si.
+# `cell` (opcional): Callable(caixa: AABB) -> chave (caixa da peça já no
+# espaço de `root`); sem ele, vale a meta "bake_z" de `root` (pedaços ao longo
+# de z, ver cell_z). As peças com a mesma
+# chave vão para a mesma malha: em vez de UMA malha gigante (que nunca sai da
+# tela), sai uma por pedaço, e a GPU deixa de desenhar (e de projetar sombra
+# de) os pedaços fora da câmera. Usado nas pontes e na vilinha.
+# Fase 7: monta os arrays direto (Transform3D * PackedVector3Array, nativo) em
+# vez de passar vértice por vértice no SurfaceTool: ~10x mais rápido, menos
+# engasgo ao montar a vilinha e os modelos da ilha. Mesmo resultado visual.
+static func bake(root: Node3D, cell: = Callable()) -> void :
 	var found: Array = []
 	var groups: Array = []
 	_collect(root, Transform3D.IDENTITY, found, groups)
-	var tools: = {}
-	var order: Array = []
+	if not cell.is_valid() and root.has_meta("bake_z"):
+		cell = cell_z(float(root.get_meta("bake_z")))
+	var bins: = {}         # chave da célula -> {material -> bin}
+	var cells: Array = []  # chaves na ordem em que apareceram
 	for pair: Array in found:
 		var mi: MeshInstance3D = pair[0]
 		var xf: Transform3D = pair[1]
@@ -97,52 +152,117 @@ static func bake(root: Node3D) -> void :
 
 		if o.get("flag", 0.0) > 0.0 or o.get("baked", 0.0) > 0.0:
 			continue
-		var arr: = mi.mesh.surface_get_arrays(0)
-		var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
-		var norms: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
-		var idx: Variant = arr[Mesh.ARRAY_INDEX]
-		if not tools.has(m):
-			var st: = SurfaceTool.new()
-			st.begin(Mesh.PRIMITIVE_TRIANGLES)
-			st.set_custom_format(0, SurfaceTool.CUSTOM_RGB_FLOAT)
-			st.set_custom_format(1, SurfaceTool.CUSTOM_RGB_FLOAT)
-			tools[m] = st
-			order.append(m)
-		var st2: SurfaceTool = tools[m]
-		var nb: = xf.basis.inverse().transposed()
-		var flip: = xf.basis.determinant() < 0.0
-		var count: int = idx.size() if idx != null else verts.size()
-		for k in range(0, count, 3):
-			var tri: = [k, k + 2, k + 1] if flip else [k, k + 1, k + 2]
-			for kk: int in tri:
-				var i: int = idx[kk] if idx != null else kk
-				var v: = verts[i]
-				var n: = norms[i]
-				st2.set_normal((nb * n).normalized())
-				st2.set_custom(0, Color(v.x, v.y, v.z))
-				st2.set_custom(1, Color(n.x, n.y, n.z))
-				st2.add_vertex(xf * v)
+		var ck: Variant = 0
+		if cell.is_valid():
+			ck = cell.call(xf * mi.mesh.get_aabb())
+		if not bins.has(ck):
+			bins[ck] = {"order": []}
+			cells.append(ck)
+		var per: Dictionary = bins[ck]
+		if not per.has(m):
+			per[m] = {"v": PackedVector3Array(), "n": PackedVector3Array(), "c0": PackedFloat32Array(), "c1": PackedFloat32Array(), "i": PackedInt32Array()}
+			per["order"].append(m)
+		_bake_add(per[m], mi.mesh.surface_get_arrays(0), xf)
 		if mi.get_child_count() == 0:
 			mi.get_parent().remove_child(mi)
 			mi.queue_free()
 		else:
 			mi.mesh = null
-	if not order.is_empty():
+	for ck: Variant in cells:
+		var per2: Dictionary = bins[ck]
 		var mesh: = ArrayMesh.new()
 		var out: = MeshInstance3D.new()
-		for m: ShaderMaterial in order:
-			var st3: SurfaceTool = tools[m]
-			st3.index()
-			st3.commit(mesh)
+		var order: Array = per2["order"]
+		for m2: ShaderMaterial in order:
+			var b: Dictionary = per2[m2]
+			var a: = []
+			a.resize(Mesh.ARRAY_MAX)
+			a[Mesh.ARRAY_VERTEX] = b["v"]
+			a[Mesh.ARRAY_NORMAL] = b["n"]
+			a[Mesh.ARRAY_CUSTOM0] = b["c0"]
+			a[Mesh.ARRAY_CUSTOM1] = b["c1"]
+			a[Mesh.ARRAY_INDEX] = b["i"]
+			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a, [], {}, BAKE_FORMAT)
 		out.mesh = mesh
 		for i in order.size():
 			var spec2: Array = order[i].get_meta("spec")
 			var o2: Dictionary = spec2[1].duplicate()
 			o2["baked"] = 1.0
 			out.set_surface_override_material(i, mat(spec2[0], o2))
+		if cell.is_valid():
+			out.name = "pedaco_%s" % str(ck)
+		# nível de detalhe por distância (metas "lod_begin"/"lod_end" do grupo)
+		if root.has_meta("lod_end"):
+			out.visibility_range_end = float(root.get_meta("lod_end"))
+			out.visibility_range_end_margin = 4.0
+		if root.has_meta("lod_begin"):
+			out.visibility_range_begin = float(root.get_meta("lod_begin"))
+			out.visibility_range_begin_margin = 4.0
 		root.add_child(out)
 	for g: Node3D in groups:
 		bake(g)
+
+
+# Pedaços de `step` ao longo de z (pontes: só os trechos na tela são desenhados).
+static func cell_z(step: float) -> Callable:
+	return func(b: AABB) -> int: return int(floor(b.get_center().z / step))
+
+
+# Quadrados de `step` no chão (x/z).
+static func cell_grid(step: float) -> Callable:
+	return func(b: AABB) -> Vector2i:
+		var c: = b.get_center()
+		return Vector2i(int(floor(c.x / step)), int(floor(c.z / step)))
+
+
+# Fatias de pizza em volta da origem (vilinha: a câmera fica no centro e só vê
+# ~1/3 do anel). O que é enorme ou fica perto do centro vai para a fatia "c".
+static func cell_sector(n: int, center_r: float, big: float) -> Callable:
+	return func(b: AABB) -> Variant:
+		var c: = b.get_center()
+		if b.size.length() > big or Vector2(c.x, c.z).length() < center_r:
+			return "c"
+		return int(floor(fposmod(atan2(c.x, c.z), TAU) / (TAU / n))) % n
+
+
+const BAKE_FORMAT: = (Mesh.ARRAY_CUSTOM_RGB_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT) | (Mesh.ARRAY_CUSTOM_RGB_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT)
+
+
+# Junta uma peça (arrays da superfície 0) no balde: posição e normal já
+# transformadas; CUSTOM0/CUSTOM1 guardam a posição/normal originais (o toon usa
+# para o padrão da textura procedural ficar preso à peça).
+static func _bake_add(b: Dictionary, arr: Array, xf: Transform3D) -> void :
+	var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var norms: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+	var idx: Variant = arr[Mesh.ARRAY_INDEX]
+	var vb: PackedVector3Array = b["v"]
+	var base: = vb.size()
+	vb.append_array(xf * verts)
+	# normal: inversa transposta (escala não uniforme); o motor guarda a normal
+	# em octaedro, que já normaliza o comprimento
+	b["n"].append_array(Transform3D(xf.basis.inverse().transposed(), Vector3.ZERO) * norms)
+	b["c0"].append_array(verts.to_byte_array().to_float32_array())
+	b["c1"].append_array(norms.to_byte_array().to_float32_array())
+	var ib: PackedInt32Array = b["i"]
+	var flip: = xf.basis.determinant() < 0.0
+	var count: int = idx.size() if idx != null and idx.size() > 0 else verts.size()
+	var at: = ib.size()
+	ib.resize(at + count)
+	if idx != null and idx.size() > 0:
+		var ii: PackedInt32Array = idx
+		if flip:
+			for k in range(0, count, 3):
+				ib[at + k] = ii[k] + base
+				ib[at + k + 1] = ii[k + 2] + base
+				ib[at + k + 2] = ii[k + 1] + base
+		else:
+			for k in count:
+				ib[at + k] = ii[k] + base
+	else:
+		for k in range(0, count, 3):
+			ib[at + k] = base + k
+			ib[at + k + 1] = base + (k + 2 if flip else k + 1)
+			ib[at + k + 2] = base + (k + 1 if flip else k + 2)
 
 
 
@@ -190,7 +310,8 @@ static func _collect(node: Node, xf: Transform3D, found: Array, groups: Array) -
 		if not (c is Node3D) or c is Label3D or c is CPUParticles3D or c is MultiMeshInstance3D:
 			continue
 		var n: = c as Node3D
-		if n.get_script() != null:
+		# com script (anima sozinho) ou marcado com a meta "bake_group": mescla à parte
+		if n.get_script() != null or n.has_meta("bake_group"):
 			groups.append(n)
 			continue
 		var cx: = xf * n.transform
@@ -232,6 +353,15 @@ static func cap(r: float, h: float) -> Mesh:
 		m.height = h
 		m.radial_segments = 10
 		m.rings = 4
+		_meshes[key] = m
+	return _meshes[key]
+
+
+static func box(size: Vector3) -> Mesh:
+	var key: = "b%s" % size
+	if not _meshes.has(key):
+		var m: = BoxMesh.new()
+		m.size = size
 		_meshes[key] = m
 	return _meshes[key]
 
@@ -336,6 +466,9 @@ static func rbox(size: Vector3, r: float) -> ArrayMesh:
 				for k in idx:
 					st.set_normal(nrm[k[0]][k[1]])
 					st.add_vertex(grid[k[0]][k[1]])
+	# indexado (vértices repetidos fundidos): o bake mantém o índice, e a GPU
+	# processa ~3x menos vértices por caixa arredondada
+	st.index()
 	var m: = st.commit()
 	_meshes[key] = m
 	return m
@@ -414,6 +547,25 @@ static func multimesh(parent: Node, mesh: Mesh, m: Material, xforms: Array) -> M
 
 
 
+
+
+# Igual a multimesh(), mas reparte as instâncias em vários MultiMesh pela
+# chave de `cell` (Callable(AABB) -> chave), para a GPU poder descartar os
+# grupos fora da câmera. Devolve os nós criados.
+static func multimesh_split(parent: Node, mesh: Mesh, m: Material, xforms: Array, cell: Callable) -> Array:
+	var per: = {}
+	var keys: Array = []
+	var box: = mesh.get_aabb()
+	for xf: Transform3D in xforms:
+		var k: Variant = cell.call(xf * box)
+		if not per.has(k):
+			per[k] = []
+			keys.append(k)
+		per[k].append(xf)
+	var out: Array = []
+	for k: Variant in keys:
+		out.append(multimesh(parent, mesh, m, per[k]))
+	return out
 
 
 static var _maq_mat: ShaderMaterial

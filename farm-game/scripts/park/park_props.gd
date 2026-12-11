@@ -136,16 +136,22 @@ static func ground(casters: Node3D, flat: Node3D) -> void :
 		var p: = at(a, FENCE_R + r.randf_range(0.8, 1.8), 0.2)
 		var s: = r.randf_range(0.7, 1.2)
 		bushes.append(Transform3D(Basis().scaled(Vector3(s * 1.3, s, s * 1.3)), p))
-	var mt: = L.multimesh(flat.get_parent(), L.cyl(0.18, 0.26, 2.0, 8), planks(DARK), trunks)
-	mt.name = "arvores_troncos"
-	mt.position.y = 1.0
-	mt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var mc: = L.multimesh(flat.get_parent(), L.sph(1.0, 12), L.mat(Color(0.3, 0.66, 0.26), {"p": L.P_MOTTLE, "c2": Color(0.22, 0.52, 0.2), "s": 1.3, "wind": 0.02}), crowns)
-	mc.name = "arvores_copas"
-	mc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var mb: = L.multimesh(flat.get_parent(), L.sph(1.0, 10), L.mat(Color(0.38, 0.72, 0.3), {"p": L.P_MOTTLE, "c2": Color(0.28, 0.6, 0.24), "s": 1.5}), bushes)
-	mb.name = "moitas"
-	mb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Fase 7: bosque, moitas e cerca em fatias (um MultiMesh por fatia de 45°):
+	# um MultiMesh só cobre o anel todo e nunca sai da tela
+	var parent: = flat.get_parent()
+	var sect: = L.cell_sector(8, 0.0, 1000.0)
+	var spec: = [
+		["arvores_troncos", L.cyl(0.18, 0.26, 2.0, 8), planks(DARK), trunks],
+		["arvores_copas", L.sph(1.0, 12), L.mat(Color(0.3, 0.66, 0.26), {"p": L.P_MOTTLE, "c2": Color(0.22, 0.52, 0.2), "s": 1.3, "wind": 0.02}), crowns],
+		["moitas", L.sph(1.0, 10), L.mat(Color(0.38, 0.72, 0.3), {"p": L.P_MOTTLE, "c2": Color(0.28, 0.6, 0.24), "s": 1.5}), bushes]]
+	for sp: Array in spec:
+		var k: = 0
+		for mi: MultiMeshInstance3D in L.multimesh_split(parent, sp[1], sp[2], sp[3], sect):
+			mi.name = "%s_%d" % [sp[0], k]
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			if sp[0] == "arvores_troncos":
+				mi.position.y = 1.0
+			k += 1
 	_fence(casters, flat)
 	_gardens(flat)
 
@@ -177,9 +183,11 @@ static func _fence(casters: Node3D, flat: Node3D) -> void:
 				for h: float in [0.35, 0.75]:
 					var mi: = L.part(flat, L.rbox(Vector3(0.08, 0.1, pa.distance_to(pb)), 0.03), white)
 					mi.transform = Transform3D(Basis.looking_at(pb - pa, Vector3.UP), (pa + pb) * 0.5 + Vector3(0, h, 0))
-	var mm: = L.multimesh(flat.get_parent(), L.rbox(Vector3(0.16, 0.9, 0.06), 0.03), white, pickets)
-	mm.name = "cerca"
-	mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var k: = 0
+	for mm: MultiMeshInstance3D in L.multimesh_split(flat.get_parent(), L.rbox(Vector3(0.16, 0.9, 0.06), 0.03), white, pickets, L.cell_sector(8, 0.0, 1000.0)):
+		mm.name = "cerca_%d" % k
+		mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		k += 1
 	# portal da entrada
 	var red: = L.mat(RED, {"p": L.P_STRIPES, "c2": WHITE, "s": 1.6})
 	for sx in [-1.0, 1.0]:
@@ -275,8 +283,13 @@ static func stall(casters: Node3D, flat: Node3D, id: String, c: Color, title: St
 	lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
 	lbl.position = Vector3(0, SIGN_Y, -0.47)
 	lbl.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	# Fase 7: mede só no tamanho 64 e escala (a largura é proporcional ao
+	# tamanho). Medir em cada tamanho rasterizava as letras em até 9 tamanhos:
+	# 50–400 ms por barraca, o maior engasgo da entrada da vilinha. A folga de
+	# 1,5 px cobre o arredondamento (dá o mesmo tamanho que antes em todas).
+	var w64: = L.font(800).get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, 64).x
 	var fs: = 64
-	while fs > 30 and L.font(800).get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x * 0.0055 > 2.4:
+	while fs > 30 and w64 * fs / 64.0 > 2.4 / 0.0055 + 1.5:
 		fs -= 4
 	lbl.font_size = fs
 	s.add_child(lbl)
@@ -770,42 +783,49 @@ static func marker(parent: Node3D) -> Node3D:
 
 
 
+# Sombra barata: para cada malha mesclada que projeta sombra, uma cópia só de
+# posições (uma superfície, material único) que só desenha no mapa de sombra; a
+# original para de projetar. Fase 7: uma por pedaço (antes, uma para tudo, que
+# nunca era descartada pelo culling).
 static func shadow_proxy(root: Node3D) -> void :
-	var verts: = PackedVector3Array()
-	var norms: = PackedVector3Array()
-	var idx: = PackedInt32Array()
 	for n: Node in root.get_children():
 		var mi: = n as MeshInstance3D
 		if mi == null or mi.mesh == null or mi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
 			continue
+		var verts: = PackedVector3Array()
+		var norms: = PackedVector3Array()
+		var idx: = PackedInt32Array()
+		var nxf: = Transform3D(mi.transform.basis, Vector3.ZERO)
 		for si in mi.mesh.get_surface_count():
 			var arr: = mi.mesh.surface_get_arrays(si)
 			var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
-			var nn: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
 			var base: = verts.size()
-			for k in v.size():
-				verts.append(mi.transform * v[k])
-				norms.append((mi.transform.basis * nn[k]).normalized())
+			verts.append_array(mi.transform * v)
+			norms.append_array(nxf * (arr[Mesh.ARRAY_NORMAL] as PackedVector3Array))
 			var ii: Variant = arr[Mesh.ARRAY_INDEX]
-			if ii == null:
+			var at: = idx.size()
+			if ii == null or (ii as PackedInt32Array).is_empty():
+				idx.resize(at + v.size())
 				for k in v.size():
-					idx.append(base + k)
+					idx[at + k] = base + k
 			else:
-				for k: int in ii:
-					idx.append(base + k)
+				var pi: PackedInt32Array = ii
+				idx.resize(at + pi.size())
+				for k in pi.size():
+					idx[at + k] = base + pi[k]
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	if verts.is_empty():
-		return
-	var a: = []
-	a.resize(Mesh.ARRAY_MAX)
-	a[Mesh.ARRAY_VERTEX] = verts
-	a[Mesh.ARRAY_NORMAL] = norms
-	a[Mesh.ARRAY_INDEX] = idx
-	var m: = ArrayMesh.new()
-	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
-	var out: = MeshInstance3D.new()
-	out.name = "sombra"
-	out.mesh = m
-	out.material_override = L.mat(Color(1, 1, 1))
-	out.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
-	root.add_child(out)
+		if verts.is_empty():
+			continue
+		var a: = []
+		a.resize(Mesh.ARRAY_MAX)
+		a[Mesh.ARRAY_VERTEX] = verts
+		a[Mesh.ARRAY_NORMAL] = norms
+		a[Mesh.ARRAY_INDEX] = idx
+		var m: = ArrayMesh.new()
+		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+		var out: = MeshInstance3D.new()
+		out.name = "sombra_" + str(mi.name)
+		out.mesh = m
+		out.material_override = L.mat(Color(1, 1, 1))
+		out.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		root.add_child(out)

@@ -3,3 +3,4 @@ farm-game/.godot/
 farm-game/build/
 *.apk
 *.idsig
+farm-game/tools/arte/__pycache__/

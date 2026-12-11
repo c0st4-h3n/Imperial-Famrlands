@@ -1701,3 +1701,209 @@ func sc_psc_folhas() -> void:
 	await secs(0.3)
 	await shot("psc_folha_herois")
 	layer.queue_free()
+
+
+# ================================================================ Expedição (Fase 6)
+
+const EXP_ID: = "expedicao"
+const EXP_HEROES: = ["galinha_paladina", "vaca_guardia", "porco_barbaro", "ovelha_curandeira", "raposa_ladina", "coruja_maga", "bode_cacador"]
+
+
+# jogador nível 12–19 (3 espaços de equipamento, Castelo ainda fechado)
+func _exp_state(st: RefCounted, hid: String, lv: int, pim: int) -> void:
+	var guard: = 0
+	while st.mg_plv(EXP_ID) < 12 and guard < 200:
+		st.mg_add_xp(EXP_ID, 50)
+		guard += 1
+	st.mg_prog(EXP_ID)["meta"]["pimenta_max"] = pim
+	st.mg_prog(EXP_ID)["meta"]["pimenta_sel"] = pim
+	st.mg_prog(EXP_ID)["tickets"] = 200
+	st.mg_energy = 5
+	st.mg_heroes_refresh(EXP_ID)
+	st.mg_p6(EXP_ID)["heroes"][hid] = {"lv": lv, "cards": 0}
+	st.mg_hero_select(EXP_ID, hid)
+
+
+# Abre o balcão e começa a partida; devolve o nó do jogo
+func _exp_start(g: Node) -> Control:
+	ok(g.open_minigame(EXP_ID, true, false, 0, "balcao"), "expedição: menu")
+	await frames(3)
+	await secs(0.4)
+	await press("btn_balcao_play")
+	ok(await wait_until(func() -> bool: return g.mg_node != null, 5.0), "expedição: partida começou")
+	return g.mg_node
+
+
+# Joga no automático tirando fotos do mapa, de uma luta e do chefe final
+func _exp_play(g: Node, tag: String) -> bool:
+	var node: Control = g.mg_node
+	mg_got_result = false
+	node.finished.connect(_on_mg_finished)
+	node.autoplay()
+	var shots: = {}
+	var t0: = Time.get_ticks_msec()
+	while not mg_got_result and (Time.get_ticks_msec() - t0) / 1000.0 < MG_TIMEOUT:
+		await get_tree().process_frame
+		if not is_instance_valid(node):
+			break
+		var ph: = String(node.phase)
+		var room: Dictionary = node.rn.get("room", {})
+		var key: = ""
+		if ph == "map" and not shots.has("mapa"):
+			key = "mapa"
+		elif ph == "fight" and String(room.get("type", "")) == "luta" and not shots.has("luta"):
+			key = "luta"
+		elif ph == "fight" and String(room.get("type", "")) == "chefe" and int(node.rn["act"]) == 1 and not shots.has("chefe"):
+			key = "chefe"
+		elif ph == "relic" and not shots.has("reliquia"):
+			key = "reliquia"
+		if key != "":
+			shots[key] = true
+			if key == "chefe":
+				await secs(0.9)
+			elif key == "luta":
+				await secs(0.12)
+			await shot("exp_%s_%s" % [tag, key])
+	ok(mg_got_result, "expedição %s: partida terminou" % tag)
+	var ended: = await wait_until(func() -> bool: return shown("end_card"), 5.0)
+	ok(ended, "expedição %s: cartão de fim" % tag)
+	return mg_got_result
+
+
+func sc_exp_corrida() -> void:
+	var g: = game()
+	var st: RefCounted = g.st
+	await secs(0.5)
+	_exp_state(st, "porco_barbaro", 10, 0)
+	for gid: String in ["arma_machado", "perg_fogo", "masc_pintinho"]:
+		st.mg_p6(EXP_ID)["gear"][gid] = 5
+		eq_e2e(st.mg_gear_equip(EXP_ID, gid), "", "equipou %s" % gid)
+	var node: = await _exp_start(g)
+	if node == null:
+		return
+	var run: Dictionary = node.ctx["run"]
+	eq_e2e(String(run["hero"]["id"]), "porco_barbaro", "ctx.run.hero")
+	eq_e2e(int(run["minutes_target"]), 5, "Pimenta 0 = 5 minutos")
+	ok(node.has_power("furia_suina") and node.has_power("rodopio_lama"), "poderes do nível 5 e 10 ligados")
+	eq_e2e(int(node.gear_level("arma_machado")), 5, "gear_level do Machado")
+	ok(float(node.prev["mods"]["hero_dmg"]) > 0.3, "Machado no próprio herói aumenta o dano (%s)" % node.prev["mods"]["hero_dmg"])
+	ok(float(node.prev["mods"]["fire"]) > 0.0 and int(node.prev["mods"]["pintinho"]) > 0, "pergaminho e mascote na partida")
+	var b0: = int(st.mg_p6(EXP_ID)["bosses"].get(String(node.prev["final"]), 0))
+	var fin: String = node.prev["final"]
+	await _exp_play(g, "corrida")
+	ok(bool(mg_result.get("win", false)), "venceu o chefe final (%s)" % fin)
+	ok(fin in (mg_result.get("bosses", []) as Array), "finish manda o chefe final em bosses")
+	ok(int(st.mg_p6(EXP_ID)["bosses"].get(fin, 0)) > b0, "chefe contado no progresso")
+	await secs(1.5)
+	await shot("exp_corrida_fim")
+	g.mg_close()
+	await frames(3)
+
+
+func sc_exp_pimenta() -> void:
+	var g: = game()
+	var st: RefCounted = g.st
+	await secs(0.5)
+	_exp_state(st, "galinha_paladina", 1, 5)
+	var node: = await _exp_start(g)
+	if node == null:
+		return
+	eq_e2e(int(node.pimenta()), 5, "Pimenta 5")
+	eq_e2e(int(node.ctx["run"]["minutes_target"]), 10, "Pimenta 5 = 10 minutos")
+	ok(float(node.prev["mods"]["e_hp"]) >= 1.95, "bichos com muito mais vida (%s)" % node.prev["mods"]["e_hp"])
+	ok(int(node.prev["steps"]) > 5, "corrida mais longa (%d salas por andar)" % int(node.prev["steps"]))
+	await _exp_play(g, "pimenta")
+	ok(mg_result.has("win") and mg_result.has("score"), "resultado da Pimenta 5")
+	await secs(1.2)
+	await shot("exp_pimenta_fim")
+	g.mg_close()
+	await frames(3)
+
+
+class ExpGaleria extends Control:
+	var t: = 0.0
+	var font: Font
+
+	func _process(d: float) -> void:
+		t += d
+		queue_redraw()
+
+	func _draw() -> void:
+		var G: GDScript = load("res://scripts/minigames/expedicao.gd")
+		draw_rect(Rect2(Vector2.ZERO, size), Color(0.97, 0.93, 0.82))
+		var cw: = size.x / 7.0
+		var ch: = (size.y - 40.0) / 3.0
+		for i in 7:
+			var hid: String = ["galinha_paladina", "vaca_guardia", "porco_barbaro", "ovelha_curandeira", "raposa_ladina", "coruja_maga", "bode_cacador"][i]
+			for k in 3:
+				var lv: int = [1, 5, 10][k]
+				var r: = Rect2(i * cw + 6, 30 + k * ch + 4, cw - 12, ch - 8)
+				draw_rect(r, Color(1, 1, 1, 0.6))
+				G.draw_hero(self, hid, lv, r.grow(-10), t)
+				draw_string(font, r.position + Vector2(8, 22), "nv %d" % lv, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(0.2, 0.1, 0.05))
+			draw_string(font, Vector2(i * cw + 10, 22), hid.replace("_", " "), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(0.2, 0.1, 0.05))
+
+
+func sc_exp_herois() -> void:
+	var g: = game()
+	var st: RefCounted = g.st
+	await secs(0.5)
+	# galeria: os 7 heróis nos níveis 1, 5 e 10
+	var cl: = CanvasLayer.new()
+	cl.layer = 100
+	add_child(cl)
+	var gal: = ExpGaleria.new()
+	gal.font = ThemeDB.fallback_font
+	gal.size = get_viewport().get_visible_rect().size
+	cl.add_child(gal)
+	await secs(0.6)
+	await shot("exp_galeria_herois")
+	cl.queue_free()
+	await frames(2)
+	# tela de Heróis de verdade
+	_exp_state(st, "galinha_paladina", 1, 2)
+	for hid: String in EXP_HEROES:
+		if st.mg_hero_lv(EXP_ID, hid) < 1:
+			st.mg_p6(EXP_ID)["heroes"][hid] = {"lv": 5, "cards": 3}
+	ok(g.open_minigame(EXP_ID, true, false, 0, "balcao"), "menu")
+	await frames(3)
+	await press("btn_balcao_herois")
+	for hid: String in EXP_HEROES:
+		ok(shown("hero_card_" + hid), "carta %s" % hid)
+	await secs(0.6)
+	await shot("exp_tela_herois")
+	await press("hero_card_coruja_maga")
+	await press("hero_look_10")
+	await secs(0.5)
+	await shot("exp_coruja_visual10")
+	await press("hero_card_bode_cacador")
+	await secs(0.4)
+	await shot("exp_bode_painel")
+	await press("btn_heroes_back")
+	g.mg_close()
+	await frames(3)
+	# Coruja trancada num save novo mostra o chefe que falta
+	var t2: RefCounted = load("res://scripts/game/state.gd").new()
+	t2.new_game(1000000.0)
+	t2.mg_heroes_refresh(EXP_ID)
+	eq_e2e(t2.mg_hero_lv(EXP_ID, "coruja_maga"), 0, "Coruja começa trancada")
+	eq_e2e(t2.mg_hero_lv(EXP_ID, "galinha_paladina"), 1, "Galinha começa liberada")
+	t2.mg_p6(EXP_ID)["bosses"]["conde"] = 1
+	t2.mg_heroes_refresh(EXP_ID)
+	eq_e2e(t2.mg_hero_lv(EXP_ID, "coruja_maga"), 1, "Coruja abre depois do Conde Corvão")
+
+
+func sc_exp_loja() -> void:
+	var g: = game()
+	var st: RefCounted = g.st
+	await secs(0.5)
+	_exp_state(st, "galinha_paladina", 1, 2)
+	var shop: = await _loja_open(EXP_ID)
+	await press("shop_tab_equip")
+	await secs(0.5)
+	await shot("exp_loja_equip")
+	for it: String in ["arma_espada", "perg_fogo", "masc_vagalume"]:
+		await press("shop_item_" + it)
+		await secs(0.4)
+		await shot("exp_loja_" + it)
+	await _loja_close(EXP_ID, shop)

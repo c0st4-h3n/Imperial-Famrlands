@@ -1,82 +1,232 @@
 extends "res://scripts/minigames/base.gd"
 
-
-
-
-
-
-
-
-
-
-
-
+# ============================================================================
+# EXPEDIÇÃO (Fase 6): masmorra roguelike de bichos.
+# ============================================================================
+# Partida sorteada pela semente (RUN_MODE): masmorra (Brejo, Mina, Torre do
+# Corvo e, no nível 20 do jogador, o Castelo das Nuvens), clima, mapa de 2
+# andares com portas para escolher (luta, elite, evento, tesouro, fogueira),
+# chefe intermediário no fim do 1º andar e chefe final no fim do 2º.
+# O herói (ROSTER, 7 classes) lidera; até 2 bichos da fazenda vão junto.
+# Regras em expedicao_sim.gd, dados em expedicao_dados.gd, desenho em
+# expedicao_arte.gd (cenário, bichos, ícones), expedicao_herois.gd (heróis)
+# e expedicao_loja.gd (equipamentos da loja).
+# ============================================================================
 
 const DADOS = preload("res://scripts/minigames/expedicao_dados.gd")
+const SIM = preload("res://scripts/minigames/expedicao_sim.gd")
 const ART = preload("res://scripts/minigames/expedicao_arte.gd")
+const HEROIS = preload("res://scripts/minigames/expedicao_herois.gd")
+const LOJA = preload("res://scripts/minigames/expedicao_loja.gd")
+const P = preload("res://scripts/minigames/prog.gd")
 
-const INFO: = {"name": "Expedição", "genre": "roguelike de texto", "level": 2, "island": "", 
-	"desc": "Leve até 3 bichos pelo Brejo, pela Mina e pela Torre do Corvo. Uma bênção por andar.", 
-	"cost": {"energia": 1}, "hint": "moedas, ovos, leite, relíquias e, na Toca do Barão, uma Chave de Ponte"}
+const RUN_MODE: = true
 
-const MAX_TEAM: = 3
-const MAX_ROUNDS: = 60
+const INFO: = {"name": "Expedição", "genre": "masmorra roguelike", "level": 2, "island": "",
+	"desc": "Escolha as portas, junte relíquias e derrube os chefes da masmorra. Cada partida é um mapa novo.",
+	"cost": {"energia": 1}, "hint": "moedas, ovos, leite, relíquias e, do Jacaré Barão, uma Chave de Ponte"}
+
+const MAX_COMP: = 2
 const DELAY: = 0.42
-const CHAVE_LEVEL: = 12
-const OIL_PER_FLOOR: = 6
-const DIFF_TIER: = 0.33
-const DIFF_FLOOR: = 0.5
-const PREVIEW_LEVELS: = [1, 4, 6, 14, 15, 26]
 
+# Sem fases: um "mundo" só, para a moldura.
 const WORLDS: = [
-	{"name": "Brejo", "from": 1, "to": 12, "stars_needed": 0, "bg": Color(0.24, 0.42, 0.34), "accent": Color(0.55, 0.85, 0.4)}, 
-	{"name": "Mina", "from": 13, "to": 24, "stars_needed": 18, "bg": Color(0.14, 0.1, 0.08), "accent": Color(1.0, 0.75, 0.25)}, 
-	{"name": "Torre do Corvo", "from": 25, "to": 36, "stars_needed": 42, "bg": Color(0.16, 0.14, 0.26), "accent": Color(0.75, 0.55, 0.98)}, 
+	{"name": "Expedição", "from": 1, "to": 1, "stars_needed": 0, "bg": Color(0.24, 0.42, 0.34), "accent": Color(0.55, 0.85, 0.4)},
 ]
 const SHOP: = [
-	{"id": "cantil", "name": "Cantil de Leite", "kind": "perm", "price": 10, 
-		"desc": "Relíquia: o descanso entre andares cura o dobro."}, 
-	{"id": "lanterna", "name": "Lanterna de Vagalume", "kind": "perm", "price": 8, 
-		"desc": "Relíquia: +60% de óleo nas fases no escuro e +25% de ouro."}, 
-	{"id": "mochila", "name": "Mochila de Explorador", "kind": "mecanica", "price": 15, 
-		"desc": "+1 espaço de relíquia: leve 2 relíquias em cada expedição."}, 
-	{"id": "cinto", "name": "Cinto de Relíquias", "kind": "mecanica", "price": 30, 
-		"desc": "+1 espaço de relíquia (com a Mochila, 3 por expedição)."}, 
-	{"id": "racao", "name": "Ração Reforçada", "kind": "boost", "price": 3, "n": 2, 
-		"desc": "Ligue antes de partir: +25% de vida máxima para a equipe numa expedição."}, 
-	{"id": "dado", "name": "Dado de Osso", "kind": "boost", "price": 2, "n": 2, 
-		"desc": "Sorteia de novo as bênçãos oferecidas num andar."}, 
+	{"id": "cantil", "name": "Cantil de Leite", "kind": "perm", "price": 10,
+		"desc": "Relíquia de partida: fogueira e descanso curam o dobro. Conjunto Leiteria."},
+	{"id": "lanterna", "name": "Lanterna de Vagalume", "kind": "perm", "price": 8,
+		"desc": "Relíquia de partida: +25% de ouro. Conjunto Explorador."},
+	{"id": "mochila", "name": "Mochila de Explorador", "kind": "mecanica", "price": 15,
+		"desc": "+1 espaço de relíquia: comece cada expedição com 2 relíquias."},
+	{"id": "cinto", "name": "Cinto de Relíquias", "kind": "mecanica", "price": 30,
+		"desc": "+1 espaço de relíquia (com a Mochila, 3 por expedição)."},
+	{"id": "racao", "name": "Ração Reforçada", "kind": "boost", "price": 3, "n": 2,
+		"desc": "Ligue antes de partir: +25% de vida máxima para a equipe numa expedição."},
+	{"id": "dado", "name": "Dado de Osso", "kind": "boost", "price": 2, "n": 2,
+		"desc": "Sorteia de novo as bênçãos oferecidas depois de uma luta."},
 ]
 
-static var _levels: Array = []
+# ---------------------------------------------------------------- Fase 6: heróis
+const ROSTER: = [
+	{"id": "galinha_paladina", "name": "Galinha Paladina", "rarity": "comum", "lock": {},
+		"base": {"hp": 72.0, "dano": 7.0, "armor": 0.1, "sorte": 5.0}, "growth": {"hp": 8.0, "dano": 0.9, "armor": 0.01},
+		"powers": {5: {"id": "ovo_bento", "name": "Ovo Bento", "desc": "Toda luta começa com um escudo de 15% da vida dela para a equipe."},
+			10: {"id": "juizo_galinha", "name": "Juízo da Galinha", "desc": "A cada 4 rodadas, luz sagrada acerta todos os bichos."}},
+		"desc": "Tanque com fé: atrai os golpes, se cura toda rodada e bica o bicho mais fraco."},
+	{"id": "vaca_guardia", "name": "Vaca Guardiã", "rarity": "comum", "lock": {"lvl": 2},
+		"base": {"hp": 100.0, "dano": 6.0, "armor": 0.22, "sorte": 3.0}, "growth": {"hp": 11.0, "dano": 0.7, "armor": 0.01},
+		"powers": {5: {"id": "muralha_leite", "name": "Muralha de Leite", "desc": "Enquanto ela está de pé, os outros recebem 20% menos dano."},
+			10: {"id": "mugido_atordoante", "name": "Mugido Atordoante", "desc": "A cada 3 rodadas, um MUUU deixa os bichos tontos."}},
+		"desc": "Muralha de chifres: puxa quase todos os golpes e mal sente."},
+	{"id": "porco_barbaro", "name": "Porco Bárbaro", "rarity": "comum", "lock": {"lvl": 4},
+		"base": {"hp": 80.0, "dano": 10.0, "sorte": 6.0}, "growth": {"hp": 7.0, "dano": 1.1},
+		"powers": {5: {"id": "furia_suina", "name": "Fúria Suína", "desc": "Com menos de metade da vida, cura 25% do dano que causa."},
+			10: {"id": "rodopio_lama", "name": "Rodopio de Lama", "desc": "Cada golpe do machado acerta todos os bichos."}},
+		"desc": "Quanto mais apanha, mais forte bate. O machado pega dois bichos de uma vez."},
+	{"id": "ovelha_curandeira", "name": "Ovelha Curandeira", "rarity": "raro", "lock": {"lvl": 7},
+		"base": {"hp": 70.0, "dano": 6.0, "cura": 11.0, "sorte": 4.0}, "growth": {"hp": 7.0, "dano": 0.6, "cura": 2.0},
+		"powers": {5: {"id": "la_revigorante", "name": "Lã Revigorante", "desc": "Uma vez por luta, levanta quem caiu com 40% da vida."},
+			10: {"id": "nuvem_la", "name": "Nuvem de Lã", "desc": "A cura respinga em todos e o que sobra vira escudo."}},
+		"desc": "Cura o mais machucado toda rodada e bate fraquinho com o cajado."},
+	{"id": "raposa_ladina", "name": "Raposa Ladina", "rarity": "raro", "lock": {"pimenta": 2},
+		"base": {"hp": 58.0, "dano": 9.0, "sorte": 18.0, "dodge": 0.15}, "growth": {"hp": 5.5, "dano": 1.1, "sorte": 1.0, "dodge": 0.01},
+		"powers": {5: {"id": "bolso_fundo", "name": "Bolso Fundo", "desc": "+60% de ouro dos bichos e ninguém rouba as relíquias."},
+			10: {"id": "golpe_sombras", "name": "Golpe nas Sombras", "desc": "Some com os bichos que ficam com menos de 25% da vida."}},
+		"desc": "Desvia, acerta crítico na 1ª rodada, bate duas vezes e caça o ladrão primeiro."},
+	{"id": "coruja_maga", "name": "Coruja Maga", "rarity": "epico", "lock": {"boss": "conde"},
+		"base": {"hp": 52.0, "dano": 8.0, "sorte": 5.0}, "growth": {"hp": 5.0, "dano": 1.0},
+		"powers": {5: {"id": "bola_fogo", "name": "Bola de Fogo", "desc": "A cada 3 rodadas, dano dobrado no bicho mais forte."},
+			10: {"id": "tempo_parado", "name": "Tempo Parado", "desc": "Na 1ª rodada de cada luta, os bichos não se mexem."}},
+		"desc": "Magia em todos os bichos de uma vez, sem errar e furando armadura. Pouca vida."},
+	{"id": "bode_cacador", "name": "Bode Caçador", "rarity": "epico", "lock": {"col": 12},
+		"base": {"hp": 66.0, "dano": 9.0, "sorte": 10.0}, "growth": {"hp": 6.5, "dano": 1.15, "sorte": 0.5},
+		"powers": {5: {"id": "armadilha_bode", "name": "Armadilha", "desc": "Toda luta começa com uma armadilha: -25% da vida do alvo (chefe -10%)."},
+			10: {"id": "chuva_flechas", "name": "Chuva de Flechas", "desc": "A cada 2 rodadas, flechas em todos os bichos."}},
+		"desc": "Mira o bicho certo (bomba, ladrão, curandeira, invocador) e bate +50% em elites e chefes."},
+]
+
+# ---------------------------------------------------------------- Fase 6: equipamentos
+# Armas (uma por classe, rendem muito mais no dono), pergaminhos e mascotes.
+const GEAR: = [
+	{"id": "arma_espada", "name": "Espada de Pena", "rarity": "comum", "slot": "arma", "lock": {}, "max_level": 5,
+		"prices": [5, 10, 18, 30, 45],
+		"effects": ["+10% dano, Fé +1%", "+16% dano, Fé +2%", "+22% dano, Fé +3%", "+30% dano, Fé +4%", "+40% dano, Fé +5%"],
+		"desc": "Arma da Galinha Paladina: mais dano e mais cura da Fé. Em outro herói: só +4% a +13% de dano."},
+	{"id": "arma_sino", "name": "Sino de Guerra", "rarity": "comum", "slot": "arma", "lock": {"lvl": 2}, "max_level": 5,
+		"prices": [5, 10, 18, 30, 45],
+		"effects": ["+10% dano, +3% couro", "+16% dano, +6% couro", "+22% dano, +9% couro", "+30% dano, +12% couro", "+40% dano, +15% couro"],
+		"desc": "Arma da Vaca Guardiã: um sino que bate e protege. Em outro herói: só um pouco de dano."},
+	{"id": "arma_machado", "name": "Machado de Sabugo", "rarity": "comum", "slot": "arma", "lock": {"lvl": 4}, "max_level": 5,
+		"prices": [5, 10, 18, 30, 45],
+		"effects": ["+10% dano, +8% no 2º bicho", "+16% dano, +16% no 2º bicho", "+22% dano, +24% no 2º bicho", "+30% dano, +32% no 2º bicho", "+40% dano, +40% no 2º bicho"],
+		"desc": "Arma do Porco Bárbaro: o golpe que pega o segundo bicho fica mais forte."},
+	{"id": "arma_cajado", "name": "Cajado de Lã", "rarity": "raro", "slot": "arma", "lock": {"lvl": 7}, "max_level": 5,
+		"prices": [6, 12, 20, 32, 48],
+		"effects": ["+10% dano, curas +12%", "+16% dano, curas +24%", "+22% dano, curas +36%", "+30% dano, curas +48%", "+40% dano, curas +60%"],
+		"desc": "Arma da Ovelha Curandeira: um novelo mágico que cura muito mais."},
+	{"id": "arma_adaga", "name": "Adaga de Espinho", "rarity": "raro", "slot": "arma", "lock": {"pimenta": 2}, "max_level": 5,
+		"prices": [6, 12, 20, 32, 48],
+		"effects": ["+10% dano, +4% crítico", "+16% dano, +8% crítico", "+22% dano, +12% crítico", "+30% dano, +16% crítico", "+40% dano, +20% crítico"],
+		"desc": "Arma da Raposa Ladina: espinho de roseira afiadíssimo."},
+	{"id": "arma_varinha", "name": "Varinha de Pena", "rarity": "epico", "slot": "arma", "lock": {"boss": "conde"}, "max_level": 5,
+		"prices": [8, 15, 24, 38, 55],
+		"effects": ["+10% dano, área +8%", "+16% dano, área +16%", "+22% dano, área +24%", "+30% dano, área +32%", "+40% dano, área +40%"],
+		"desc": "Arma da Coruja Maga: a pena que solta faíscas em todos os bichos."},
+	{"id": "arma_arco", "name": "Arco de Galho", "rarity": "epico", "slot": "arma", "lock": {"col": 12}, "max_level": 5,
+		"prices": [8, 15, 24, 38, 55],
+		"effects": ["+10% dano, +10% em elites", "+16% dano, +20% em elites", "+22% dano, +30% em elites", "+30% dano, +40% em elites", "+40% dano, +50% em elites"],
+		"desc": "Arma do Bode Caçador: flechas de galho que acham o ponto fraco."},
+	{"id": "perg_fogo", "name": "Pergaminho de Fogo", "rarity": "comum", "slot": "pergaminho", "lock": {"lvl": 3}, "max_level": 5,
+		"prices": [6, 12, 20, 32, 48],
+		"effects": ["Queima 8% dos bichos", "Queima 11%", "Queima 14%", "Queima 18%", "Queima 22%"],
+		"desc": "Um feitiço que estoura no começo de cada luta, em todos os bichos."},
+	{"id": "perg_cura", "name": "Pergaminho de Cura", "rarity": "raro", "slot": "pergaminho", "lock": {"lvl": 5}, "max_level": 5,
+		"prices": [8, 15, 24, 38, 55],
+		"effects": ["Cura 25% (1x por luta)", "Cura 30%", "Cura 35%", "Cura 42%", "Cura 50%"],
+		"desc": "Lê sozinho quando alguém está quase caindo."},
+	{"id": "perg_escudo", "name": "Pergaminho de Escudo", "rarity": "raro", "slot": "pergaminho", "lock": {"lvl": 9}, "max_level": 5,
+		"prices": [8, 15, 24, 38, 55],
+		"effects": ["Escudo de 10", "Escudo de 15", "Escudo de 20", "Escudo de 27", "Escudo de 35"],
+		"desc": "Uma bolha de sabão encantada protege a equipe."},
+	{"id": "masc_pintinho", "name": "Pintinho Ajudante", "rarity": "comum", "slot": "mascote", "lock": {}, "max_level": 5,
+		"prices": [6, 12, 20, 32, 48],
+		"effects": ["Bica 3 por rodada", "Bica 5", "Bica 7", "Bica 10", "Bica 13 (cresce)"],
+		"desc": "Mascote: corre pela sala bicando o que vê pela frente."},
+	{"id": "masc_cachorro", "name": "Cão Farejador", "rarity": "raro", "slot": "mascote", "lock": {"lvl": 11}, "max_level": 5,
+		"prices": [10, 18, 30, 45, 65],
+		"effects": ["+10% ouro, 6% relíquia", "+17% ouro, 10% relíquia", "+25% ouro, 14% relíquia", "+32% ouro, 19% relíquia", "+40% ouro, 25% relíquia"],
+		"desc": "Mascote: fareja ouro e relíquias escondidas nas salas de luta."},
+	{"id": "masc_vagalume", "name": "Vagalume Médico", "rarity": "epico", "slot": "mascote", "lock": {"boss": "rei"}, "max_level": 5,
+		"prices": [10, 18, 30, 45, 65],
+		"effects": ["Cura 2 + 3% por rodada", "Cura 3 + 3%", "Cura 4 + 3%", "Cura 5 + 3%", "Cura 7 + 3%"],
+		"desc": "Mascote: uma luzinha que cura quem mais precisa."},
+]
+const BOSS_NAMES: = {"rei": "Rei Lodão", "jacare": "Jacaré Barão", "golem": "Golem de Carvão", "britadeira": "Toupeira Britadeira",
+	"gargula": "Gárgula Fofoqueira", "conde": "Conde Corvão", "rainha_aranha": "Rainha Aranha", "dragao_lama": "Dragão de Lama",
+	"lich_corvo": "Lich Corvo"}
+
+const ENEMY_COLOR: = {"lodo": Color(0.48, 0.62, 0.2), "corvo": Color(0.2, 0.2, 0.3), "lagarta": Color(0.55, 0.8, 0.3),
+	"sapo_boi": Color(0.35, 0.6, 0.3), "morcego": Color(0.4, 0.3, 0.45), "rato_mina": Color(0.6, 0.55, 0.5),
+	"cristal": Color(0.45, 0.8, 0.95), "aranha": Color(0.3, 0.25, 0.3), "fantasma": Color(0.92, 0.92, 0.98),
+	"armadura": Color(0.62, 0.66, 0.74), "livro": Color(0.6, 0.25, 0.2), "cogumelo": Color(0.85, 0.25, 0.25),
+	"abelha": Color(1.0, 0.8, 0.2), "tatu_bomba": Color(0.65, 0.55, 0.45), "gamba": Color(0.25, 0.22, 0.28),
+	"tartaruga": Color(0.4, 0.62, 0.35), "vespa": Color(0.95, 0.65, 0.1), "pavao": Color(0.2, 0.5, 0.75),
+	"cabra": Color(0.85, 0.82, 0.75), "nuvem": Color(0.75, 0.78, 0.88), "lesma": Color(0.75, 0.6, 0.85),
+	"rei": Color(0.55, 0.35, 0.62), "jacare": Color(0.3, 0.6, 0.3), "golem": Color(0.25, 0.22, 0.22),
+	"britadeira": Color(0.55, 0.42, 0.35), "gargula": Color(0.5, 0.52, 0.55), "conde": Color(0.7, 0.1, 0.15),
+	"rainha_aranha": Color(0.45, 0.15, 0.45), "dragao_lama": Color(0.5, 0.36, 0.22), "lich_corvo": Color(0.35, 0.8, 0.7)}
 
 
 static func levels() -> Array:
-	if _levels.is_empty():
-		_levels = DADOS.build_levels()
-	return _levels
+	return [{"name": "Expedição"}]
 
 
-var phase: = "team"
-var lv: = {}
-var run: = {}
+static func missions() -> Array:
+	return [
+		{"id": "exp_inimigos", "text": "Derrote 25 bichos", "stat": "inimigos", "goal": 25, "reward": 4},
+		{"id": "exp_reliquias", "text": "Ache 4 relíquias", "stat": "reliquias", "goal": 4, "reward": 4},
+		{"id": "exp_chefes", "text": "Derrube 2 chefes", "stat": "chefes", "goal": 2, "reward": 5},
+		{"id": "exp_vencer", "text": "Vença 1 expedição", "stat": "vitorias", "goal": 1, "reward": 4},
+		{"id": "exp_bombas", "text": "Derrube 2 Tatus-Bomba antes do BUM", "stat": "bombas", "goal": 2, "reward": 4},
+		{"id": "exp_salas", "text": "Passe por 20 salas", "stat": "salas", "goal": 20, "reward": 3},
+		{"id": "exp_jogar", "text": "Jogue 3 expedições", "stat": "partidas", "goal": 3, "reward": 3},
+	]
+
+
+static func collection() -> Array:
+	var out: = []
+	for id: String in DADOS.RELIC_ORDER:
+		var r: Dictionary = DADOS.RELICS[id]
+		out.append({"id": "reliquia_" + id, "name": String(r["name"]), "color": r["color"], "rare": "rara", "shape": "reliquia"})
+	for k: String in DADOS.ENEMY_ORDER:
+		out.append({"id": "bicho_" + k, "name": String(DADOS.ENEMIES[k]["name"]), "color": ENEMY_COLOR.get(k, Color(0.6, 0.5, 0.5)),
+			"rare": "comum", "shape": "bicho"})
+	for k: String in DADOS.BOSS_ORDER:
+		out.append({"id": "chefe_" + k, "name": String(DADOS.ENEMIES[k]["name"]), "color": ENEMY_COLOR.get(k, Color(0.6, 0.5, 0.5)),
+			"rare": "chefe", "shape": "bicho"})
+	return out
+
+
+static func draw_hero(ci: CanvasItem, hero_id: String, level: int, rect: Rect2, t: float) -> void:
+	HEROIS.draw(ci, hero_id, level, rect, t)
+
+
+static func draw_shop_item(ci: CanvasItem, item_id: String, rect: Rect2, t: float) -> bool:
+	return LOJA.draw(ci, item_id, rect, t)
+
+
+static func hero_def(hid: String) -> Dictionary:
+	for h: Dictionary in ROSTER:
+		if String(h["id"]) == hid:
+			return h
+	return ROSTER[0]
+
+
+# ================================================================ estado da tela
+
+var phase: = "prep"
+var rn: = {}
+var prev: = {}
+var hero: = {}
 var cands: Array = []
 var picked: Array = []
-var relic_on: Array = []
-var curse_on: Array = []
-var racao_on: = false
 var owned: Array = []
+var relic_on: Array = []
 var slots: = 1
+var racao_on: = false
 var team: Array = []
-var enemy: = {}
 var queue: Array = []
 var logs: Array = []
 var offers: Array = []
+var relic_offers: Array = []
+var pending_bless: Array = []
 var ev_kind: = ""
 var ev_opts: Array = []
-var picks_left: = 0
-var rerolled: = false
+var room: = {}
 var hover: = -1
+var rerolled: = false
 var step_t: = 0.0
 var phase_t: = 0.0
 var speed: = 1.0
@@ -85,17 +235,15 @@ var auto_t: = 0.0
 var t: = 0.0
 var hint_txt: = ""
 var end_info: = {}
-var new_relic: = ""
+var start_relics: Array = []
 
 var d_hp: Array = []
 var d_max: Array = []
-var d_ehp: = 0
-var d_shield: = 0
-var d_oil: = -1
+var d_f: = {}
+var d_sh: = 0
 var d_gold: = 0
-var d_cleared: = 0
-var fx_lunge: = PackedFloat32Array([0, 0, 0, 0, 0, 0])
-var fx_hit: = PackedFloat32Array([0, 0, 0, 0, 0, 0])
+var fx_lunge: = PackedFloat32Array([0, 0, 0, 0, 0, 0, 0, 0])
+var fx_hit: = PackedFloat32Array([0, 0, 0, 0, 0, 0, 0, 0])
 var floaters: Array = []
 var canvas: Control
 var bg_layer: Control
@@ -113,496 +261,56 @@ var sb_log: StyleBoxFlat
 var sb_shadow: StyleBoxFlat
 var sb_chip: StyleBoxFlat
 var sb_chip_on: StyleBoxFlat
-var sb_curse_on: StyleBoxFlat
 
 const INK: = Color(0.2, 0.1, 0.07)
 
 
-
-
-static func role_of(kind: String) -> String:
-	if DADOS.ROLE_OF.has(kind):
-		return DADOS.ROLE_OF[kind]
-	var lk: Dictionary = D.ANIMALS[kind].get("look", {}) if D.ANIMALS.has(kind) else {}
-	var body_t: = String(lk.get("body", ""))
-	var fat: = float(lk.get("fat", 0.25))
-	if body_t in ["ave", "mole"]:
-		return "cura"
-	if body_t == "aquatico" or (body_t == "quadrupede" and fat >= 0.33):
-		return "tanque"
-	return "dano"
-
-
-static func unit_for(kind: String, lvl: int, name: String) -> Dictionary:
-	var role: = role_of(kind)
-	var s: Array = DADOS.STATS.get(kind, DADOS.ROLE_STATS[role])
-	var hp: = int(round(s[0] * (1.0 + 0.4 * (lvl - 1))))
-	var col: = Color(0.8, 0.68, 0.5)
-	if kind == "galinha" or kind == "vaca":
-		col = Color(1.0, 0.97, 0.9) if kind == "galinha" else Color(0.98, 0.97, 0.95)
-	elif D.ANIMALS.has(kind) and D.ANIMALS[kind].has("look"):
-		col = D.ANIMALS[kind]["look"].get("color", col)
-	return {"name": name, "kind": kind, "role": role, "lvl": lvl, "hp": hp, "max": hp, 
-		"atk": int(round(s[1] * (1.0 + 0.3 * (lvl - 1)))), "spd": int(s[2]), "color": col}
-
-
-
-static func emperor_hen() -> Dictionary:
-	var u: = unit_for("galinha", 1, "Galinha do Imperador")
-	u["hp"] = 30;u["max"] = 30;u["atk"] = 5;u["spd"] = 5
-	u["color"] = Color(1.0, 0.86, 0.45)
-	return u
-
-
-
-static func make_cart(tier: int) -> Dictionary:
-	var hp: = 50 + tier * 9
-	return {"name": "Carroça", "kind": "carroca", "role": "carroca", "lvl": 1, "hp": hp, "max": hp, "atk": 0, "spd": 0, 
-		"color": Color(0.72, 0.48, 0.25)}
-
-
-
-static func candidates(animals: Array, items: Dictionary) -> Array:
-	var out: = []
-	var count: = {}
-	for a: Dictionary in animals:
-		var kind: String = a["kind"]
-		var home: int = int(a["home"])
-		var lvl: = 1
-		if items.has(home):
-			lvl = int(items[home].get("level", 1))
-		count[kind] = count.get(kind, 0) + 1
-		var nm: String = D.ANIMALS[kind]["name"] if D.ANIMALS.has(kind) else kind.capitalize()
-		if count[kind] > 1:
-			nm += " %d" % count[kind]
-		var u: = unit_for(kind, lvl, nm)
-		u["aid"] = int(a["id"])
-		out.append(u)
-	out.sort_custom( func(x: Dictionary, y: Dictionary) -> bool: return power(x) > power(y))
-	return out
-
-
-static func power(u: Dictionary) -> float:
-	return u["max"] * 0.5 + u["atk"] * 4.0 + u["spd"]
-
-
-
-static func make_team(chosen: Array) -> Array:
-	var out: = []
-	for u: Dictionary in chosen.slice(0, MAX_TEAM):
-		out.append(u.duplicate())
-	if out.is_empty():
-		out.append(emperor_hen())
-	return out
-
-
-
-static func auto_team(cs: Array) -> Array:
-	var out: = []
-	if cs.is_empty():
-		return out
-	out.append(0)
-	for want: String in ["tanque", "cura", "dano"]:
-		if out.size() >= MAX_TEAM:
-			break
-		var has: = false
-		for i: int in out:
-			if cs[i]["role"] == want:
-				has = true
-		if has:
-			continue
-		for i in cs.size():
-			if not i in out and cs[i]["role"] == want:
-				out.append(i)
-				break
-	for i in cs.size():
-		if out.size() >= MAX_TEAM:
-			break
-		if not i in out:
-			out.append(i)
-	return out
-
-
-static func base_mods() -> Dictionary:
-	return {"dmg": 1.0, "atk": 0, "shield": 0, "extra": 0.0, "taken": 1.0, "crit": 0.05, "regen": 0, 
-		"steal": 0.0, "stun": 0.0, "thorns": 0.0, "revive": 0, "heal": 1.0, "rest": 0.1, "offers": 3, 
-		"e_atk": 1.0, "e_hp": 1.0, "oil": -1, "gold": 1.0, "falls": 0}
-
-
-
-
-static func diff_of(tier: int, i: int) -> float:
-	var k: = tier - 1
-	return 1.0 + mini(k, 24) * DIFF_TIER + maxi(0, k - 24) * DIFF_TIER * 0.6 + i * DIFF_FLOOR
-
-
-static func make_enemy(kind: String, x: float, elite: = false, e_hp: = 1.0, e_atk: = 1.0) -> Dictionary:
-	var e: Dictionary = DADOS.ENEMIES[kind]
-	var hp: = int(round((10 + x * 7 + x * x * 2.0) * float(e["hp"]) * (1.45 if elite else 1.0) * e_hp))
-	var atk: = int(round((2 + x * 1.9 + x * x * 0.04) * float(e["atk"]) * (1.15 if elite else 1.0) * e_atk))
-	var nm: String = e["name"]
-	if elite:
-		nm = "Grande " + nm
-	return {"kind": kind, "name": nm, "hp": hp, "max": hp, "atk": maxi(1, atk), "boss": bool(e.get("boss", false)), 
-		"elite": elite, "trait": String(e.get("trait", "")), "rage": false}
-
-
-
-static func enemy_at(l: Dictionary, i: int, m: Dictionary) -> Dictionary:
-	var dg: Dictionary = DADOS.DUNGEONS[int(l["world"])]
-	var x: = diff_of(int(l["tier"]), i)
-	var ft: String = l["plan"][i]
-	if ft == "chefe":
-		return make_enemy(l["boss"], x, false, m["e_hp"], m["e_atk"])
-	var ens: Array = dg["enemies"]
-	return make_enemy(ens[(int(l["tier"]) + i) % ens.size()], x, ft == "elite", m["e_hp"], m["e_atk"])
-
-
-static func apply_blessing(id: String, tm: Array, m: Dictionary) -> void :
-	match id:
-		"ovo": m["dmg"] += 0.3
-		"leite":
-			for u: Dictionary in tm:
-				if u["hp"] > 0:
-					u["hp"] = mini(u["max"], u["hp"] + maxi(1, roundi(u["max"] * 0.35)))
-		"lama": m["shield"] += 20
-		"suina": m["atk"] += 3
-		"pena": m["extra"] += 0.2
-		"casca": m["taken"] *= 0.8
-		"milho": m["crit"] += 0.15
-		"alface": m["regen"] += 3
-		"trufa": m["steal"] += 0.2
-		"la":
-			for u: Dictionary in tm:
-				u["max"] += 20
-				if u["hp"] > 0:
-					u["hp"] += 20
-		"sino": m["stun"] += 0.12
-		"pimenta": m["thorns"] += 0.3
-		"abobora": m["revive"] += 1
-		"chifre":
-			for u: Dictionary in tm:
-				if u["role"] == "tanque":
-					var add: = roundi(u["max"] * 0.4)
-					u["max"] += add
-					if u["hp"] > 0:
-						u["hp"] += add
-			m["chifre"] = int(m.get("chifre", 0)) + 1
-		"ninho": m["heal"] *= 2.0
-
-
-static func apply_relic(id: String, tm: Array, m: Dictionary) -> void :
-	match id:
-		"cantil": m["rest"] = 0.2
-		"lanterna": m["gold"] *= 1.25
-		"gosma": m["regen"] += 2
-		"monoculo": m["dmg"] += 0.15
-		"picareta": m["atk"] += 2
-		"capacete": m["shield"] += 15
-		"asa": m["extra"] += 0.12
-		"pena_conde": m["revive"] += 1
-
-
-static func apply_curse(id: String, m: Dictionary) -> void :
-	match id:
-		"furia": m["e_atk"] *= 1.25
-		"couro": m["e_hp"] *= 1.3
-		"fome": m["rest"] = 0.0
-		"pobreza": m["offers"] = 2
-
-
-static func curse_bonus(curses: Array) -> float:
-	var b: = 0.0
-	for c: String in curses:
-		b += float(DADOS.CURSES[c]["bonus"])
-	return b
-
-
-
-static func offer(r: RandomNumberGenerator, n: = 3) -> Array:
-	var pool: Array = DADOS.BLESS_ORDER.duplicate()
-	var out: = []
-	for i in n:
-		out.append(pool.pop_at(r.randi() % pool.size()))
-	return out
-
-
-static func team_frac(tm: Array) -> float:
-	var hp: = 0
-	var mx: = 0
-	for u: Dictionary in tm:
-		hp += u["hp"]
-		mx += u["max"]
-	return hp / float(maxi(1, mx))
-
-
-static func has_role(tm: Array, role: String) -> bool:
-	for u: Dictionary in tm:
-		if u["role"] == role and u["hp"] > 0:
-			return true
-	return false
-
-
-
-static func auto_choice(choices: Array, tm: Array, m: Dictionary) -> int:
-	const PRIO: = {"ovo": 40, "suina": 36, "casca": 33, "trufa": 30, "lama": 28, "pena": 27, "milho": 25, 
-		"la": 24, "alface": 22, "pimenta": 20, "sino": 18, "leite": 10, "abobora": 26, "chifre": 12, "ninho": 12}
-	var low: = team_frac(tm) < 0.55
-	var best: = 0
-	var best_v: = -1.0
-	for i in choices.size():
-		var id: String = choices[i]
-		var v: float = PRIO.get(id, 0)
-		if low and id == "leite":
-			v = 100.0
-		if low and id == "la":
-			v += 20.0
-		if id == "abobora" and m["revive"] > 0:
-			v = 5.0
-		if id == "chifre" and has_role(tm, "tanque"):
-			v = 31.0
-		if id == "ninho" and has_role(tm, "cura"):
-			v = 29.0
-		if v > best_v:
-			best_v = v
-			best = i
-	return best
-
-
-static func _line(lines: Dictionary, kind: String, r: RandomNumberGenerator, a: String, b: String, d: int) -> String:
-	var opts: Array = lines.get(kind, lines.get("", ["{a} bate em {b}: -{d}"]))
-	var s: String = opts[r.randi() % opts.size()]
-	return s.format({"a": a, "b": b, "d": d})
-
-
-static func _ev(type: String, text: String, src: int, dst: int, dmg: int, crit: bool, tm: Array, en: Dictionary, shield: int, m: Dictionary) -> Dictionary:
-	var hp: = []
-	var mx: = []
-	for u: Dictionary in tm:
-		hp.append(u["hp"])
-		mx.append(u["max"])
-	return {"type": type, "text": text, "src": src, "dst": dst, "dmg": dmg, "crit": crit, "hp": hp, "max": mx, 
-		"ehp": en["hp"], "shield": shield, "oil": m["oil"]}
-
-
-static func alive(tm: Array) -> Array:
-	var out: = []
-	for i in tm.size():
-		if tm[i]["hp"] > 0:
-			out.append(i)
-	return out
-
-
-
-static func lost(tm: Array) -> bool:
-	var fighters: = false
-	for u: Dictionary in tm:
-		if u["role"] == "carroca":
-			if u["hp"] <= 0:
-				return true
-		elif u["hp"] > 0:
-			fighters = true
-	return not fighters
-
-
-
-static func pick_target(tm: Array, r: RandomNumberGenerator) -> int:
-	var total: = 0.0
-	var al: = alive(tm)
-	for i: int in al:
-		total += _weight(tm[i])
-	var x: = r.randf() * total
-	for i: int in al:
-		x -= _weight(tm[i])
-		if x <= 0.0:
-			return i
-	return al[al.size() - 1]
-
-
-static func _weight(u: Dictionary) -> float:
-	match String(u["role"]):
-		"tanque": return 3.0
-		"carroca": return 1.5
-	return 1.0
-
-
-static func _most_hurt(tm: Array) -> int:
-	var best: = -1
-	var best_f: = 0.999
-	for i in tm.size():
-		var u: Dictionary = tm[i]
-		if u["hp"] <= 0:
-			continue
-		var f: float = u["hp"] / float(maxi(1, u["max"]))
-		if f < best_f:
-			best_f = f
-			best = i
-	return best
-
-
-
-static func _down(tm: Array, i: int, m: Dictionary, out: Array, en: Dictionary, shield: int) -> void :
-	var u: Dictionary = tm[i]
-	if u["hp"] > 0:
-		return
-	if m["revive"] > 0 and u["role"] != "carroca":
-		m["revive"] -= 1
-		u["hp"] = maxi(1, u["max"] / 2)
-		out.append(_ev("heal", "%s levantou com a Abóbora Reserva!" % u["name"], -9, i, 0, false, tm, en, shield, m))
+# ================================================================ montagem
+
+func _hero_info() -> Dictionary:
+	var rh: = run_hero()
+	var hid: = String(rh.get("id", ""))
+	var def: = hero_def(hid)
+	hid = String(def["id"])
+	var lv: = clampi(int(rh.get("level", 1)), 1, 10)
+	var stats: Variant = rh.get("stats", {})
+	if not stats is Dictionary or (stats as Dictionary).is_empty() or String(rh.get("id", "")) != hid:
+		stats = P.hero_stats(def, lv)
+	var pw: Array = []
+	var rp: Variant = rh.get("powers", null)
+	if rp is Array and String(rh.get("id", "")) == hid:
+		pw = (rp as Array).duplicate()
 	else:
-		m["falls"] += 1
-		var txt: = "A Carroça do Tesouro quebrou!" if u["role"] == "carroca" else "%s desmaiou de forma dramática." % u["name"]
-		out.append(_ev("fall", txt, -9, i, 0, false, tm, en, shield, m))
+		for p: Dictionary in P.hero_powers(def, lv):
+			if p["on"]:
+				pw.append(String(p["id"]))
+	return {"id": hid, "name": String(def["name"]), "level": lv, "stats": stats, "powers": pw}
 
 
-
-
-static func fight(tm: Array, en: Dictionary, m: Dictionary, r: RandomNumberGenerator) -> Array:
-	var out: = []
-	var shield: int = m["shield"]
-	if shield > 0:
-		out.append(_ev("info", "A lama vira escudo: %d" % shield, -9, -2, 0, false, tm, en, shield, m))
-	if en["trait"] != "":
-		out.append(_ev("info", "%s: %s." % [en["name"], DADOS.TRAIT_NAME[en["trait"]]], -9, -1, 0, false, tm, en, shield, m))
-	var rnd: = 0
-	while true:
-		rnd += 1
-
-		if int(m["oil"]) > 0:
-			m["oil"] -= 1
-			if m["oil"] == 0:
-				out.append(_ev("dark", "O óleo do lampião acabou! Tudo escuro.", -9, -2, 0, false, tm, en, shield, m))
-		elif int(m["oil"]) == 0:
-			for i in tm.size():
-				var u0: Dictionary = tm[i]
-				if u0["hp"] > 0:
-					u0["hp"] = maxi(0, u0["hp"] - maxi(1, roundi(u0["max"] * 0.06)))
-			out.append(_ev("dark", "No escuro, todo mundo tropeça e se machuca.", -9, -2, 0, false, tm, en, shield, m))
-			for i in tm.size():
-				_down(tm, i, m, out, en, shield)
-			if lost(tm):
-				out.append(_ev("lose", "A equipe se perdeu no escuro.", -9, -2, 0, false, tm, en, shield, m))
-				return out
-
-		for i in tm.size():
-			var u: Dictionary = tm[i]
-			if u["hp"] <= 0 or u["role"] == "carroca":
-				continue
-			var role: String = u["role"]
-			var hits_n: = 2 if r.randf() < u["spd"] * 0.03 + m["extra"] else 1
-			for h in hits_n:
-				if en["hp"] <= 0:
-					break
-				if en["trait"] == "dodge" and r.randf() < 0.18:
-					out.append(_ev("miss", "%s erra: %s desviou!" % [u["name"], en["name"]], i, -1, 0, false, tm, en, shield, m))
-					continue
-				var crit: bool = r.randf() < m["crit"] + (0.08 if role == "dano" else 0.0)
-				var mul: float = m["dmg"] * (1.2 if role == "dano" else (0.8 if role == "cura" else 1.0))
-				var dmg: = maxi(1, roundi((u["atk"] + m["atk"]) * mul * r.randf_range(0.85, 1.15) * (2.0 if crit else 1.0) * (0.7 if en["trait"] == "armor" else 1.0)))
-				en["hp"] = maxi(0, en["hp"] - dmg)
-				var txt: = _line(DADOS.TEAM_LINES, u["kind"], r, u["name"], en["name"], dmg)
-				if crit:
-					txt = "CRÍTICO! " + txt
-				elif h == 1:
-					txt = "De novo! " + txt
-				if m["steal"] > 0.0 and u["hp"] < u["max"]:
-					u["hp"] = mini(u["max"], u["hp"] + maxi(1, roundi(dmg * m["steal"])))
-				if en["trait"] == "thorns":
-					var back: = maxi(1, roundi(dmg * 0.15))
-					u["hp"] = maxi(1, u["hp"] - back)
-					txt += " (espinho: -%d)" % back
-				out.append(_ev("hit", txt, i, -1, dmg, crit, tm, en, shield, m))
-		if en["hp"] <= 0:
-			out.append(_ev("win", "%s foi derrotado! Andar limpo." % en["name"], -9, -1, 0, false, tm, en, shield, m))
-			return out
-
-		for i in tm.size():
-			var u2: Dictionary = tm[i]
-			if u2["hp"] <= 0 or u2["role"] != "cura":
-				continue
-			var tg: = _most_hurt(tm)
-			if tg < 0:
-				break
-			var v: Dictionary = tm[tg]
-			var amt: = mini(maxi(2, roundi((u2["atk"] * 0.7 + 2) * m["heal"])), v["max"] - v["hp"])
-			v["hp"] += amt
-			var who: String = "a Carroça" if v["role"] == "carroca" else String(v["name"])
-			out.append(_ev("heal", _line({"": DADOS.HEAL_LINES}, "", r, u2["name"], who, amt), i, tg, amt, false, tm, en, shield, m))
-
-		if m["regen"] > 0:
-			var healed: = 0
-			for u3: Dictionary in tm:
-				if u3["hp"] > 0 and u3["hp"] < u3["max"]:
-					u3["hp"] = mini(u3["max"], u3["hp"] + m["regen"])
-					healed += 1
-			if healed > 0:
-				out.append(_ev("heal", "Todo mundo se cura +%d" % m["regen"], -9, -2, m["regen"], false, tm, en, shield, m))
-
-		if r.randf() < m["stun"]:
-			out.append(_ev("info", "%s ouviu o sino, ficou tonto e perdeu a vez." % en["name"], -9, -1, 0, false, tm, en, shield, m))
-			continue
-		if en["boss"] and not en["rage"] and en["hp"] * 2 < en["max"]:
-			en["rage"] = true
-			en["atk"] = roundi(en["atk"] * 1.3)
-			out.append(_ev("info", "%s ficou FURIOSO! Bate mais forte agora." % en["name"], -1, -2, 0, false, tm, en, shield, m))
-		var mul2: = 1.0 + maxf(0.0, rnd - (12 if en["boss"] else 8)) * 0.25
-		var n_atk: = 2 if en["trait"] == "double" else 1
-		for a in n_atk:
-			if lost(tm):
-				break
-			var area: bool = en["boss"] and rnd % 3 == 0 and a == 0
-			var targets: Array = alive(tm) if area else [pick_target(tm, r)]
-			if area:
-				out.append(_ev("info", "%s se enfurece e ataca todo mundo!" % en["name"], -1, -2, 0, false, tm, en, shield, m))
-			for ti: int in targets:
-				var u4: Dictionary = tm[ti]
-				if u4["hp"] <= 0:
-					continue
-				var dmg2: = maxi(1, roundi(en["atk"] * mul2 * r.randf_range(0.85, 1.15) * m["taken"] * (0.7 if area else 1.0)
-					* (0.6 if n_atk == 2 else 1.0) * (0.85 if u4["role"] == "tanque" else 1.0)))
-				var absorbed: = mini(shield, dmg2)
-				shield -= absorbed
-				var real: = dmg2 - absorbed
-				u4["hp"] = maxi(0, u4["hp"] - real)
-				var who2: String = "a Carroça" if u4["role"] == "carroca" else String(u4["name"])
-				var txt2: = _line(DADOS.ENEMY_LINES, en["kind"], r, en["name"], who2, real)
-				if absorbed > 0:
-					txt2 += " (o escudo segurou %d)" % absorbed
-				if en["trait"] == "vamp" and real > 0:
-					en["hp"] = mini(en["max"], en["hp"] + maxi(1, roundi(real * 0.3)))
-				if m["thorns"] > 0.0:
-					en["hp"] = maxi(0, en["hp"] - maxi(1, roundi(dmg2 * m["thorns"])))
-				out.append(_ev("ehit", txt2, -1, ti, real, false, tm, en, shield, m))
-				_down(tm, ti, m, out, en, shield)
-		if en["hp"] <= 0:
-			out.append(_ev("win", "A pimenta ardeu: %s foi derrotado!" % en["name"], -9, -1, 0, false, tm, en, shield, m))
-			return out
-		if lost(tm):
-			var why: = "A carroça quebrou. Sem tesouro, sem expedição." if not alive(tm).is_empty() else "A equipe caiu no andar. Que vexame heroico."
-			out.append(_ev("lose", why, -9, -2, 0, false, tm, en, shield, m))
-			return out
-		if rnd >= MAX_ROUNDS:
-			for u5: Dictionary in tm:
-				u5["hp"] = 0
-			out.append(_ev("lose", "Todo mundo dormiu de cansaço. Fim da expedição.", -9, -2, 0, false, tm, en, shield, m))
-			return out
+func _gear_dict() -> Dictionary:
+	var out: = {}
+	var g: Variant = run_ctx().get("gear", [])
+	if g is Array:
+		for e: Variant in g:
+			if e is Dictionary:
+				out[String(e.get("id", ""))] = int(e.get("level", 0))
 	return out
 
 
+func _plv() -> int:
+	return int(progress().get("meta", {}).get("plv", 1))
 
-static func rest(tm: Array, k: = 0.1) -> void :
-	if k <= 0.0:
-		return
-	for u: Dictionary in tm:
-		if u["hp"] > 0:
-			u["hp"] = mini(u["max"], u["hp"] + maxi(1, roundi(u["max"] * k)))
 
+func _run_opts(comps: Array) -> Dictionary:
+	var r: = run_ctx()
+	var seed: = int(r.get("seed", ctx.get("seed", 7)))
+	return {"seed": seed, "pim": pimenta(), "minutes": int(r.get("minutes_target", 5)), "plv": _plv(), "hero": hero,
+		"gear": _gear_dict(), "companions": comps, "relics": relic_on, "racao": racao_on}
 
 
 static func relic_slots(prog: Dictionary) -> int:
 	var un: Array = prog.get("unlocked", [])
 	return 1 + (1 if "mochila" in un else 0) + (1 if "cinto" in un else 0)
-
 
 
 static func owned_relics(prog: Dictionary) -> Array:
@@ -615,305 +323,15 @@ static func owned_relics(prog: Dictionary) -> Array:
 	return out
 
 
-static func auto_relics(own: Array, n: int, l: Dictionary) -> Array:
-	var order: = ["monoculo", "picareta", "pena_conde", "capacete", "cantil", "asa", "gosma", "lanterna"]
-	if l.get("variant", "") == "lampiao":
-		order.push_front("lanterna")
+static func auto_relics(own: Array, n: int) -> Array:
 	var out: = []
-	for id: String in order:
-		if out.size() < n and id in own and not id in out:
+	for id: String in SIM.RELIC_PRIO:
+		if out.size() < n and id in own:
 			out.append(id)
 	return out
 
 
-static func new_run(li: int, chosen: Array, relics: Array, curses: Array, racao: = false) -> Dictionary:
-	var l: Dictionary = levels()[clampi(li, 1, levels().size()) - 1]
-	var tm: = make_team(chosen)
-	var m: = base_mods()
-	if racao:
-		for u: Dictionary in tm:
-			u["max"] = roundi(u["max"] * 1.25)
-			u["hp"] = u["max"]
-	for id: String in relics:
-		apply_relic(id, tm, m)
-	for c: String in curses:
-		apply_curse(c, m)
-	if l["variant"] == "escolta":
-		tm.append(make_cart(int(l["tier"])))
-	if l["variant"] == "lampiao":
-		m["oil"] = int(round(int(l["floors"]) * OIL_PER_FLOOR * (1.6 if "lanterna" in relics else 1.0)))
-	return {"li": li, "lv": l, "team": tm, "mods": m, "i": 0, "gold": 0, "cleared": 0, "got": {}, "relics": relics.duplicate(), 
-		"curses": curses.duplicate(), "won": false, "over": false, "picks": int(l["world"])}
-
-
-static func floor_type(rn: Dictionary) -> String:
-	return String(rn["lv"]["plan"][mini(int(rn["i"]), int(rn["lv"]["floors"]) - 1)])
-
-
-static func gold_drop(l: Dictionary, i: int, m: Dictionary) -> int:
-	var g: = 3.0 + diff_of(int(l["tier"]), i)
-	var ft: String = l["plan"][i]
-	if ft == "elite":
-		g *= 2.0
-	elif ft == "chefe":
-		g *= 4.0
-	return int(round(g * m["gold"]))
-
-
-
-static func fight_floor(rn: Dictionary, r: RandomNumberGenerator) -> Array:
-	var en: = enemy_at(rn["lv"], rn["i"], rn["mods"])
-	rn["enemy"] = en
-	var lg: = fight(rn["team"], en, rn["mods"], r)
-	if en["hp"] > 0:
-		rn["over"] = true
-	else:
-		rn["cleared"] += 1
-		rn["gold"] += gold_drop(rn["lv"], rn["i"], rn["mods"])
-	return lg
-
-
-
-static func advance(rn: Dictionary) -> void :
-	rn["i"] += 1
-	if rn["i"] >= int(rn["lv"]["floors"]):
-		rn["won"] = true
-		rn["over"] = true
-		return
-	rest(rn["team"], rn["mods"]["rest"])
-
-
-static func choose_bless(rn: Dictionary, id: String) -> void :
-	apply_blessing(id, rn["team"], rn["mods"])
-	rn["got"][id] = int(rn["got"].get(id, 0)) + 1
-
-
-
-static func event_options(rn: Dictionary, kind: String, r: RandomNumberGenerator) -> Array:
-	var x: = diff_of(int(rn["lv"]["tier"]), int(rn["i"]))
-	var p: = int(round(8 + x * 1.6))
-	var tm: Array = rn["team"]
-	var out: = []
-	match kind:
-		"mercador":
-			var bl: = offer(r, 2)
-			for k in 2:
-				var b: Dictionary = DADOS.BLESS[bl[k]]
-				out.append({"id": "compra", "bless": bl[k], "price": p + k * 2, "name": b["name"], "desc": b["desc"], "icon": "bless"})
-			if int(rn["mods"]["oil"]) >= 0:
-				out.append({"id": "oleo", "price": maxi(2, p / 2), "name": "Óleo de lampião", "desc": "+10 rodadas de luz.", "icon": "oleo"})
-			else:
-				out.append({"id": "petisco", "price": maxi(2, p / 2), "name": "Petisco", "desc": "Cura 30% da vida de todo mundo.", "icon": "cura"})
-			out.append({"id": "embora", "price": 0, "name": "Ir embora", "desc": "Guardar o ouro para depois.", "icon": "embora"})
-		"santuario":
-			out.append({"id": "rezar", "price": 0, "name": "Rezar", "desc": "Quem caiu volta com 30% da vida; os outros curam 20%.", "icon": "cura"})
-			out.append({"id": "pacto", "price": 0, "name": "Pacto Esquisito", "desc": "Todos perdem 25% da vida, mas ganham 2 bênçãos sorteadas.", "icon": "pacto"})
-			out.append({"id": "oferenda", "price": p, "name": "Oferenda", "desc": "+2 de ataque e 10% menos dano até o fim.", "icon": "ouro"})
-		"armadilha":
-			var spd: = 0
-			for u: Dictionary in tm:
-				if u["hp"] > 0:
-					spd = maxi(spd, int(u["spd"]))
-			var ch: = clampf(0.35 + spd * 0.05, 0.35, 0.85)
-			out.append({"id": "pular", "price": 0, "name": "Pular por cima", "desc": "Cada um perde 12% da vida.", "icon": "embora"})
-			out.append({"id": "desarmar", "price": 0, "chance": ch, "name": "Desarmar", "desc": "%d%% de chance: ganha ouro. Se falhar, todos perdem 25%%." % roundi(ch * 100), "icon": "armadilha"})
-			if has_role(tm, "tanque"):
-				out.append({"id": "tanque", "price": 0, "name": "Tanque na frente", "desc": "O tanque segura tudo: perde 35% da vida.", "icon": "tanque"})
-			out.append({"id": "ouro", "price": maxi(1, int(ceil(int(rn["gold"]) / 2.0))), "name": "Jogar ouro", "desc": "Metade do ouro trava a armadilha. Ninguém se machuca.", "icon": "ouro"})
-	return out
-
-
-static func can_take(rn: Dictionary, opt: Dictionary) -> bool:
-	return int(opt.get("price", 0)) <= int(rn["gold"]) and (opt["id"] != "ouro" or int(rn["gold"]) >= 1)
-
-
-static func _hurt_all(tm: Array, k: float) -> void :
-	for u: Dictionary in tm:
-		if u["hp"] > 0:
-			u["hp"] = maxi(1, u["hp"] - maxi(1, roundi(u["max"] * k)))
-
-
-
-static func apply_event(rn: Dictionary, opt: Dictionary, r: RandomNumberGenerator) -> String:
-	var tm: Array = rn["team"]
-	var m: Dictionary = rn["mods"]
-	var x: = diff_of(int(rn["lv"]["tier"]), int(rn["i"]))
-	rn["gold"] -= int(opt.get("price", 0))
-	rn["cleared"] += 1
-	var txt: = ""
-	match String(opt["id"]):
-		"compra":
-			choose_bless(rn, opt["bless"])
-			txt = "Comprou %s do mercador." % DADOS.BLESS[opt["bless"]]["name"]
-		"petisco":
-			for u: Dictionary in tm:
-				if u["hp"] > 0:
-					u["hp"] = mini(u["max"], u["hp"] + roundi(u["max"] * 0.3))
-			txt = "Petisco do mercador: todo mundo comeu e melhorou."
-		"oleo":
-			m["oil"] = maxi(0, int(m["oil"])) + 10
-			txt = "Óleo novo no lampião: +10 rodadas de luz."
-		"embora":
-			txt = "O mercador ficou ofendido, mas tudo bem."
-		"rezar":
-			for u: Dictionary in tm:
-				if u["hp"] <= 0:
-					u["hp"] = maxi(1, roundi(u["max"] * 0.3))
-				else:
-					u["hp"] = mini(u["max"], u["hp"] + roundi(u["max"] * 0.2))
-			txt = "O santuário brilhou. Todo mundo de pé!"
-		"pacto":
-			for u: Dictionary in tm:
-				if u["hp"] > 0:
-					u["hp"] = maxi(1, u["hp"] - roundi(u["hp"] * 0.25))
-			var bl: = offer(r, 2)
-			for id: String in bl:
-				choose_bless(rn, id)
-			txt = "Pacto feito: %s e %s." % [DADOS.BLESS[bl[0]]["short"], DADOS.BLESS[bl[1]]["short"]]
-		"oferenda":
-			m["atk"] += 2
-			m["taken"] *= 0.9
-			txt = "A oferenda agradou: +2 de ataque e casca mais grossa."
-		"pular":
-			_hurt_all(tm, 0.12)
-			txt = "Pularam a armadilha. Uns tropeções, nada grave."
-		"desarmar":
-			if r.randf() < float(opt.get("chance", 0.5)):
-				var g: = int(round(6 + x))
-				rn["gold"] += g
-				txt = "Desarmada! E ainda tinha %d de ouro escondido." % g
-			else:
-				_hurt_all(tm, 0.25)
-				txt = "PLAFT! A armadilha fechou no focinho de todo mundo."
-		"tanque":
-			var best: = -1
-			for i in tm.size():
-				if tm[i]["role"] == "tanque" and tm[i]["hp"] > 0 and (best < 0 or tm[i]["hp"] > tm[best]["hp"]):
-					best = i
-			if best >= 0:
-				var u: Dictionary = tm[best]
-				u["hp"] = maxi(1, u["hp"] - roundi(u["max"] * 0.35))
-				txt = "%s passou na frente e aguentou tudo." % u["name"]
-		"ouro":
-			txt = "O ouro travou a armadilha. Que desperdício brilhante."
-	return txt
-
-
-
-static func auto_event(rn: Dictionary, opts: Array) -> int:
-	var tm: Array = rn["team"]
-	var frac: = team_frac(tm)
-	var idx: = {}
-	for i in opts.size():
-		idx[opts[i]["id"]] = i
-	var fallen: = false
-	for u: Dictionary in tm:
-		if u["hp"] <= 0:
-			fallen = true
-	if idx.has("petisco") or idx.has("compra"):
-		var left: = int(rn["lv"]["floors"]) - int(rn["i"])
-		if idx.has("oleo") and int(rn["mods"]["oil"]) < left * 5 and can_take(rn, opts[idx["oleo"]]):
-			return idx["oleo"]
-		if idx.has("petisco") and frac < 0.5 and can_take(rn, opts[idx["petisco"]]):
-			return idx["petisco"]
-		var cand: = []
-		for i in opts.size():
-			if opts[i]["id"] == "compra" and can_take(rn, opts[i]):
-				cand.append(opts[i]["bless"])
-		if not cand.is_empty():
-			var pick: String = cand[auto_choice(cand, tm, rn["mods"])]
-			for i in opts.size():
-				if opts[i].get("bless", "") == pick:
-					return i
-		return idx.get("embora", opts.size() - 1)
-	if idx.has("rezar"):
-		if fallen or frac < 0.55:
-			return idx["rezar"]
-		if can_take(rn, opts[idx["oferenda"]]):
-			return idx["oferenda"]
-		return idx["pacto"] if frac > 0.75 else idx["rezar"]
-
-	if idx.has("tanque"):
-		for u: Dictionary in tm:
-			if u["role"] == "tanque" and u["hp"] > u["max"] * 0.6:
-				return idx["tanque"]
-	if float(opts[idx["desarmar"]]["chance"]) >= 0.6:
-		return idx["desarmar"]
-	if frac > 0.6:
-		return idx["pular"]
-	if int(rn["gold"]) >= 1:
-		return idx["ouro"]
-	return idx["pular"]
-
-
-
-
-static func rewards_for(l: Dictionary, cleared: int, won: bool, gold: int, bonus: = 0.0) -> Dictionary:
-	var k: = 1.0 + bonus
-	var tier: = int(l.get("tier", 1))
-	var rw: = {"moedas": int(round((gold + (20 + tier * 4 if won else 0)) * k)), "ovos": int(ceil(cleared * 0.5 * k)), 
-		"leite": int(cleared * k / 3.0) + (2 if won and String(l.get("boss", "")) != "" else 0)}
-	if won and tier == CHAVE_LEVEL:
-		rw["chave"] = 1
-	return rw
-
-
-
-static func stars_for(won: bool, falls: int, curses: int) -> int:
-	if not won:
-		return 0
-	return 1 + (1 if falls == 0 else 0) + (1 if curses > 0 else 0)
-
-
-static func run_result(rn: Dictionary) -> Dictionary:
-	var won: bool = rn["won"]
-	var l: Dictionary = rn["lv"]
-	var nc: int = rn["curses"].size()
-	return {"won": won, "stars": stars_for(won, int(rn["mods"]["falls"]), nc), 
-		"rewards": rewards_for(l, rn["cleared"], won, rn["gold"], curse_bonus(rn["curses"])), 
-		"score": int(rn["cleared"]) * 100 + (500 + int(l["tier"]) * 20 + nc * 150 if won else 0) + int(rn["gold"]), 
-		"tickets": nc if won else 0}
-
-
-
-
-static func meta_after(meta: Dictionary, rn: Dictionary) -> Dictionary:
-	var l: Dictionary = rn["lv"]
-	var found: Array = (meta.get("relics", []) as Array).duplicate()
-	if rn["won"] and String(l["relic"]) != "" and not l["relic"] in found:
-		found.append(l["relic"])
-	var deep: Dictionary = (meta.get("deep", {}) as Dictionary).duplicate()
-	var key: = str(l["world"])
-	deep[key] = maxi(int(deep.get(key, 0)), int(l["andar0"]) + int(rn["cleared"]))
-	return {"relics": found, "deep": deep, "loadout": {"relics": rn["relics"].duplicate(), "curses": rn["curses"].duplicate()}, 
-		"runs": int(meta.get("runs", 0)) + 1}
-
-
-
-static func bot_run(li: int, chosen: Array, relics: Array, curses: Array, r: RandomNumberGenerator, racao: = false) -> Dictionary:
-	var rn: = new_run(li, chosen, relics, curses, racao)
-	for k in int(rn["picks"]):
-		var ch0: = offer(r, rn["mods"]["offers"])
-		choose_bless(rn, ch0[auto_choice(ch0, rn["team"], rn["mods"])])
-	while not rn["over"]:
-		var ft: = floor_type(rn)
-		if ft.begins_with("evento:"):
-			var opts: = event_options(rn, ft.substr(7), r)
-			apply_event(rn, opts[auto_event(rn, opts)], r)
-			advance(rn)
-			continue
-		fight_floor(rn, r)
-		if rn["over"]:
-			break
-		advance(rn)
-		if not rn["over"]:
-			var ch: = offer(r, rn["mods"]["offers"])
-			choose_bless(rn, ch[auto_choice(ch, rn["team"], rn["mods"])])
-	return rn
-
-
-
-func build() -> void :
+func build() -> void:
 	font = L.font(800)
 	art = ART.new()
 	art.font = font
@@ -924,24 +342,21 @@ func build() -> void :
 	sb_shadow = sbox_cached(Color(0, 0, 0, 0.28), Color(0, 0, 0, 0), 20, 0)
 	sb_chip = sbox_cached(Color(1.0, 0.97, 0.88), INK, 14, 3)
 	sb_chip_on = sbox_cached(Color(1.0, 0.9, 0.5), Color(0.7, 0.42, 0.04), 14, 4)
-	sb_curse_on = sbox_cached(Color(0.86, 0.72, 0.95), Color(0.4, 0.12, 0.5), 14, 4)
-	var li: = cur_level()
-	if ctx.get("preview", false):
-		li = PREVIEW_LEVELS[absi(int(ctx.get("seed", 0))) % PREVIEW_LEVELS.size()]
-	lv = levels()[clampi(li, 1, levels().size()) - 1]
+	hero = _hero_info()
 	var st_animals: Array = st.animals if st != null else []
 	var st_items: Dictionary = st.items if st != null else {}
-	cands = candidates(st_animals, st_items).slice(0, 12)
+	cands = SIM.candidates(st_animals, st_items).slice(0, 8)
 	owned = owned_relics(progress())
 	slots = relic_slots(progress())
-
 	var lo: Dictionary = progress().get("meta", {}).get("loadout", {})
 	for id: String in lo.get("relics", []):
 		if id in owned and relic_on.size() < slots:
 			relic_on.append(id)
-	for c: String in lo.get("curses", []):
-		if DADOS.CURSES.has(c):
-			curse_on.append(c)
+	if relic_on.is_empty():
+		relic_on = auto_relics(owned, slots)
+	picked = SIM.auto_companions(cands, String(hero["id"]), MAX_COMP)
+	prev = SIM.new_run(_run_opts([]))
+	art.world = int(DADOS.DUNGEONS[int(prev["dungeon"])]["scen"])
 	bg_layer = add_layer(_paint_bg)
 	resized.connect(bg_layer.queue_redraw)
 	canvas = Control.new()
@@ -959,14 +374,13 @@ func build() -> void :
 	body.add_child(go_btn)
 	speed_btn = Ui.button("Rápido ×3", Ui.BLUE, 20)
 	speed_btn.name = "btn_exp_speed"
-
 	speed_btn.anchor_left = 1.0
 	speed_btn.anchor_right = 1.0
 	speed_btn.offset_left = -364
 	speed_btn.offset_right = -194
 	speed_btn.offset_top = 8
 	speed_btn.offset_bottom = 66
-	speed_btn.pressed.connect( func():
+	speed_btn.pressed.connect(func() -> void:
 		speed = 1.0 if speed > 1.0 else 3.0
 		speed_btn.text = "Normal" if speed > 1.0 else "Rápido ×3")
 	speed_btn.visible = false
@@ -985,25 +399,28 @@ func build() -> void :
 	take_btn.pressed.connect(_collect)
 	take_btn.visible = false
 	body.add_child(take_btn)
-	set_title("Expedição · %s · fase %d" % [DADOS.DUNGEONS[lv["world"]]["name"], lv["tier"]])
+	set_title("Expedição · %s" % DADOS.DUNGEONS[int(prev["dungeon"])]["name"])
 	set_process(true)
+	if ctx.get("preview", false):
+		start_run()
 
 
+# ================================================================ preparação
 
-func toggle(i: int) -> void :
-	if phase != "team" or i < 0 or i >= cands.size():
+func toggle(i: int) -> void:
+	if phase != "prep" or i < 0 or i >= cands.size():
 		return
 	if i in picked:
 		picked.erase(i)
-	elif picked.size() < MAX_TEAM:
+	elif picked.size() < MAX_COMP:
 		picked.append(i)
 	var u: Dictionary = cands[i]
 	hint_txt = "%s: %s. %s" % [u["name"], DADOS.ROLE_NAME[u["role"]], DADOS.ROLE_DESC.get(u["role"], "")]
 	canvas.queue_redraw()
 
 
-func toggle_relic(id: String) -> void :
-	if phase != "team" or not id in owned:
+func toggle_relic(id: String) -> void:
+	if phase != "prep" or not id in owned:
 		return
 	if id in relic_on:
 		relic_on.erase(id)
@@ -1011,90 +428,253 @@ func toggle_relic(id: String) -> void :
 		if relic_on.size() >= slots:
 			relic_on.pop_front()
 		relic_on.append(id)
-	hint_txt = "%s: %s" % [DADOS.RELICS[id]["name"], DADOS.RELICS[id]["desc"]]
+	hint_txt = "%s: %s (conjunto %s)" % [DADOS.RELICS[id]["name"], DADOS.RELICS[id]["desc"], DADOS.SETS[DADOS.RELICS[id]["set"]]["name"]]
 	canvas.queue_redraw()
 
 
-func toggle_curse(id: String) -> void :
-	if phase != "team" or not DADOS.CURSES.has(id):
-		return
-	if id in curse_on:
-		curse_on.erase(id)
-	else:
-		curse_on.append(id)
-	hint_txt = "Maldição %s: %s Prêmio +%d%%." % [DADOS.CURSES[id]["name"], DADOS.CURSES[id]["desc"], roundi(DADOS.CURSES[id]["bonus"] * 100)]
-	canvas.queue_redraw()
-
-
-func toggle_racao() -> void :
-	if phase != "team":
+func toggle_racao() -> void:
+	if phase != "prep":
 		return
 	racao_on = not racao_on and item_count("racao") > 0
 	hint_txt = "Ração Reforçada: +25% de vida máxima nesta expedição." if racao_on else ""
 	canvas.queue_redraw()
 
 
-func start_run() -> void :
-	if phase != "team":
+func start_run() -> void:
+	if phase != "prep":
 		return
-	var chosen: = []
+	var comps: = []
 	for i: int in picked:
-		chosen.append(cands[i])
-	var use_racao: = racao_on and use_item("racao")
-	run = new_run(lv["tier"], chosen, relic_on, curse_on, use_racao)
-	team = run["team"]
+		comps.append(cands[i])
+	racao_on = racao_on and use_item("racao")
+	start_relics = relic_on.duplicate()
+	rn = SIM.new_run(_run_opts(comps))
+	team = rn["team"]
 	go_btn.visible = false
 	speed_btn.visible = not ctx.get("preview", false)
 	_sync_display()
-	d_oil = run["mods"]["oil"]
-	picks_left = run["picks"]
-	if picks_left > 0:
-		_offer_pick()
-	else:
-		_begin_floor()
+	logs.append({"type": "floor", "text": "%s · clima: %s. %s" % [DADOS.DUNGEONS[int(rn["dungeon"])]["name"],
+		DADOS.CLIMAS[rn["clima"]]["name"], DADOS.CLIMAS[rn["clima"]]["desc"]]})
+	_to_map()
 
 
-func _sync_display() -> void :
+func _sync_display() -> void:
 	d_hp.clear()
 	d_max.clear()
 	for u: Dictionary in team:
 		d_hp.append(u["hp"])
 		d_max.append(u["max"])
+	d_gold = int(rn.get("gold", 0))
 
 
-func _begin_floor() -> void :
-	var ft: = floor_type(run)
-	var n: int = run["i"] + 1
-	set_title("Expedição · %s · andar %d de %d" % [lv["name"], n, lv["floors"]])
+static func foe_snap(foes: Array) -> Dictionary:
+	var s: = {"fhp": [], "fmax": [], "fk": [], "fn": [], "fsh": [], "fz": [], "fb": []}
+	for e: Dictionary in foes:
+		s["fhp"].append(e["hp"])
+		s["fmax"].append(e["max"])
+		s["fk"].append(e["kind"])
+		s["fn"].append(e["name"])
+		s["fsh"].append(e["sh"])
+		s["fz"].append(int(e["fuse"]) if e["ai"] == "bomb" else -1)
+		s["fb"].append(2 if e["boss"] else (1 if e["elite"] else 0))
+	return s
+
+
+# ================================================================ fluxo da partida
+
+func _to_map() -> void:
+	if rn["over"]:
+		_end_run()
+		return
+	phase = "map"
+	hover = -1
+	auto_t = 1.0
+	d_f = {}
+	room = {}
+	ev_kind = ""
+	set_title("Expedição · %s · andar %d" % [DADOS.DUNGEONS[int(rn["dungeon"])]["name"], int(rn["act"]) + 1])
+	canvas.queue_redraw()
+
+
+func choose_door(i: int) -> void:
+	if phase != "map":
+		return
+	var row: = SIM.cur_row(rn)
+	if i < 0 or i >= row.size():
+		return
+	room = SIM.enter(rn, i)
+	var tp: = String(room["type"])
 	phase = "banner"
 	phase_t = 1.1
-	if ft.begins_with("evento:"):
-		ev_kind = ft.substr(7)
-		ev_opts = event_options(run, ev_kind, rng)
-		enemy = {}
-		queue = []
-		logs.append({"type": "floor", "text": "— Andar %d: %s —" % [int(lv["andar0"]) + n, _event_title(ev_kind)]})
-	else:
-		ev_kind = ""
-		d_gold = run["gold"]
-		d_cleared = run["cleared"]
-		queue = fight_floor(run, rng)
-		enemy = run["enemy"]
-		d_ehp = enemy["max"]
-		d_shield = 0
-		var who: String = ("o chefe " if enemy["boss"] else "") + String(enemy["name"])
-		logs.append({"type": "floor", "text": "— Andar %d: %s à vista! —" % [int(lv["andar0"]) + n, who]})
-
-
-func _cap(x: String) -> String:
-	return x.substr(0, 1).to_upper() + x.substr(1)
+	ev_kind = ""
+	queue = []
+	match tp:
+		"luta", "elite", "chefe":
+			var foes: = SIM.room_foes(rn, room)
+			d_f = foe_snap(foes)
+			d_sh = int(rn["mods"]["shield"])
+			queue = SIM.fight(rn, foes, rng)
+			var names: = []
+			for e: Dictionary in foes:
+				names.append(e["name"])
+			logs.append({"type": "floor", "text": "— Sala %d: %s! —" % [int(rn["rooms"]), ", ".join(names)]})
+		"evento":
+			ev_kind = SIM.event_kind(room)
+			ev_opts = SIM.event_options(rn, ev_kind, rng)
+			logs.append({"type": "floor", "text": "— Sala %d: %s —" % [int(rn["rooms"]), _event_title(ev_kind)]})
+		"fogueira":
+			ev_kind = "fogueira"
+			ev_opts = SIM.camp_options(rn)
+			logs.append({"type": "floor", "text": "— Sala %d: uma fogueira quentinha —" % int(rn["rooms"])})
+		"tesouro":
+			ev_kind = "tesouro"
+			relic_offers = SIM.relic_offer(rn, rng, 3)
+			logs.append({"type": "floor", "text": "— Sala %d: um baú de tesouro! —" % int(rn["rooms"])})
 
 
 func _event_title(k: String) -> String:
-	return {"mercador": "um mercador no caminho!", "santuario": "um santuário esquecido", "armadilha": "armadilha!"}.get(k, k)
+	return {"mercador": "um mercador no caminho!", "santuario": "um santuário esquecido", "armadilha": "armadilha!",
+		"fogueira": "fogueira", "tesouro": "baú do tesouro"}.get(k, k)
 
 
-func _process(d: float) -> void :
+func _banner_done() -> void:
+	hover = -1
+	match String(room.get("type", "")):
+		"luta", "elite", "chefe":
+			phase = "fight"
+			step_t = 0.0
+		"evento", "fogueira":
+			phase = "event"
+			auto_t = 1.0
+		"tesouro":
+			if relic_offers.is_empty():
+				logs.append({"type": "bless", "text": SIM.apply_option(rn, {"id": "tesouro_ouro"}, rng)})
+				_next_room()
+			else:
+				pending_bless = []
+				phase = "relic"
+				auto_t = 1.0
+
+
+func _after_fight() -> void:
+	d_gold = int(rn["gold"])
+	if rn["over"]:
+		_end_run()
+		return
+	var rw: = SIM.fight_rewards(rn, room, rng)
+	if String(rw["drop"]) != "":
+		var id: String = rw["drop"]
+		logs.append({"type": "bless", "text": "Relíquia nova: %s! %s" % [DADOS.RELICS[id]["name"], DADOS.RELICS[id]["desc"]]})
+		_float(Vector2(640, 160), DADOS.RELICS[id]["name"] + "!", Ui.GOLD, true)
+	pending_bless = rw["bless"]
+	relic_offers = rw["relics"]
+	_sync_display()
+	if not relic_offers.is_empty():
+		phase = "relic"
+		hover = -1
+		auto_t = 1.0
+	elif not pending_bless.is_empty():
+		_offer_pick(pending_bless)
+	else:
+		_next_room()
+
+
+func _next_room() -> void:
+	SIM.advance(rn)
+	_sync_display()
+	if rn["over"]:
+		_end_run()
+	else:
+		_to_map()
+
+
+func _offer_pick(list: Array) -> void:
+	offers = list
+	hover = -1
+	rerolled = false
+	phase = "pick"
+	auto_t = 0.8
+	dice_btn.visible = item_count("dado") > 0
+	dice_btn.text = "Dado de Osso (%d)" % item_count("dado")
+
+
+func reroll() -> void:
+	if phase != "pick" or rerolled or not use_item("dado"):
+		return
+	rerolled = true
+	offers = SIM.offer(rng, int(rn["mods"]["offers"]))
+	hover = -1
+	dice_btn.visible = false
+	logs.append({"type": "info", "text": "O Dado de Osso rolou: bênçãos novas!"})
+
+
+func choose(i: int) -> void:
+	if phase != "pick" or i < 0 or i >= offers.size():
+		return
+	var id: String = offers[i]
+	SIM.choose_bless(rn, id)
+	logs.append({"type": "bless", "text": "Bênção: %s. %s" % [DADOS.BLESS[id]["name"], DADOS.BLESS[id]["desc"]]})
+	dice_btn.visible = false
+	_next_room()
+
+
+func choose_relic(i: int) -> void:
+	if phase != "relic" or i < 0 or i >= relic_offers.size():
+		return
+	var id: String = relic_offers[i]
+	SIM.gain_relic(rn, id)
+	logs.append({"type": "bless", "text": "Relíquia: %s. %s" % [DADOS.RELICS[id]["name"], DADOS.RELICS[id]["desc"]]})
+	_float(Vector2(640, 160), DADOS.RELICS[id]["name"] + "!", Ui.GOLD, true)
+	_sync_display()
+	if not pending_bless.is_empty():
+		_offer_pick(pending_bless)
+	else:
+		_next_room()
+
+
+func choose_event(i: int) -> void:
+	if phase != "event" or i < 0 or i >= ev_opts.size():
+		return
+	var opt: Dictionary = ev_opts[i]
+	if not SIM.can_take(rn, opt):
+		_float(Vector2(640, 120), "Falta ouro!", Color(1.0, 0.5, 0.4), true)
+		return
+	var txt: = SIM.apply_option(rn, opt, rng)
+	logs.append({"type": "bless", "text": txt})
+	_float(Vector2(640, 160), String(opt["name"]) + "!", Ui.GOLD, true)
+	_next_room()
+
+
+func _end_run() -> void:
+	phase = "end"
+	speed_btn.visible = false
+	dice_btn.visible = false
+	take_btn.visible = true
+	auto_t = 2.2
+	end_info = SIM.run_result(rn)
+	_sync_display()
+	set_title("Expedição · %s" % ("vitória!" if rn["won"] else "fim na sala %d" % int(rn["rooms"])))
+	canvas.queue_redraw()
+
+
+func _collect() -> void:
+	if phase != "end" or done:
+		return
+	var meta: Dictionary = progress().get("meta", {})
+	finish(rn["won"], end_info["rewards"], end_info["score"], {"stars": end_info["stars"], "tickets": end_info["tickets"],
+		"progress_meta": SIM.meta_after(meta, rn, start_relics), "bosses": (rn["bosses"] as Array).duplicate(),
+		"col": (rn["col"] as Array).duplicate(), "stats": (rn["stats"] as Dictionary).duplicate()})
+
+
+func autoplay() -> void:
+	auto = true
+	auto_t = 0.6
+	speed = 3.0 if ctx.get("preview", false) else 8.0
+
+
+# ================================================================ quadro a quadro
+
+func _process(d: float) -> void:
 	t += d
 	art.t = t
 	var k: = d * speed
@@ -1115,23 +695,26 @@ func _process(d: float) -> void :
 		anim = true
 	if done:
 		return
+	var ak: = d * (1.0 if speed <= 3.0 else 2.0)
 	match phase:
-		"team":
+		"prep":
 			if auto:
 				auto_t -= d
 				if auto_t <= 0.0:
-					auto_t = 0.35
-					_auto_team_step()
+					if item_count("racao") > 0 and not racao_on:
+						toggle_racao()
+					start_run()
+		"map":
+			if auto:
+				auto_t -= ak
+				if hover < 0 and auto_t <= 0.45:
+					hover = SIM.auto_door(rn, SIM.cur_row(rn))
+				if auto_t <= 0.0:
+					choose_door(hover)
 		"banner":
 			phase_t -= k
 			if phase_t <= 0.0:
-				if ev_kind != "":
-					phase = "event"
-					hover = -1
-					auto_t = 1.0
-				else:
-					phase = "fight"
-					step_t = 0.0
+				_banner_done()
 		"fight":
 			step_t -= k
 			if step_t <= 0.0:
@@ -1142,16 +725,23 @@ func _process(d: float) -> void :
 					step_t = DELAY
 		"pick":
 			if auto:
-				auto_t -= d
+				auto_t -= ak
 				if hover < 0 and auto_t <= 0.4:
-					hover = auto_choice(offers, team, run["mods"])
+					hover = SIM.auto_choice(offers, team, rn)
 				if auto_t <= 0.0:
 					choose(hover)
+		"relic":
+			if auto:
+				auto_t -= ak
+				if hover < 0 and auto_t <= 0.45:
+					hover = SIM.auto_relic(relic_offers, rn)
+				if auto_t <= 0.0:
+					choose_relic(hover)
 		"event":
 			if auto:
-				auto_t -= d
+				auto_t -= ak
 				if hover < 0 and auto_t <= 0.45:
-					hover = auto_event(run, ev_opts)
+					hover = SIM.auto_option(rn, ev_opts)
 				if auto_t <= 0.0:
 					choose_event(hover)
 		"end":
@@ -1159,167 +749,65 @@ func _process(d: float) -> void :
 				auto_t -= d
 				if auto_t <= 0.0:
 					_collect()
-
-	if anim or phase in ["banner", "fight", "pick", "event"]:
+	if anim or phase != "prep":
 		canvas.queue_redraw()
 
 
-func _auto_team_step() -> void :
-	var want: = auto_team(cands)
-	for i: int in want:
-		if not i in picked:
-			toggle(i)
-			return
-	var rel: = auto_relics(owned, slots, lv)
-	for id: String in rel:
-		if not id in relic_on:
-			toggle_relic(id)
-			return
-	if item_count("racao") > 0 and not racao_on and int(lv["j"]) >= 10:
-		toggle_racao()
-		return
-	start_run()
-
-
 func _slot(who: int) -> int:
-	return 5 if who == -1 else clampi(who, 0, 4)
+	if who >= SIM.FOE:
+		return 3 + clampi(who - SIM.FOE, 0, 4)
+	return clampi(who, 0, 2)
 
 
-func _show(ev: Dictionary) -> void :
+func _show(ev: Dictionary) -> void:
 	d_hp = ev["hp"].duplicate()
 	d_max = ev["max"].duplicate()
-	d_ehp = ev["ehp"]
-	d_shield = ev["shield"]
-	d_oil = ev["oil"]
+	d_f = {"fhp": ev["fhp"], "fmax": ev["fmax"], "fk": ev["fk"], "fn": ev["fn"], "fsh": ev["fsh"], "fz": ev["fz"], "fb": ev["fb"]}
+	d_sh = int(ev["sh"])
+	d_gold = int(rn["gold"])
 	var src: int = ev["src"]
 	var dst: int = ev["dst"]
-	match ev["type"]:
+	match String(ev["type"]):
 		"hit", "ehit":
-			fx_lunge[_slot(src)] = 0.3
-			fx_hit[_slot(dst)] = 0.3
+			if src >= 0:
+				fx_lunge[_slot(src)] = 0.3
+			if dst >= 0:
+				fx_hit[_slot(dst)] = 0.3
 			var col: = Color(1.0, 0.85, 0.2) if ev["crit"] else (Color(1, 1, 1) if ev["type"] == "hit" else Color(1.0, 0.45, 0.35))
-			_float(_pos_of(dst) + Vector2(0, -60), "-%d%s" % [ev["dmg"], "!" if ev["crit"] else ""], col, ev["crit"])
+			_float(_pos_of(dst) + Vector2(0, -70), "-%d%s" % [ev["dmg"], "!" if ev["crit"] else ""], col, ev["crit"])
 		"miss":
-			fx_lunge[_slot(src)] = 0.3
-			_float(_pos_of(-1) + Vector2(0, -80), "errou!", Color(0.8, 0.9, 1.0), false)
-		"heal":
+			if src >= 0:
+				fx_lunge[_slot(src)] = 0.3
+			_float(_pos_of(dst) + Vector2(0, -80), "errou!", Color(0.8, 0.9, 1.0), false)
+		"heal", "eheal":
 			if src >= 0:
 				fx_lunge[_slot(src)] = 0.2
-			for i in (range(team.size()) if dst == -2 else [dst]):
-				if i < d_hp.size() and d_hp[i] > 0:
-					_float(_pos_of(i) + Vector2(0, -60), "+%d" % ev["dmg"] if ev["dmg"] > 0 else "+", Color(0.5, 1.0, 0.45), false)
-		"dark":
-			for i in team.size():
-				fx_hit[_slot(i)] = 0.3
+			if dst == -2:
+				for i in team.size():
+					if i < d_hp.size() and d_hp[i] > 0:
+						_float(_pos_of(i) + Vector2(0, -70), "+%d" % ev["dmg"] if ev["dmg"] > 0 else "+", Color(0.5, 1.0, 0.45), false)
+			elif dst != -9:
+				_float(_pos_of(dst) + Vector2(0, -70), "+%d" % ev["dmg"] if ev["dmg"] > 0 else "+", Color(0.5, 1.0, 0.45), false)
+		"summon":
+			if dst >= SIM.FOE:
+				fx_hit[_slot(dst)] = 0.3
+				_float(_pos_of(dst) + Vector2(0, -80), "POF!", Color(0.85, 0.7, 1.0), true)
+		"info":
+			if src >= 0 and src < SIM.FOE:
+				fx_lunge[_slot(src)] = 0.25
+			if dst == -2:
+				for i in team.size():
+					fx_hit[_slot(i)] = 0.25
 	logs.append(ev)
 	if logs.size() > 30:
 		logs.pop_front()
 
 
-func _float(p: Vector2, s: String, col: Color, big: bool) -> void :
+func _float(p: Vector2, s: String, col: Color, big: bool) -> void:
 	floaters.append({"p": p, "text": s, "col": col, "t": 0.0, "big": big})
 
 
-func _after_fight() -> void :
-	d_gold = run["gold"]
-	d_cleared = run["cleared"]
-	if run["over"]:
-		_end_run()
-		return
-	advance(run)
-	_sync_display()
-	if run["over"]:
-		_end_run()
-		return
-	_offer_pick()
-
-
-func _offer_pick() -> void :
-	offers = offer(rng, run["mods"]["offers"])
-	hover = -1
-	rerolled = false
-	phase = "pick"
-	auto_t = 0.8
-	dice_btn.visible = item_count("dado") > 0
-	dice_btn.text = "Dado de Osso (%d)" % item_count("dado")
-
-
-func reroll() -> void :
-	if phase != "pick" or rerolled or not use_item("dado"):
-		return
-	rerolled = true
-	offers = offer(rng, run["mods"]["offers"])
-	hover = -1
-	dice_btn.visible = false
-	logs.append({"type": "info", "text": "O Dado de Osso rolou: bênçãos novas!"})
-
-
-func choose(i: int) -> void :
-	if phase != "pick" or i < 0 or i >= offers.size():
-		return
-	var id: String = offers[i]
-	choose_bless(run, id)
-	logs.append({"type": "bless", "text": "Bênção: %s. %s" % [DADOS.BLESS[id]["name"], DADOS.BLESS[id]["desc"]]})
-	_sync_display()
-	dice_btn.visible = false
-	if picks_left > 0:
-		picks_left -= 1
-		if picks_left > 0:
-			_offer_pick()
-			return
-	_begin_floor()
-
-
-func choose_event(i: int) -> void :
-	if phase != "event" or i < 0 or i >= ev_opts.size():
-		return
-	var opt: Dictionary = ev_opts[i]
-	if not can_take(run, opt):
-		_float(Vector2(640, 120), "Falta ouro!", Color(1.0, 0.5, 0.4), true)
-		return
-	var txt: = apply_event(run, opt, rng)
-	logs.append({"type": "bless", "text": txt})
-	_float(Vector2(640, 160), String(opt["name"]) + "!", Ui.GOLD, true)
-	advance(run)
-	_sync_display()
-	d_gold = run["gold"]
-	d_cleared = run["cleared"]
-	if run["over"]:
-		_end_run()
-	else:
-		_begin_floor()
-
-
-func _end_run() -> void :
-	phase = "end"
-	speed_btn.visible = false
-	dice_btn.visible = false
-	take_btn.visible = true
-	auto_t = 2.2
-	end_info = run_result(run)
-	var meta: Dictionary = progress().get("meta", {})
-	var before: Array = meta.get("relics", [])
-	new_relic = String(lv["relic"]) if run["won"] and String(lv["relic"]) != "" and not lv["relic"] in before else ""
-	set_title("Expedição · %s" % ("vitória!" if run["won"] else "fim no andar %d" % (int(run["i"]) + 1)))
-	canvas.queue_redraw()
-
-
-func _collect() -> void :
-	if phase != "end" or done:
-		return
-	var meta: Dictionary = progress().get("meta", {})
-	finish(run["won"], end_info["rewards"], end_info["score"], {"stars": end_info["stars"], "tickets": end_info["tickets"], 
-		"progress_meta": meta_after(meta, run)})
-
-
-func autoplay() -> void :
-	auto = true
-	auto_t = 0.6
-	speed = 3.0 if ctx.get("preview", false) else 8.0
-
-
-
-func _on_tap(ev: InputEvent) -> void :
+func _on_tap(ev: InputEvent) -> void:
 	if done or not (ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT):
 		return
 	for h: Array in hits:
@@ -1327,70 +815,102 @@ func _on_tap(ev: InputEvent) -> void :
 			var idx: int = h[2]
 			match String(h[1]):
 				"cand": toggle(idx)
-				"relic": toggle_relic(DADOS.RELIC_ORDER[idx])
-				"curse": toggle_curse(DADOS.CURSE_ORDER[idx])
+				"relic": toggle_relic(owned[idx])
 				"racao": toggle_racao()
+				"door": choose_door(idx)
 				"bless": choose(idx)
+				"relic_pick": choose_relic(idx)
 				"event": choose_event(idx)
 			return
 
 
+# ================================================================ posições
 
 func _team_pos(i: int) -> Vector2:
-	var n: = team.size()
-	var cart: bool = n > 0 and team[n - 1]["role"] == "carroca"
-	if cart and i == n - 1:
-		return Vector2(110, 300)
-	var m: = n - (1 if cart else 0)
-	var dx: = 50.0 if cart else 0.0
-	if m <= 1:
-		return Vector2(320 + dx, 270)
-	if m == 2:
-		return [Vector2(270, 200), Vector2(330, 340)][i] + Vector2(dx, 0)
-	return [Vector2(250, 165), Vector2(390, 262), Vector2(215, 352)][i] + Vector2(dx, 0)
+	match i:
+		0: return Vector2(370, 265)
+		1: return Vector2(195, 180)
+		_: return Vector2(200, 360)
+
+
+const FOE_POS: = [
+	[Vector2(990, 265)],
+	[Vector2(900, 205), Vector2(1090, 310)],
+	[Vector2(870, 175), Vector2(1075, 175), Vector2(975, 345)],
+	[Vector2(855, 170), Vector2(1060, 150), Vector2(870, 355), Vector2(1080, 340)],
+]
+
+
+func _foe_pos(j: int) -> Vector2:
+	var n: = clampi((d_f.get("fhp", []) as Array).size(), 1, 4)
+	return FOE_POS[n - 1][clampi(j, 0, n - 1)]
 
 
 func _pos_of(who: int) -> Vector2:
-	if who == -1:
-		return Vector2(1000, 280)
-	if who == -2 or who >= team.size():
+	if who >= SIM.FOE:
+		return _foe_pos(who - SIM.FOE)
+	if who == -3:
+		return Vector2(980, 260)
+	if who < 0 or who >= team.size():
 		return _team_pos(0)
 	return _team_pos(who)
 
 
+# ================================================================ desenho
 
-func _paint_bg() -> void :
+func _paint_bg() -> void:
 	var k: = body.scale.x if body.scale.x > 0.0 else 1.0
-	var area: = Rect2( - body.position / k, size / k) if size.x > 1.0 else Rect2(Vector2(0, - TOP), LOGICAL)
-	area = area.merge(Rect2(Vector2(0, - TOP), LOGICAL))
+	var area: = Rect2(-body.position / k, size / k) if size.x > 1.0 else Rect2(Vector2(0, -TOP), LOGICAL)
+	area = area.merge(Rect2(Vector2(0, -TOP), LOGICAL))
 	var a2: ART = ART.new()
 	a2.cv = bg_layer
 	a2.font = font
-	a2.scenery(area, int(lv.get("world", 0)))
+	var dg: int = int((rn if not rn.is_empty() else prev).get("dungeon", 0))
+	a2.scenery(area, int(DADOS.DUNGEONS[dg]["scen"]))
 
 
-func _paint() -> void :
+func _paint() -> void:
 	hits.clear()
-	if phase == "team":
-		_paint_team_select()
+	if phase == "prep":
+		_paint_prep()
 		return
-	_progress()
-
-	if not enemy.is_empty():
-		var ep: = Vector2(1000, 280)
-		ep.x -= sin((1.0 - fx_lunge[5] / 0.3) * PI) * 60.0 if fx_lunge[5] > 0.0 else 0.0
-		if fx_hit[5] > 0.0:
-			ep.x += sin(t * 70.0) * 7.0
-		var er: = 92.0 if enemy["boss"] else (80.0 if enemy["elite"] else 70.0)
-		if phase != "end" or d_ehp > 0:
-			art.enemy(ep + Vector2(0, sin(t * 3.0) * 4.0), er, enemy["kind"], fx_hit[5] / 0.3)
-		art.bar(Rect2(870, 92, 260, 22), d_ehp, enemy["max"], Color(0.9, 0.3, 0.25))
-		art.text(Vector2(1000, 84), enemy["name"], 24, Ui.PAPER, 7)
-		if enemy["trait"] != "":
-			_chip(Vector2(1000, 400), DADOS.TRAIT_NAME[enemy["trait"]], Color(0.45, 0.2, 0.5), true)
+	_map_strip()
+	if not d_f.is_empty():
+		_paint_foes()
 	elif ev_kind != "":
-		art.event_icon(Vector2(1000, 270 + sin(t * 2.0) * 6.0), 80.0, ev_kind)
+		var ik: = ev_kind
+		if ik == "tesouro":
+			art.chest(Vector2(990, 280 + sin(t * 2.0) * 6.0), 70.0)
+		else:
+			art.event_icon(Vector2(990, 270 + sin(t * 2.0) * 6.0), 80.0, "cura" if ik == "fogueira" else ik)
+			if ik == "fogueira":
+				art.campfire(Vector2(990, 300), 70.0)
+	_paint_team()
+	_hud()
+	_log_panel()
+	_relic_panel()
+	_reward_panel()
+	for f: Dictionary in floaters:
+		var a: float = 1.0 - f["t"] / 0.9
+		var c2: Color = f["col"]
+		c2.a = a
+		art.text(f["p"] + Vector2(0, -f["t"] * 50.0), f["text"], 40 if f["big"] else 30, c2, 8, Color(INK, a))
+	match phase:
+		"banner":
+			_paint_banner()
+		"map":
+			_paint_map()
+		"pick":
+			_paint_pick()
+		"relic":
+			_paint_relic_pick()
+		"event":
+			_paint_event()
+		"end":
+			_paint_end()
 
+
+func _paint_team() -> void:
 	for i in team.size():
 		var p: = _team_pos(i)
 		var sl: = _slot(i)
@@ -1402,96 +922,105 @@ func _paint() -> void :
 		if not down:
 			p.y += sin(t * 4.0 + i * 1.7) * 3.0
 		var u: Dictionary = team[i]
-		if u["role"] == "carroca":
-			art.cart(p, 46.0, fx_hit[sl] / 0.3, down)
-		else:
-			art.beast(p, 46.0, u["kind"], u["color"], 1.0, fx_hit[sl] / 0.3, down)
 		var bp: = _team_pos(i)
-		art.bar(Rect2(bp.x - 58, bp.y + 70, 116, 14), d_hp[i] if i < d_hp.size() else 0, d_max[i] if i < d_max.size() else 1, Color(0.35, 0.8, 0.3))
-		art.text(Vector2(bp.x + 8, bp.y + 64), u["name"], 16, Ui.PAPER, 5)
-		if u["role"] != "carroca":
-			art.role_badge(Vector2(bp.x - 62, bp.y + 58), u["role"], 10.0)
-
-	var cy: = 86.0
-	canvas.draw_style_box(flat_cached(Color(0.1, 0.06, 0.04, 0.45), 18), Rect2(8, 12, 246, 166 if d_oil >= 0 else 116))
-	_chip(Vector2(20, cy), "Ouro %d" % d_gold, Color(0.75, 0.55, 0.1))
-	if d_shield > 0:
-		_chip(Vector2(160, cy), "Escudo %d" % d_shield, DADOS.BLESS["lama"]["color"])
-	if d_oil >= 0:
-		var r: = Rect2(20, 128, 220, 16)
-		art.bar(r, d_oil, maxi(d_oil, int(lv["floors"]) * OIL_PER_FLOOR), Color(1.0, 0.8, 0.2))
-		art.text(Vector2(130, 164), "Óleo do lampião" if d_oil > 0 else "ESCURO!", 16, Ui.PAPER if d_oil > 0 else Color(1, 0.5, 0.4), 5)
-	var rx: = 24.0
-	for id: String in run.get("relics", []):
-		art.relic_icon(Vector2(rx, 34), 15.0, id)
-		rx += 38.0
-	for c: String in run.get("curses", []):
-		art.curse_icon(Vector2(rx, 34), 15.0, c, true)
-		rx += 38.0
-	for f: Dictionary in floaters:
-		var a: float = 1.0 - f["t"] / 0.9
-		var c2: Color = f["col"]
-		c2.a = a
-		art.text(f["p"] + Vector2(0, - f["t"] * 50.0), f["text"], 40 if f["big"] else 30, c2, 8, Color(INK, a))
-	_log_panel()
-	_bless_panel()
-	_reward_panel()
-	if phase == "banner":
-		var a2: = clampf(phase_t * 3.0, 0.0, 1.0)
-		art.text(Vector2(640, 250), "ANDAR %d" % (int(lv["andar0"]) + int(run["i"]) + 1), 72, Color(Ui.GOLD, a2), 12, Color(INK, a2))
-		var sub: = _cap(_event_title(ev_kind)) if ev_kind != "" else ("Chefe! " if enemy["boss"] else "") + String(enemy["name"]) + " aparece!"
-		art.text(Vector2(640, 300), sub, 30, Color(Ui.PAPER, a2), 8, Color(INK, a2))
-		art.text(Vector2(640, 334), "%s · %d de %d nesta expedição" % [DADOS.DUNGEONS[lv["world"]]["name"], int(run["i"]) + 1, int(lv["floors"])], 20, Color(Ui.GOLD, a2), 6, Color(INK, a2))
-	elif phase == "pick":
-		_paint_pick()
-	elif phase == "event":
-		_paint_event()
-	elif phase == "end":
-		_paint_end()
+		if u["role"] == "heroi":
+			var hs: = 170.0
+			if down:
+				art.ell(bp + Vector2(0, 60), 60, 14, Color(0, 0, 0, 0.3))
+				art.tomb(bp + Vector2(0, 20), 40.0, String(u["name"]))
+			else:
+				HEROIS.draw(canvas, String(u["hid"]), int(u["lvl"]), Rect2(p - Vector2(hs, hs) * 0.5 - Vector2(0, 14), Vector2(hs, hs)), t)
+				if fx_hit[sl] > 0.0:
+					canvas.draw_circle(p, 60, Color(1, 1, 1, fx_hit[sl] / 0.3 * 0.5))
+			art.bar(Rect2(bp.x - 70, bp.y + 78, 140, 16), d_hp[i] if i < d_hp.size() else 0, d_max[i] if i < d_max.size() else 1, Color(0.35, 0.8, 0.3))
+			art.text(Vector2(bp.x, bp.y + 116), u["name"], 17, Ui.GOLD, 5)
+		else:
+			art.beast(p, 40.0, u["kind"], u["color"], 1.0, fx_hit[sl] / 0.3, down)
+			art.bar(Rect2(bp.x - 52, bp.y + 60, 104, 13), d_hp[i] if i < d_hp.size() else 0, d_max[i] if i < d_max.size() else 1, Color(0.35, 0.8, 0.3))
+			art.text(Vector2(bp.x + 8, bp.y + 56), u["name"], 15, Ui.PAPER, 5)
+			art.role_badge(Vector2(bp.x - 56, bp.y + 50), u["role"], 9.0)
 
 
-func _progress() -> void :
-	var n: int = lv["floors"]
-	var gap: = 46.0
+func _paint_foes() -> void:
+	var fhp: Array = d_f.get("fhp", [])
+	for j in fhp.size():
+		var hpj: int = int(fhp[j])
+		if hpj <= 0 and not (phase == "fight" and fx_hit[_slot(SIM.FOE + j)] > 0.0):
+			continue
+		var p: = _foe_pos(j)
+		var sl: = _slot(SIM.FOE + j)
+		if fx_lunge[sl] > 0.0:
+			p.x -= sin((1.0 - fx_lunge[sl] / 0.3) * PI) * 60.0
+		if fx_hit[sl] > 0.0:
+			p.x += sin(t * 70.0) * 7.0
+		var fb: = int(d_f["fb"][j])
+		var kind: String = d_f["fk"][j]
+		var minion: bool = bool(DADOS.ENEMIES.get(kind, {}).get("minion", false))
+		var er: = 84.0 if fb == 2 else (70.0 if fb == 1 else (40.0 if minion else 56.0))
+		if (d_f["fhp"] as Array).size() >= 3 and fb < 2:
+			er *= 0.88
+		art.enemy(p + Vector2(0, sin(t * 3.0 + j) * 4.0), er, kind, fx_hit[sl] / 0.3)
+		var bp: = _foe_pos(j)
+		var bw: = 170.0 if fb == 2 else 130.0
+		art.bar(Rect2(bp.x - bw * 0.5, bp.y + er + 14, bw, 14), hpj, int(d_f["fmax"][j]), Color(0.9, 0.3, 0.25))
+		if int(d_f["fsh"][j]) > 0:
+			art.text(Vector2(bp.x + bw * 0.5 + 18, bp.y + er + 28), "+%d" % int(d_f["fsh"][j]), 15, Color(0.6, 0.85, 1.0), 4)
+		art.text(Vector2(bp.x, bp.y + er + 48), d_f["fn"][j], 16 if fb < 2 else 20, Ui.PAPER if fb < 2 else Ui.GOLD, 5)
+		var fz: = int(d_f["fz"][j])
+		if fz >= 0 and hpj > 0:
+			art.fuse_badge(bp + Vector2(er * 0.7, -er * 0.9), 16.0, fz)
+		if fb == 2:
+			art.crown(bp + Vector2(0, -er - 18), 16.0)
+
+
+func _hud() -> void:
+	canvas.draw_style_box(flat_cached(Color(0.1, 0.06, 0.04, 0.45), 18), Rect2(8, 100, 236, 52))
+	_chip(Vector2(18, 110), "Ouro %d" % d_gold, Color(0.75, 0.55, 0.1))
+	if d_sh > 0 and phase == "fight":
+		_chip(Vector2(130, 110), "Escudo %d" % d_sh, DADOS.BLESS["lama"]["color"].darkened(0.2))
+
+
+func _map_strip() -> void:
+	var rows: Array = rn["map"][int(rn["act"])]
+	var n: = rows.size()
+	var gap: = 52.0
 	var x0: = 640.0 - (n - 1) * gap * 0.5
-	canvas.draw_line(Vector2(x0, 40), Vector2(x0 + (n - 1) * gap, 40), INK, 6.0)
-	var cur: int = run.get("i", 0)
-	canvas.draw_style_box(flat_cached(Color(0.1, 0.06, 0.04, 0.45), 18), Rect2(x0 - 34, 12, (n - 1) * gap + 68, 80))
+	canvas.draw_style_box(flat_cached(Color(0.1, 0.06, 0.04, 0.5), 18), Rect2(x0 - 40, 8, (n - 1) * gap + 80, 84))
+	canvas.draw_line(Vector2(x0, 38), Vector2(x0 + (n - 1) * gap, 38), INK, 6.0)
+	var cur: = int(rn["step"])
 	for i in n:
-		var c: = Vector2(x0 + i * gap, 40)
-		var ft: String = lv["plan"][i]
-		var big: = ft == "chefe" or ft == "elite"
-		var r: = 13.0 if big else 10.0
+		var c: = Vector2(x0 + i * gap, 38)
+		var boss: = i == n - 1
+		var r: = 14.0 if boss else 11.0
 		var col: = Color(0.6, 0.6, 0.55)
-		if i < d_cleared:
+		var tp: = ""
+		if i < cur or (i == cur and phase not in ["map"] and not rn["over"]) or (rn["over"] and rn["won"]):
 			col = Ui.GOLD
-		elif i == cur:
+		if i == cur and phase == "map":
 			col = Color(1, 1, 1)
 			r += 2.0 + sin(t * 6.0) * 1.5
-		elif ft == "chefe":
-			col = Color(0.85, 0.3, 0.25)
-		elif ft.begins_with("evento"):
-			col = Color(0.55, 0.75, 0.95)
+		if boss:
+			tp = "chefe"
+			if i > cur:
+				col = Color(0.85, 0.3, 0.25)
 		canvas.draw_circle(c, r + 3, INK)
 		canvas.draw_circle(c, r, col)
-		if ft == "chefe":
-			art.crown(c + Vector2(0, - r - 6), 8.0)
-		elif ft.begins_with("evento"):
-			art.text(c + Vector2(0, 6), "?", 16, INK)
-		elif ft == "elite":
-			art.text(c + Vector2(0, 6), "!", 16, INK)
-	art.text(Vector2(640, 82), "%s · andar %d de %d" % [lv["name"], mini(cur + 1, n), n], 18, Ui.PAPER, 6)
+		if boss:
+			art.crown(c + Vector2(0, -r - 6), 8.0)
+	var dd: Dictionary = DADOS.DUNGEONS[int(rn["dungeon"])]
+	art.text(Vector2(640, 80), "%s · andar %d de 2 · sala %d de %d" % [dd["name"], int(rn["act"]) + 1, mini(cur + 1, n), n], 18, Ui.PAPER, 6)
 
 
-func _chip(p: Vector2, s: String, col: Color, centered: = false) -> void :
-	var w: = font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x + 24
+func _chip(p: Vector2, s: String, col: Color, centered: = false, fs: = 17) -> float:
+	var w: = font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x + 24
 	if centered:
 		p.x -= w * 0.5
-	canvas.draw_style_box(sbox_cached(col, INK, 12, 3), Rect2(p, Vector2(w, 32)))
-	canvas.draw_string(font, p + Vector2(12, 23), s, HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(1, 1, 1))
+	canvas.draw_style_box(sbox_cached(col, INK, 12, 3), Rect2(p, Vector2(w, fs + 15)))
+	canvas.draw_string(font, p + Vector2(12, fs + 6), s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(1, 1, 1))
+	return w
 
 
-func _log_panel() -> void :
+func _log_panel() -> void:
 	var r: = Rect2(330, 452, 620, 180)
 	canvas.draw_style_box(sb_log, r)
 	var n: = mini(6, logs.size())
@@ -1501,44 +1030,61 @@ func _log_panel() -> void :
 		var newest: = j == n - 1
 		var col: = INK
 		match ev.get("type", ""):
-			"ehit", "fall", "lose", "dark": col = Color(0.72, 0.18, 0.12)
-			"heal": col = Color(0.15, 0.5, 0.15)
-			"win", "bless": col = Color(0.55, 0.38, 0.02)
-			"floor", "info", "miss": col = Color(0.2, 0.36, 0.6)
+			"ehit", "fall", "lose": col = Color(0.72, 0.18, 0.12)
+			"heal", "eheal": col = Color(0.15, 0.5, 0.15)
+			"win", "bless", "kill": col = Color(0.55, 0.38, 0.02)
+			"floor", "info", "miss", "summon": col = Color(0.2, 0.36, 0.6)
 		col.a = 1.0 if newest else 0.45 + 0.55 * j / float(maxi(1, n - 1))
 		canvas.draw_circle(Vector2(r.position.x + 20, y - 6), 4, col)
 		canvas.draw_string(font, Vector2(r.position.x + 32, y), ev["text"], HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 44, 17 if newest else 16, col)
 
 
-func _bless_panel() -> void :
+func _relic_panel() -> void:
 	var r: = Rect2(16, 452, 300, 180)
 	canvas.draw_style_box(sb_log, r)
-	canvas.draw_string(font, Vector2(r.position.x + 16, r.position.y + 28), "Bênçãos", HORIZONTAL_ALIGNMENT_LEFT, -1, 19, INK)
-	var got: Dictionary = run.get("got", {})
-	if got.is_empty():
+	var rels: Array = rn.get("relics", [])
+	canvas.draw_string(font, Vector2(r.position.x + 16, r.position.y + 28), "Relíquias (%d)" % rels.size(), HORIZONTAL_ALIGNMENT_LEFT, -1, 19, INK)
+	if rels.is_empty():
 		canvas.draw_string(font, Vector2(r.position.x + 16, r.position.y + 62), "Nenhuma ainda.", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(INK, 0.6))
-		canvas.draw_string(font, Vector2(r.position.x + 16, r.position.y + 86), "Uma a cada andar vencido.", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(INK, 0.6))
-		return
-	var j: = 0
-	for id: String in DADOS.BLESS_ORDER:
-		if not got.has(id):
+	for k in mini(rels.size(), 14):
+		var c: = r.position + Vector2(30 + (k % 7) * 38, 58 + (k / 7) * 38)
+		art.relic_icon(c, 14.0, rels[k])
+	var sc: = SIM.set_counts(rels)
+	var x: = r.position.x + 12
+	var y: = r.position.y + 132
+	for sid: String in DADOS.SET_ORDER:
+		var n: = int(sc.get(sid, 0))
+		if n < 2:
 			continue
-		var c: = r.position + Vector2(26 + (j / 6) * 140, 52 + (j % 6) * 21)
-		art.bless_icon(c, 8.0, id)
-		var s: String = DADOS.BLESS[id]["short"] + (" ×%d" % got[id] if got[id] > 1 else "")
-		canvas.draw_string(font, c + Vector2(14, 6), s, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, INK)
-		j += 1
+		var s: = "%s %s" % [DADOS.SETS[sid]["name"], "x2" if n >= 3 else ""]
+		var w: = font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 16
+		if x + w > r.end.x - 8:
+			x = r.position.x + 12
+			y += 22
+			if y > r.end.y - 8:
+				break
+		canvas.draw_style_box(sbox_cached(DADOS.SETS[sid]["color"].darkened(0.25), INK, 9, 2), Rect2(x, y, w, 20))
+		canvas.draw_string(font, Vector2(x + 8, y + 15), s, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1, 1, 1))
+		x += w + 6
+	var nb: = 0
+	for id: String in rn.get("got", {}):
+		nb += int(rn["got"][id])
+	if nb > 0:
+		canvas.draw_string(font, Vector2(r.end.x - 120, r.position.y + 28), "Bênçãos %d" % nb, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.55, 0.38, 0.02))
 
 
-func _reward_panel() -> void :
+func _reward_panel() -> void:
 	var r: = Rect2(966, 452, 298, 180)
 	canvas.draw_style_box(sb_log, r)
 	canvas.draw_string(font, Vector2(r.position.x + 16, r.position.y + 28), "Prêmio até aqui", HORIZONTAL_ALIGNMENT_LEFT, -1, 19, INK)
-	_reward_list(r.position + Vector2(26, 56), rewards_for(lv, d_cleared, false, d_gold, curse_bonus(run.get("curses", []))))
+	var tmp: = rn.duplicate()
+	tmp["won"] = false
+	_reward_list(r.position + Vector2(26, 56), SIM.rewards_for(tmp))
+	canvas.draw_string(font, r.position + Vector2(16, 168), "Bichos %d · Chefes %d" % [int(rn.get("kills", 0)), (rn.get("bosses", []) as Array).size()],
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(INK, 0.7))
 
 
-
-func _reward_list(p: Vector2, rw: Dictionary) -> void :
+func _reward_list(p: Vector2, rw: Dictionary) -> void:
 	var j: = 0
 	for k: String in ["moedas", "ovos", "leite", "chave"]:
 		if not rw.has(k) or rw[k] <= 0:
@@ -1549,12 +1095,10 @@ func _reward_list(p: Vector2, rw: Dictionary) -> void :
 		canvas.draw_string(font, c + Vector2(16, 6), "%s: %d" % [D.RES_NAME[k], rw[k]], HORIZONTAL_ALIGNMENT_LEFT, -1, 17, INK)
 		j += 1
 	if j == 0:
-		canvas.draw_string(font, p + Vector2(-10, 6), "Vença um andar para ganhar.", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(INK, 0.6))
-	if run.get("curses", []).size() > 0:
-		canvas.draw_string(font, p + Vector2(-10, maxi(j, 1) * 22 + 12), "Maldições: +%d%%" % roundi(curse_bonus(run["curses"]) * 100), HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.45, 0.15, 0.55))
+		canvas.draw_string(font, p + Vector2(-10, 6), "Vença uma sala para ganhar.", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(INK, 0.6))
 
 
-func _reward_row(p: Vector2, rw: Dictionary, sz: int) -> void :
+func _reward_row(p: Vector2, rw: Dictionary, sz: int) -> void:
 	var x: = p.x
 	for k: String in ["moedas", "ovos", "leite", "chave"]:
 		if not rw.has(k) or rw[k] <= 0:
@@ -1567,92 +1111,8 @@ func _reward_row(p: Vector2, rw: Dictionary, sz: int) -> void :
 		x += sz * 1.6 + font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, sz + 2).x + 14
 
 
-func _paint_team_select() -> void :
-	canvas.draw_rect(Rect2(Vector2(-400, - TOP), Vector2(2080, 800)), Color(0, 0, 0, 0.3))
-	var var_name: String = DADOS.VARIANT_NAME[lv["variant"]]
-	var boss_txt: = ""
-	if String(lv["boss"]) != "":
-		boss_txt = " · Chefe: " + String(DADOS.ENEMIES[lv["boss"]]["name"])
-	art.text(Vector2(640, 32), "%s %d: %s · %s" % [DADOS.DUNGEONS[lv["world"]]["name"], lv["j"], lv["name"], var_name], 28, Ui.GOLD, 8)
-	var deep: Dictionary = progress().get("meta", {}).get("deep", {})
-	var rec: = int(deep.get(str(lv["world"]), 0))
-	art.text(Vector2(640, 62), "%d andares%s. %s%s" % [lv["floors"], boss_txt, DADOS.VARIANT_DESC[lv["variant"]], 
-		("  Recorde: andar %d." % rec) if rec > 0 else ""], 17, Ui.PAPER, 5)
-
-	if cands.is_empty():
-		var c: = Rect2(560, 86, 160, 262)
-		canvas.draw_style_box(sb_card_on, c)
-		var hen: = emperor_hen()
-		art.beast(c.position + Vector2(80, 108), 50.0, "galinha", hen["color"], 1.0, 0.0, false)
-		art.crown(c.position + Vector2(80, 46), 22.0)
-		art.text(c.position + Vector2(80, 196), "Galinha do", 18, INK)
-		art.text(c.position + Vector2(80, 218), "Imperador", 18, INK)
-		art.text(c.position + Vector2(80, 246), "Vida %d · Atq %d" % [hen["max"], hen["atk"]], 14, Color(INK, 0.75))
-		art.text(Vector2(640, 382), "A fazenda ainda não tem bichos. A galinha do Imperador vai sozinha!", 18, Ui.PAPER, 6)
-	var per_row: = 8
-	var cw: = 140.0
-	var ch: = 150.0
-	var gap: = 12.0
-	for i in cands.size():
-		var row: = i / per_row
-		var in_row: = mini(per_row, cands.size() - row * per_row)
-		var x0: = 640.0 - (in_row * cw + (in_row - 1) * gap) * 0.5
-		var rect: = Rect2(x0 + (i % per_row) * (cw + gap), 84 + row * (ch + 12), cw, ch)
-		hits.append([rect, "cand", i])
-		var on: = i in picked
-		canvas.draw_style_box(sb_shadow, Rect2(rect.position + Vector2(4, 7), rect.size))
-		canvas.draw_style_box(sb_card_on if on else sb_card, rect)
-		var u: Dictionary = cands[i]
-		art.beast(rect.position + Vector2(cw * 0.5, 50), 29.0, u["kind"], u["color"], 1.0, 0.0, false)
-		art.text(rect.position + Vector2(cw * 0.5, 102), u["name"], 17, INK)
-		art.text(rect.position + Vector2(cw * 0.5, 120), DADOS.ROLE_NAME[u["role"]], 14, DADOS.ROLE_COLOR[u["role"]].darkened(0.3))
-		art.text(rect.position + Vector2(cw * 0.5, 137), "Nv%d · %d vida · %d atq" % [u["lvl"], u["max"], u["atk"]], 12, Color(INK, 0.75))
-		art.role_badge(rect.position + Vector2(18, 20), u["role"], 10.0)
-		if on:
-			var cc: = rect.position + Vector2(cw - 16, 16)
-			canvas.draw_circle(cc, 16, INK)
-			canvas.draw_circle(cc, 13, Ui.GREEN)
-			art.text(cc + Vector2(0, 7), str(picked.find(i) + 1), 19, Color(1, 1, 1))
-
-	art.text(Vector2(640, 418), "Relíquias: leve %d (%d de %d achadas)" % [slots, owned.size(), DADOS.RELIC_ORDER.size()], 17, Ui.PAPER, 5)
-	var rw: = 142.0
-	var rx0: = 640.0 - (DADOS.RELIC_ORDER.size() * rw + (DADOS.RELIC_ORDER.size() - 1) * 8) * 0.5
-	for k in DADOS.RELIC_ORDER.size():
-		var id: String = DADOS.RELIC_ORDER[k]
-		var have: = id in owned
-		var r: = Rect2(rx0 + k * (rw + 8), 426, rw, 50)
-		hits.append([r, "relic", k])
-		canvas.draw_style_box(sb_chip_on if id in relic_on else (sb_chip if have else sb_card_off), r)
-		art.relic_icon(r.position + Vector2(24, 25), 15.0, id, have)
-		var nm: String = DADOS.RELICS[id]["name"] if have else ("Chefe: fase %d" % int(DADOS.RELICS[id].get("from", 0)) if DADOS.RELICS[id].has("from") else "Na loja")
-		var one: = font.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x <= rw - 52
-		canvas.draw_multiline_string(font, r.position + Vector2(44, 30 if one else 21), nm, HORIZONTAL_ALIGNMENT_LEFT, rw - 50, 13, 2, INK if have else Color(INK, 0.55))
-
-	art.text(Vector2(640, 498), "Maldições: mais difícil, mais prêmio e a 3ª estrela", 17, Ui.PAPER, 5)
-	var cw2: = 196.0
-	var n2: = DADOS.CURSE_ORDER.size() + 1
-	var cx0: = 640.0 - (n2 * cw2 + (n2 - 1) * 10) * 0.5
-	for k in DADOS.CURSE_ORDER.size():
-		var cid: String = DADOS.CURSE_ORDER[k]
-		var r: = Rect2(cx0 + k * (cw2 + 10), 506, cw2, 48)
-		hits.append([r, "curse", k])
-		var on: = cid in curse_on
-		canvas.draw_style_box(sb_curse_on if on else sb_chip, r)
-		art.curse_icon(r.position + Vector2(24, 24), 15.0, cid, on)
-		canvas.draw_string(font, r.position + Vector2(44, 21), DADOS.CURSES[cid]["name"], HORIZONTAL_ALIGNMENT_LEFT, -1, 16, INK)
-		canvas.draw_string(font, r.position + Vector2(44, 40), "+%d%% prêmio" % roundi(DADOS.CURSES[cid]["bonus"] * 100), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.45, 0.15, 0.55))
-	var rr: = Rect2(cx0 + DADOS.CURSE_ORDER.size() * (cw2 + 10), 506, cw2, 48)
-	hits.append([rr, "racao", 0])
-	var nr: = item_count("racao")
-	canvas.draw_style_box(sb_chip_on if racao_on else (sb_chip if nr > 0 else sb_card_off), rr)
-	art.event_icon(rr.position + Vector2(24, 24), 15.0, "cura")
-	canvas.draw_string(font, rr.position + Vector2(44, 21), "Ração Reforçada", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, INK)
-	canvas.draw_string(font, rr.position + Vector2(44, 40), ("Ligada! (tem %d)" % nr) if racao_on else ("Você tem %d" % nr if nr > 0 else "Na loja"), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(INK, 0.7))
-
-	var hint: = hint_txt
-	if hint == "":
-		hint = "Toque nos bichos (até 3). Tanque segura, curandeiro cura, brigão bate." if picked.is_empty() else "%d de %d escolhidos. Toque numa relíquia para levar." % [picked.size(), MAX_TEAM]
-	canvas.draw_multiline_string(font, Vector2(30, 592), hint, HORIZONTAL_ALIGNMENT_LEFT, 980, 17, 2, Ui.PAPER)
+func _dim() -> void:
+	canvas.draw_rect(Rect2(Vector2(-400, -TOP), Vector2(2080, 800)), Color(0.05, 0.03, 0.02, 0.55))
 
 
 func _cards(n: int, w: float) -> Array:
@@ -1664,17 +1124,59 @@ func _cards(n: int, w: float) -> Array:
 	return out
 
 
-func _paint_pick() -> void :
-	canvas.draw_rect(Rect2(Vector2(-400, - TOP), Vector2(2080, 800)), Color(0.05, 0.03, 0.02, 0.55))
-	var title: = "Andar %d de %d vencido! Escolha uma bênção" % [int(run["i"]), int(lv["floors"])]
-	if picks_left > 0:
-		title = "Bênção de partida (%d de %d)" % [int(run["picks"]) - picks_left + 1, int(run["picks"])]
-	art.text(Vector2(640, 96), title, 34, Ui.GOLD, 9)
-	var xs: = _cards(offers.size(), 300.0)
+func _paint_banner() -> void:
+	var a2: = clampf(phase_t * 3.0, 0.0, 1.0)
+	var tp: = String(room.get("type", ""))
+	var title: = String(DADOS.ROOMS.get(tp, {}).get("name", "Sala")).to_upper()
+	var sub: = ""
+	if tp in ["luta", "elite", "chefe"] and not d_f.is_empty():
+		sub = " e ".join(PackedStringArray(d_f["fn"])) + (" aparece!" if (d_f["fn"] as Array).size() == 1 else " aparecem!")
+		if tp == "chefe":
+			title = "CHEFE!" if int(rn["act"]) == SIM.ACTS - 1 else "CHEFE DO ANDAR!"
+	else:
+		sub = _event_title(ev_kind).capitalize()
+	art.text(Vector2(640, 250), title, 72, Color(Ui.GOLD, a2), 12, Color(INK, a2))
+	art.text(Vector2(640, 300), sub, 28, Color(Ui.PAPER, a2), 8, Color(INK, a2))
+
+
+func _paint_map() -> void:
+	_dim()
+	var boss_row: = SIM.is_boss_row(rn)
+	var title: = "Escolha uma porta" if not boss_row else ("O chefe final espera!" if int(rn["act"]) == SIM.ACTS - 1 else "O chefe do andar espera!")
+	art.text(Vector2(640, 128), title, 36, Ui.GOLD, 9)
+	art.text(Vector2(640, 158), "Andar %d de 2 · sala %d de %d" % [int(rn["act"]) + 1, int(rn["step"]) + 1, int(rn["steps"]) + 1], 19, Ui.PAPER, 5)
+	var row: = SIM.cur_row(rn)
+	var w: = 300.0
+	var xs: = _cards(row.size(), w)
+	for i in row.size():
+		var d: Dictionary = row[i]
+		var tp: = String(d["type"])
+		var on: = i == hover
+		var rect: = Rect2(xs[i], 176 - (12 if on else 0), w, 262)
+		hits.append([rect, "door", i])
+		canvas.draw_style_box(sb_shadow, Rect2(rect.position + Vector2(6, 12), rect.size))
+		canvas.draw_style_box(sb_card_on if on else sb_card, rect)
+		var rc: Dictionary = DADOS.ROOMS[tp]
+		art.door(rect.position + Vector2(w * 0.5, 104), 70.0, tp, rc["color"])
+		if tp == "chefe":
+			var bk: = String(d["boss"])
+			art.enemy(rect.position + Vector2(w * 0.5, 104), 44.0, bk, 0.0)
+			art.text(rect.position + Vector2(w * 0.5, 196), String(DADOS.ENEMIES[bk]["name"]), 24, INK)
+			art.wrap(rect.position + Vector2(16, 222), String(DADOS.AI_NAME.get(DADOS.ENEMIES[bk]["ai"], DADOS.TRAIT_NAME.get(DADOS.ENEMIES[bk]["trait"], "Chefão"))), w - 32, 17, Color(INK, 0.75))
+		else:
+			art.text(rect.position + Vector2(w * 0.5, 196), rc["name"], 26, INK)
+			art.wrap(rect.position + Vector2(16, 220), rc["desc"], w - 32, 17, Color(INK, 0.75))
+
+
+func _paint_pick() -> void:
+	_dim()
+	art.text(Vector2(640, 128), "Sala vencida! Escolha uma bênção", 34, Ui.GOLD, 9)
+	var w: = 300.0 if offers.size() <= 3 else 240.0
+	var xs: = _cards(offers.size(), w)
 	for i in offers.size():
 		var id: String = offers[i]
 		var on: = i == hover
-		var rect: = Rect2(xs[i], 130 - (12 if on else 0), 300, 290)
+		var rect: = Rect2(xs[i], 150 - (12 if on else 0), w, 290)
 		hits.append([rect, "bless", i])
 		canvas.draw_style_box(sb_shadow, Rect2(rect.position + Vector2(6, 12), rect.size))
 		canvas.draw_style_box(sb_card_on if on else sb_card, rect)
@@ -1686,84 +1188,197 @@ func _paint_pick() -> void :
 			var a: = k * TAU / 12.0 + t * 0.4
 			canvas.draw_line(cc + Vector2.from_angle(a) * 46, cc + Vector2.from_angle(a) * 64, Color(1, 1, 1, 0.55), 4.0)
 		art.bless_icon(cc, 40.0, id)
-		art.text(rect.position + Vector2(150, 180), b["name"], 26, INK)
-		art.wrap(rect.position + Vector2(24, 214), b["desc"], 252, 19, Color(INK, 0.8))
-		var got: Dictionary = run["got"]
+		art.text(rect.position + Vector2(w * 0.5, 180), b["name"], 24, INK)
+		art.wrap(rect.position + Vector2(18, 214), b["desc"], w - 36, 19, Color(INK, 0.8))
+		var got: Dictionary = rn["got"]
 		if got.has(id):
-			art.text(rect.position + Vector2(150, 272), "Você já tem: %d" % got[id], 16, Color(INK, 0.55))
+			art.text(rect.position + Vector2(w * 0.5, 272), "Você já tem: %d" % got[id], 16, Color(INK, 0.55))
 
 
-func _paint_event() -> void :
-	canvas.draw_rect(Rect2(Vector2(-400, - TOP), Vector2(2080, 800)), Color(0.05, 0.03, 0.02, 0.55))
-	art.text(Vector2(640, 96), _cap(_event_title(ev_kind)), 36, Ui.GOLD, 9)
-	art.text(Vector2(640, 124), "Ouro: %d" % int(run["gold"]), 20, Ui.PAPER, 5)
+func _paint_relic_pick() -> void:
+	_dim()
+	var title: = "Baú do tesouro! Escolha uma relíquia" if String(room.get("type", "")) == "tesouro" else "O chefe largou relíquias! Escolha uma"
+	art.text(Vector2(640, 128), title, 34, Ui.GOLD, 9)
+	var sc: = SIM.set_counts(rn["relics"])
+	var w: = 300.0
+	var xs: = _cards(relic_offers.size(), w)
+	for i in relic_offers.size():
+		var id: String = relic_offers[i]
+		var on: = i == hover
+		var rect: = Rect2(xs[i], 150 - (12 if on else 0), w, 290)
+		hits.append([rect, "relic_pick", i])
+		canvas.draw_style_box(sb_shadow, Rect2(rect.position + Vector2(6, 12), rect.size))
+		canvas.draw_style_box(sb_card_on if on else sb_card, rect)
+		var rl: Dictionary = DADOS.RELICS[id]
+		var sid: String = rl["set"]
+		var band: = Rect2(rect.position + Vector2(10, 10), Vector2(w - 20, 124))
+		canvas.draw_rect(band, Color(DADOS.SETS[sid]["color"], 0.4))
+		var cc: = band.get_center()
+		for k in 10:
+			var a: = k * TAU / 10.0 - t * 0.5
+			canvas.draw_line(cc + Vector2.from_angle(a) * 42, cc + Vector2.from_angle(a) * 58, Color(1, 1, 0.8, 0.6), 4.0)
+		art.relic_icon(cc, 36.0, id)
+		art.text(rect.position + Vector2(w * 0.5, 172), rl["name"], 23, INK)
+		art.wrap(rect.position + Vector2(18, 200), rl["desc"], w - 36, 18, Color(INK, 0.8), 2)
+		var have: = int(sc.get(sid, 0))
+		var s: = "Conjunto %s: %d/2 para a sinergia" % [DADOS.SETS[sid]["name"], have + 1] if have + 1 < 2 else \
+			"Sinergia %s! %s" % [DADOS.SETS[sid]["name"], DADOS.SETS[sid]["desc"]]
+		art.wrap(rect.position + Vector2(14, 250), s, w - 28, 15, Color(0.45, 0.2, 0.55) if have + 1 >= 2 else Color(INK, 0.55), 2)
+
+
+func _paint_event() -> void:
+	_dim()
+	art.text(Vector2(640, 128), _event_title(ev_kind).capitalize(), 36, Ui.GOLD, 9)
+	art.text(Vector2(640, 156), "Ouro: %d" % int(rn["gold"]), 20, Ui.PAPER, 5)
 	var n: = ev_opts.size()
-	var w: = 280.0 if n <= 3 else 250.0
+	var w: = 280.0 if n <= 3 else 236.0
 	var xs: = _cards(n, w)
 	for i in n:
 		var o: Dictionary = ev_opts[i]
-		var ok: = can_take(run, o)
+		var ok: = SIM.can_take(rn, o)
 		var on: = i == hover
-		var rect: = Rect2(xs[i], 146 - (12 if on else 0), w, 280)
+		var rect: = Rect2(xs[i], 172 - (12 if on else 0), w, 266)
 		hits.append([rect, "event", i])
 		canvas.draw_style_box(sb_shadow, Rect2(rect.position + Vector2(6, 12), rect.size))
 		canvas.draw_style_box(sb_card_on if on else (sb_card if ok else sb_card_off), rect)
-		var band: = Rect2(rect.position + Vector2(10, 10), Vector2(w - 20, 110))
+		var band: = Rect2(rect.position + Vector2(10, 10), Vector2(w - 20, 104))
 		canvas.draw_rect(band, Color(1, 1, 1, 0.3))
-		if o.get("icon", "") == "bless":
-			art.bless_icon(band.get_center(), 36.0, o["bless"])
-		else:
-			art.event_icon(band.get_center(), 40.0, o.get("icon", ""))
-		art.text(rect.position + Vector2(w * 0.5, 156), o["name"], 23, INK)
-		art.wrap(rect.position + Vector2(16, 186), o["desc"], w - 32, 17, Color(INK, 0.8))
+		match String(o.get("icon", "")):
+			"bless":
+				art.bless_icon(band.get_center(), 34.0, o["bless"])
+			"relic":
+				art.relic_icon(band.get_center(), 34.0, o["relic"])
+			"sopa":
+				art.soup(band.get_center(), 38.0)
+			_:
+				art.event_icon(band.get_center(), 38.0, o.get("icon", ""))
+		art.text(rect.position + Vector2(w * 0.5, 148), o["name"], 22, INK)
+		art.wrap(rect.position + Vector2(14, 176), o["desc"], w - 28, 16, Color(INK, 0.8))
 		var price: = int(o.get("price", 0))
 		if price > 0:
-			art.text(rect.position + Vector2(w * 0.5, 266), "Custa %d de ouro" % price, 18, Color(0.55, 0.38, 0.02) if ok else Color(0.7, 0.2, 0.15))
+			art.text(rect.position + Vector2(w * 0.5, 252), "Custa %d de ouro" % price, 18, Color(0.55, 0.38, 0.02) if ok else Color(0.7, 0.2, 0.15))
 
 
-func _paint_end() -> void :
-	canvas.draw_rect(Rect2(Vector2(-400, - TOP), Vector2(2080, 800)), Color(0.05, 0.03, 0.02, 0.5))
-	var won: bool = run["won"]
-	var r: = Rect2(370, 60, 540, 400)
+func _paint_end() -> void:
+	canvas.draw_rect(Rect2(Vector2(-400, -TOP), Vector2(2080, 800)), Color(0.05, 0.03, 0.02, 0.5))
+	var won: bool = rn["won"]
+	var r: = Rect2(370, 40, 540, 420)
 	canvas.draw_style_box(sb_shadow, Rect2(r.position + Vector2(6, 12), r.size))
 	canvas.draw_style_box(sb_card_on if won else sb_card, r)
 	if won:
-		art.text(Vector2(640, 118), "VITÓRIA!", 56, Ui.GOLD, 10)
-		var sub: = "%s concluída." % lv["name"]
-		if int(lv["tier"]) == CHAVE_LEVEL:
+		art.text(Vector2(640, 98), "VITÓRIA!", 56, Ui.GOLD, 10)
+		var sub: = "%s derrotado!" % DADOS.ENEMIES[rn["final"]]["name"]
+		if String(rn["final"]) == "jacare":
 			sub = "O Jacaré Barão entregou a Chave de Ponte!"
-		art.text(Vector2(640, 152), sub, 20, INK)
+		art.text(Vector2(640, 132), sub, 20, INK)
 	else:
-		art.text(Vector2(640, 118), "A equipe caiu!", 48, Color(0.85, 0.3, 0.22), 9)
-		art.text(Vector2(640, 152), "Chegou ao andar %d de %d." % [int(run["i"]) + 1, lv["floors"]], 22, INK)
-
+		art.text(Vector2(640, 98), "A equipe caiu!", 48, Color(0.85, 0.3, 0.22), 9)
+		art.text(Vector2(640, 132), "Chegou à sala %d (andar %d)." % [int(rn["rooms"]), int(rn["act"]) + 1], 22, INK)
 	var stars: int = end_info.get("stars", 0)
 	for s in 3:
-		var c: = Vector2(580 + s * 60, 196)
-		_star(c, 24.0, Ui.GOLD if s < stars else Color(0.7, 0.66, 0.6))
-	var rules: = ["vencer", "ninguém desmaiar", "com maldição"]
-	art.text(Vector2(640, 238), " · ".join(rules), 14, Color(INK, 0.6))
-	for i in team.size():
-		var p: = Vector2(640 + (i - (team.size() - 1) * 0.5) * 100, 288)
-		if team[i]["role"] == "carroca":
-			art.cart(p, 28.0, 0.0, team[i]["hp"] <= 0)
-		else:
-			art.beast(p, 28.0, team[i]["kind"], team[i]["color"], 1.0, 0.0, team[i]["hp"] <= 0)
+		_star(Vector2(580 + s * 60, 172), 24.0, Ui.GOLD if s < stars else Color(0.7, 0.66, 0.6))
+	art.text(Vector2(640, 212), "vencer · ninguém desmaiar · Pimenta 2+", 14, Color(INK, 0.6))
+	var hp0: = Vector2(560, 268)
+	HEROIS.draw(canvas, String(team[0]["hid"]), int(team[0]["lvl"]), Rect2(hp0 - Vector2(48, 52), Vector2(96, 96)), t)
+	for i in range(1, team.size()):
+		art.beast(Vector2(640 + i * 70, 272), 24.0, team[i]["kind"], team[i]["color"], 1.0, 0.0, team[i]["hp"] <= 0)
+	var bs: Array = rn["bosses"]
+	var bx: = 640.0 - (bs.size() - 1) * 34.0
+	for k in bs.size():
+		art.enemy(Vector2(bx + k * 68, 336), 22.0, bs[k], 0.0)
+		art.crown(Vector2(bx + k * 68, 306), 8.0)
 	var rw: Dictionary = end_info.get("rewards", {})
 	var w: = 0.0
 	for k: String in rw:
 		if rw[k] > 0:
 			w += 20 * 1.6 + font.get_string_size(str(rw[k]), HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x + 14
-	art.text(Vector2(640, 350), "Prêmio:" if w > 0.0 else "Nada desta vez...", 20, Color(INK, 0.75))
-	_reward_row(Vector2(640 - w * 0.5 + 12, 376), rw, 20)
-	if new_relic != "":
-		art.relic_icon(Vector2(470, 425), 16.0, new_relic)
-		canvas.draw_string(font, Vector2(494, 432), "Relíquia nova: " + String(DADOS.RELICS[new_relic]["name"]) + "!", HORIZONTAL_ALIGNMENT_LEFT, 400, 20, Color(0.5, 0.2, 0.55))
+	art.text(Vector2(640, 378), "Prêmio:" if w > 0.0 else "Nada desta vez...", 20, Color(INK, 0.75))
+	_reward_row(Vector2(640 - w * 0.5 + 12, 402), rw, 20)
+	var fnd: Array = rn["found"]
+	if not fnd.is_empty():
+		var fx: = 640.0 - (mini(fnd.size(), 10) - 1) * 18.0
+		for k in mini(fnd.size(), 10):
+			art.relic_icon(Vector2(fx + k * 36, 438), 13.0, fnd[k])
 
 
-func _star(c: Vector2, r: float, col: Color) -> void :
+func _star(c: Vector2, r: float, col: Color) -> void:
 	var pts: = PackedVector2Array()
 	for k in 10:
-		var a: = - PI / 2 + k * PI / 5.0
+		var a: = -PI / 2 + k * PI / 5.0
 		pts.append(c + Vector2.from_angle(a) * (r if k % 2 == 0 else r * 0.45))
 	art.poly(pts, col, 3.0)
+
+
+# ---------------------------------------------------------------- tela de preparação
+
+func _paint_prep() -> void:
+	canvas.draw_rect(Rect2(Vector2(-400, -TOP), Vector2(2080, 800)), Color(0, 0, 0, 0.3))
+	var dd: Dictionary = DADOS.DUNGEONS[int(prev["dungeon"])]
+	art.text(Vector2(640, 32), "%s · clima %s" % [dd["name"], DADOS.CLIMAS[prev["clima"]]["name"]], 28, Ui.GOLD, 8)
+	art.text(Vector2(640, 60), "Chefe do meio: %s · Chefe final: %s · %d salas · %s" % [DADOS.ENEMIES[prev["mini"]]["name"],
+		DADOS.ENEMIES[prev["final"]]["name"], (int(prev["steps"]) + 1) * 2, DADOS.CLIMAS[prev["clima"]]["desc"]], 16, Ui.PAPER, 5)
+	# herói
+	var hr: = Rect2(30, 84, 300, 360)
+	canvas.draw_style_box(sb_shadow, Rect2(hr.position + Vector2(5, 9), hr.size))
+	canvas.draw_style_box(sb_card_on, hr)
+	HEROIS.draw(canvas, String(hero["id"]), int(hero["level"]), Rect2(hr.position + Vector2(55, 6), Vector2(190, 190)), t)
+	art.text(hr.position + Vector2(150, 222), String(hero["name"]), 24, INK)
+	art.text(hr.position + Vector2(150, 244), "Nível %d · Herói" % int(hero["level"]), 16, Color(0.6, 0.38, 0.04))
+	var s: Dictionary = hero["stats"]
+	art.text(hr.position + Vector2(150, 268), "Vida %d · Dano %d" % [roundi(float(s.get("hp", 0))), roundi(float(s.get("dano", 0)))], 16, Color(INK, 0.8))
+	art.wrap(hr.position + Vector2(14, 290), String(hero_def(String(hero["id"]))["desc"]), 272, 14, Color(INK, 0.75), 3)
+	var pw: Array = hero["powers"]
+	art.text(hr.position + Vector2(150, 350), "Poderes: %d de 2" % pw.size(), 14, Color(0.45, 0.2, 0.55))
+	# companheiros
+	art.text(Vector2(800, 96), "Bichos da fazenda que vão junto (até 2)", 18, Ui.PAPER, 5)
+	if cands.is_empty():
+		art.text(Vector2(800, 190), "A fazenda ainda não tem bichos: o herói vai sozinho!", 18, Ui.PAPER, 6)
+	var cw: = 104.0
+	var ch: = 122.0
+	var per: = 8
+	var n: = mini(cands.size(), per)
+	var x0: = 800.0 - (n * cw + (n - 1) * 8) * 0.5
+	for i in n:
+		var rect: = Rect2(x0 + i * (cw + 8), 108, cw, ch)
+		hits.append([rect, "cand", i])
+		var on: = i in picked
+		canvas.draw_style_box(sb_card_on if on else sb_card, rect)
+		var u: Dictionary = cands[i]
+		art.beast(rect.position + Vector2(cw * 0.5, 44), 24.0, u["kind"], u["color"], 1.0, 0.0, false)
+		art.text(rect.position + Vector2(cw * 0.5, 90), String(u["name"]).left(12), 14, INK)
+		art.text(rect.position + Vector2(cw * 0.5, 108), "%s · Nv%d" % [DADOS.ROLE_NAME[u["role"]], u["lvl"]], 12, DADOS.ROLE_COLOR[u["role"]].darkened(0.3))
+		if on:
+			var cc: = rect.position + Vector2(cw - 14, 14)
+			canvas.draw_circle(cc, 14, INK)
+			canvas.draw_circle(cc, 11, Ui.GREEN)
+			art.text(cc + Vector2(0, 6), str(picked.find(i) + 1), 16, Color(1, 1, 1))
+	# relíquias de partida
+	art.text(Vector2(800, 262), "Relíquias de partida: leve %d (%d de %d achadas)" % [slots, owned.size(), DADOS.RELIC_ORDER.size()], 17, Ui.PAPER, 5)
+	if owned.is_empty():
+		art.text(Vector2(800, 300), "Ache relíquias na masmorra ou compre na loja.", 16, Color(Ui.PAPER, 0.8), 4)
+	var rw: = 150.0
+	var per_r: = 5
+	for k in mini(owned.size(), 15):
+		var id: String = owned[k]
+		var row: = k / per_r
+		var in_row: = mini(per_r, owned.size() - row * per_r)
+		var rx0: = 800.0 - (in_row * rw + (in_row - 1) * 8) * 0.5
+		var r: = Rect2(rx0 + (k % per_r) * (rw + 8), 274 + row * 48, rw, 42)
+		hits.append([r, "relic", k])
+		canvas.draw_style_box(sb_chip_on if id in relic_on else sb_chip, r)
+		art.relic_icon(r.position + Vector2(22, 21), 13.0, id)
+		canvas.draw_multiline_string(font, r.position + Vector2(40, 18), DADOS.RELICS[id]["name"], HORIZONTAL_ALIGNMENT_LEFT, rw - 44, 13, 2, INK)
+	# ração e castelo
+	var rr: = Rect2(30, 456, 250, 48)
+	hits.append([rr, "racao", 0])
+	var nr: = item_count("racao")
+	canvas.draw_style_box(sb_chip_on if racao_on else (sb_chip if nr > 0 else sb_card_off), rr)
+	art.event_icon(rr.position + Vector2(24, 24), 15.0, "cura")
+	canvas.draw_string(font, rr.position + Vector2(44, 21), "Ração Reforçada", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, INK)
+	canvas.draw_string(font, rr.position + Vector2(44, 40), ("Ligada! (tem %d)" % nr) if racao_on else ("Você tem %d" % nr if nr > 0 else "Na loja"), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(INK, 0.7))
+	if _plv() < DADOS.CASTELO_PLV:
+		art.text(Vector2(640, 540), "Castelo das Nuvens: abre no nível %d do jogador" % DADOS.CASTELO_PLV, 16, Color(0.8, 0.9, 1.0), 4)
+	var hint: = hint_txt
+	if hint == "":
+		hint = "Toque nos bichos para levar (até 2) e nas relíquias de partida. Depois, Partir!"
+	canvas.draw_multiline_string(font, Vector2(300, 592), hint, HORIZONTAL_ALIGNMENT_LEFT, 700, 17, 2, Ui.PAPER)

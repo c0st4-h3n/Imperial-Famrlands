@@ -4,11 +4,13 @@ extends RefCounted
 
 const Ui = preload("res://scripts/game/ui.gd")
 const DADOS = preload("res://scripts/minigames/expedicao_dados.gd")
+const BICHOS = preload("res://scripts/minigames/expedicao_bichos.gd")
 const INK: = Color(0.2, 0.1, 0.07)
 
 var cv: CanvasItem
 var t: = 0.0
 var font: Font
+var world: = 0
 
 
 func ell(c: Vector2, rx: float, ry: float, col: Color) -> void :
@@ -212,6 +214,10 @@ func cart(c: Vector2, r: float, flash: float, down: bool) -> void :
 func enemy(c: Vector2, r: float, kind: String, flash: float) -> void :
 	ell(c + Vector2(0, r * 0.98), r * 1.05, r * 0.22, Color(0, 0, 0, 0.3))
 	var look: = Vector2(-1, sin(t * 2.0) * 0.3).normalized()
+	if BICHOS.draw(self, c, r, kind, look):
+		if flash > 0.0:
+			cv.draw_circle(c, r * 1.1, Color(1, 1, 1, flash * 0.6))
+		return
 	match kind:
 		"lodo", "rei", "cristal":
 			var col: = Color(0.48, 0.62, 0.2)
@@ -569,7 +575,7 @@ func relic_icon(c: Vector2, r: float, id: String, owned: = true) -> void :
 			poly(PackedVector2Array([c + Vector2(r * 0.2, - r * 1.0), c + Vector2(r * 0.6, - r * 0.2), c + Vector2( - r * 0.3, r * 0.9), c + Vector2( - r * 0.35, r * 0.1)]), col)
 			cv.draw_line(c + Vector2(r * 0.3, - r * 0.7), c + Vector2( - r * 0.5, r * 1.0), Color(0.8, 0.15, 0.2), 3.0)
 		_:
-			ball(c, r * 0.7, col)
+			BICHOS.relic(self, c, r, id, col)
 
 
 func curse_icon(c: Vector2, r: float, id: String, on: bool) -> void :
@@ -644,6 +650,8 @@ func scenery(area: Rect2, world: int) -> void :
 			_mina(area)
 		2:
 			_torre(area)
+		3:
+			BICHOS.castelo(self, area)
 		_:
 			_brejo(area)
 
@@ -765,3 +773,85 @@ func _torre(a: Rect2) -> void :
 	cv.draw_rect(Rect2(a.position.x, 380, a.size.x, 44), Color(0.6, 0.12, 0.16))
 	cv.draw_line(Vector2(a.position.x, 384), Vector2(a.end.x, 384), Ui.GOLD, 3.0)
 	cv.draw_line(Vector2(a.position.x, 420), Vector2(a.end.x, 420), Ui.GOLD, 3.0)
+
+
+# ---------------------------------------------------------------- Fase 6: peças novas da tela
+
+# Porta da sala no mapa: arco de pedra com o símbolo do tipo de sala.
+func door(c: Vector2, r: float, kind: String, col: Color) -> void:
+	var w: = r * 1.25
+	var arch: = PackedVector2Array()
+	arch.append(c + Vector2(-w, r * 0.9))
+	for k in 17:
+		var a: = PI + k * PI / 16.0
+		arch.append(c + Vector2(cos(a) * w, sin(a) * w * 0.9 - r * 0.1))
+	arch.append(c + Vector2(w, r * 0.9))
+	poly(arch, Color(0.55, 0.5, 0.48), 4.0)
+	var inner: = PackedVector2Array()
+	inner.append(c + Vector2(-w * 0.72, r * 0.9))
+	for k2 in 17:
+		var a2: = PI + k2 * PI / 16.0
+		inner.append(c + Vector2(cos(a2) * w * 0.72, sin(a2) * w * 0.65 - r * 0.05))
+	inner.append(c + Vector2(w * 0.72, r * 0.9))
+	poly(inner, col.darkened(0.55), 3.0)
+	cv.draw_circle(c + Vector2(0, r * 0.15), r * 0.55, Color(col, 0.35 + 0.1 * sin(t * 3.0)))
+	match kind:
+		"luta":
+			role_badge(c + Vector2(0, r * 0.15), "dano", r * 0.42)
+		"elite":
+			role_badge(c + Vector2(0, r * 0.15), "dano", r * 0.42)
+			crown(c + Vector2(0, -r * 0.38), r * 0.22)
+		"evento":
+			text(c + Vector2(0, r * 0.42), "?", int(r * 0.8), Ui.PAPER, 6)
+		"tesouro":
+			chest(c + Vector2(0, r * 0.25), r * 0.45)
+		"fogueira":
+			campfire(c + Vector2(0, r * 0.35), r * 0.5)
+		"chefe":
+			pass
+
+
+func chest(c: Vector2, r: float) -> void:
+	box(Rect2(c + Vector2(-r, -r * 0.2), Vector2(r * 2.0, r * 0.9)), Color(0.62, 0.36, 0.18))
+	poly(PackedVector2Array([c + Vector2(-r, -r * 0.2), c + Vector2(-r * 0.85, -r * 0.75), c + Vector2(r * 0.85, -r * 0.75), c + Vector2(r, -r * 0.2)]), Color(0.72, 0.44, 0.22))
+	cv.draw_rect(Rect2(c + Vector2(-r, -r * 0.05), Vector2(r * 2.0, r * 0.14)), Ui.GOLD)
+	box(Rect2(c + Vector2(-r * 0.16, -r * 0.25), Vector2(r * 0.32, r * 0.4)), Ui.GOLD, 2.5)
+	for k in 3:
+		var a: = t * 2.0 + k * 2.1
+		cv.draw_circle(c + Vector2(cos(a) * r * 0.9, -r * 1.0 + sin(a * 1.3) * r * 0.15), maxf(2.0, r * 0.07), Color(1, 0.95, 0.5, 0.9))
+
+
+func campfire(c: Vector2, r: float) -> void:
+	for s in [-1.0, 1.0]:
+		cv.draw_line(c + Vector2(-r * 0.8 * s, r * 0.35), c + Vector2(r * 0.8 * s, -r * 0.05), INK, r * 0.28)
+		cv.draw_line(c + Vector2(-r * 0.8 * s, r * 0.35), c + Vector2(r * 0.8 * s, -r * 0.05), Color(0.55, 0.35, 0.2), r * 0.18)
+	var fl: = 1.0 + 0.12 * sin(t * 11.0)
+	poly(PackedVector2Array([c + Vector2(-r * 0.5, 0), c + Vector2(-r * 0.25, -r * 0.9 * fl), c + Vector2(0, -r * 0.5), c + Vector2(r * 0.2, -r * 1.2 * fl), c + Vector2(r * 0.5, 0)]), Color(1.0, 0.5, 0.1), 2.5)
+	cv.draw_colored_polygon(PackedVector2Array([c + Vector2(-r * 0.25, 0), c + Vector2(0, -r * 0.55 * fl), c + Vector2(r * 0.25, 0)]), Color(1.0, 0.9, 0.35))
+
+
+func soup(c: Vector2, r: float) -> void:
+	ell(c + Vector2(0, r * 0.25), r * 0.95 + 3, r * 0.6 + 3, INK)
+	ell(c + Vector2(0, r * 0.25), r * 0.95, r * 0.6, Color(0.5, 0.35, 0.28))
+	ell(c + Vector2(0, -r * 0.05), r * 0.85, r * 0.22, Color(1.0, 0.6, 0.15))
+	for k in 3:
+		var y: = -r * 0.35 - fmod(t * 20.0 + k * 9.0, r * 0.6)
+		cv.draw_arc(c + Vector2(-r * 0.4 + k * r * 0.4, y), r * 0.1, -PI * 0.5, PI * 0.5, 6, Color(1, 1, 1, 0.6), 2.0)
+
+
+func tomb(c: Vector2, r: float, label: String) -> void:
+	var pts: = PackedVector2Array([c + Vector2(-r * 0.7, r * 0.9), c + Vector2(-r * 0.7, -r * 0.3)])
+	for k in 9:
+		var a: = PI + k * PI / 8.0
+		pts.append(c + Vector2(cos(a) * r * 0.7, -r * 0.3 + sin(a) * r * 0.6))
+	pts.append(c + Vector2(r * 0.7, r * 0.9))
+	poly(pts, Color(0.72, 0.72, 0.76), 3.5)
+	text(c + Vector2(0, r * 0.1), "zzz", int(r * 0.45), INK)
+	text(c + Vector2(0, -r * 1.05 + sin(t * 2.0) * 3.0), "Z", int(r * 0.5), Color(1, 1, 1), 4)
+
+
+# Contador do Tatu-Bomba (rodadas até o BUM).
+func fuse_badge(c: Vector2, r: float, n: int) -> void:
+	var col: = Color(0.95, 0.25, 0.15) if n <= 1 else Color(1.0, 0.6, 0.1)
+	ball(c, r * (1.0 + (0.12 * sin(t * 12.0) if n <= 1 else 0.0)), col)
+	text(c + Vector2(0, r * 0.38), str(n), int(r * 1.1), Color(1, 1, 1), 3)

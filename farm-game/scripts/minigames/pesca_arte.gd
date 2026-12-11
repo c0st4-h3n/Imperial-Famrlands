@@ -13,6 +13,7 @@ extends RefCounted
 #   rod_color(gear_id)   cor da vara no lago
 # ============================================================================
 
+const SPR = preload("res://scripts/minigames/sprites.gd")
 const INK: = Color(0.2, 0.1, 0.07)
 const WHITE: = Color(1, 1, 1)
 const GOLD: = Color(0.98, 0.76, 0.16)
@@ -97,13 +98,17 @@ static func draw_hero(ci: CanvasItem, hero_id: String, level: int, rect: Rect2, 
 	var s: = minf(rect.size.x, rect.size.y) / 200.0
 	if s <= 0.0:
 		return
-	_ci = ci
-	_t = t
-	ci.draw_set_transform_matrix(Transform2D(0.0, Vector2(s, s), 0.0, rect.get_center()))
 	var stage: = 0
 	for at: int in [3, 5, 7, 10]:
 		if level >= at:
 			stage += 1
+	var sp: = SPR.tex("pesca", "h_%s_%d" % [hero_id, stage])
+	if sp != null:
+		SPR.hero_box(ci, sp, rect, t, 2.5, 3.0)
+		return
+	_ci = ci
+	_t = t
+	ci.draw_set_transform_matrix(Transform2D(0.0, Vector2(s, s), 0.0, rect.get_center()))
 	if stage >= 4:
 		_aura()
 	var bob: = sin(t * 3.0) * 2.5

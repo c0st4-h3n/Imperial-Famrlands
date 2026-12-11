@@ -62,3 +62,22 @@ static func draw_fit(ci: CanvasItem, t: Texture2D, rect: Rect2, mod: = Color.WHI
 static func flash(fl: float, a: = 1.0) -> Color:
 	var b: = 1.0 + clampf(fl, 0.0, 1.0) * 2.5
 	return Color(b, b, b, a)
+
+
+# herói num retângulo (cartão / painel): sombra + leve respiração; o pé fica
+# perto da base do retângulo e a figura ocupa ~90% da altura
+static func hero_box(ci: CanvasItem, t: Texture2D, rect: Rect2, time: float, amp: = 3.0, speed: = 2.6) -> void:
+	var h: = minf(rect.size.x, rect.size.y)
+	var k: = h / 200.0
+	var foot: = rect.get_center() + Vector2(0, 88.0 * k)
+	var pts: = PackedVector2Array()
+	for i in 20:
+		var a: = TAU * i / 20.0
+		pts.append(foot + Vector2(cos(a) * 58.0 * k, sin(a) * 12.0 * k))
+	ci.draw_colored_polygon(pts, Color(0, 0, 0, 0.18))
+	var b: = sin(time * speed)
+	var sq: = 1.0 + b * 0.018
+	var sz: = t.get_size()
+	var hh: = 178.0 * k * sq
+	var w: = hh * sz.x / sz.y / sq / sq
+	ci.draw_texture_rect(t, Rect2(foot.x - w * 0.5, foot.y - hh + 2.0 * k, w, hh), false)

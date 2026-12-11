@@ -7,6 +7,7 @@ extends RefCounted
 # Coordenadas numa caixa de 200x200 com centro no meio do retângulo.
 
 const P = preload("res://scripts/minigames/prog.gd")
+const SPR = preload("res://scripts/minigames/sprites.gd")
 const INK: = Color(0.2, 0.1, 0.07)
 const GOLD: = Color(0.98, 0.74, 0.12)
 const WHITE: = Color(1, 1, 1)
@@ -101,6 +102,10 @@ static func _sparkle(c: Vector2, sz: float) -> void:
 # ---------------------------------------------------------------- entrada
 
 static func draw(ci: CanvasItem, hid: String, level: int, rect: Rect2, t: float) -> void:
+	var sp: = SPR.tex("expedicao", "h_%s_%d" % [hid, P.look_stage(level)])
+	if sp != null:
+		SPR.hero_box(ci, sp, rect, t)
+		return
 	_ci = ci
 	_t = t
 	_s = minf(rect.size.x, rect.size.y) / 200.0

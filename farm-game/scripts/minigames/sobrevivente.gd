@@ -1450,7 +1450,7 @@ func _big_mound(s: Vector2, ph: float) -> void :
 const PEST_H: = [52.0, 50.0, 40.0, 54.0, 150.0, 40.0, 56.0, 150.0, 160.0, 0.0, 46.0, 44.0, 70.0, 74.0, 50.0, 150.0, 165.0, 160.0]
 # para onde o desenho IA olha: 1 direita, -1 esquerda (estático e animado)
 const PEST_FACE: = [-1, -1, 1, 1, -1, 1, 1, 1, 1, 1, 1, 1, -1, 1, 1, -1, 1, 1]
-const PEST_ANIM: = {4: [-1.0, 7.0, 1.3], 12: [1.0, 10.0, 1.0]}
+const PEST_ANIM: = {12: [1.0, 10.0, 1.0]}
 const PEST_FLY: = [false, false, false, false, false, false, true, false, false, false, false, true, false, false, true, false, false, true]
 
 

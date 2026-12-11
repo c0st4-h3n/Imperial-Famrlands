@@ -19,6 +19,7 @@ extends RefCounted
 
 const Ui = preload("res://scripts/game/ui.gd")
 const Prog = preload("res://scripts/minigames/prog.gd")
+const SPR = preload("res://scripts/minigames/sprites.gd")
 
 const INK: = Color(0.2, 0.1, 0.07)
 const WHITE: = Color(1, 1, 1)
@@ -121,6 +122,10 @@ static func _end(ci: CanvasItem) -> void :
 # ---------------------------------------------------------------- heróis
 
 static func draw_hero(ci: CanvasItem, hid: String, level: int, rect: Rect2, t: float) -> void :
+	var sp: = SPR.tex("combo", "h_%s_%d" % [hid, Prog.look_stage(level)])
+	if sp != null:
+		SPR.hero_box(ci, sp, rect, t)
+		return
 	if not _frame(ci, rect):
 		return
 	var s: = Prog.look_stage(level)

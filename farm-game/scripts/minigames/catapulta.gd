@@ -18,6 +18,8 @@ const SHOTS: = 4
 const AUTO_LIMIT: = 44.0
 
 const INK: = Color(0.2, 0.1, 0.07)
+const SPR = preload("res://scripts/minigames/sprites.gd")
+const BLOCO_IA: = {"w": "bloco_w", "c": "bloco_c", "s": "bloco_s", "g": "bloco_g"}
 
 
 const MAT: = {
@@ -835,6 +837,7 @@ func build() -> void :
 	canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	canvas.mouse_filter = Control.MOUSE_FILTER_STOP
 	canvas.clip_contents = true
+	canvas.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	canvas.draw.connect(_paint)
 	canvas.gui_input.connect(_input)
 	body.add_child(canvas)
@@ -1084,19 +1087,34 @@ func _paint() -> void :
 
 
 func _backdrop(sz: Vector2) -> void :
-	canvas.draw_polygon(PackedVector2Array([Vector2(0, 0), Vector2(sz.x, 0), Vector2(sz.x, ground_y), Vector2(0, ground_y)]), 
-		PackedColorArray([Color(0.42, 0.72, 1.0), Color(0.42, 0.72, 1.0), Color(0.85, 0.95, 1.0), Color(0.85, 0.95, 1.0)]))
-	var sun: = Vector2(sz.x - 120, 70)
-	canvas.draw_circle(sun, 60, Color(1, 0.95, 0.6, 0.3))
-	canvas.draw_circle(sun, 40, INK)
-	canvas.draw_circle(sun, 37, Color(1.0, 0.86, 0.3))
-	canvas.draw_circle(sun + Vector2(-10, -10), 12, Color(1, 1, 0.85))
+	var bg: = SPR.tex("catapulta", "fundo")
+	if bg != null:
+		# céu + morros em textura (cobre a área acima do chão, ancorada embaixo)
+		var ts: = bg.get_size()
+		var area: = Vector2(sz.x, ground_y + 4.0)
+		var k: = maxf(area.x / ts.x, area.y / ts.y)
+		var src: = Rect2(Vector2.ZERO, area / k)
+		src.position = Vector2((ts.x - src.size.x) * 0.5, ts.y - src.size.y)
+		canvas.draw_texture_rect_region(bg, Rect2(Vector2.ZERO, area), src)
+	else:
+		_sky_hills(sz)
+	var sun0: = Vector2(sz.x - 120, 70)
+	canvas.draw_circle(sun0, 60, Color(1, 0.95, 0.6, 0.3))
+	canvas.draw_circle(sun0, 40, INK)
+	canvas.draw_circle(sun0, 37, Color(1.0, 0.86, 0.3))
+	canvas.draw_circle(sun0 + Vector2(-10, -10), 12, Color(1, 1, 0.85))
 	for c in 4:
 		var x: = fmod(c * 340.0 + t * 10.0 + 260.0, sz.x + 300.0) - 150.0
 		var y: = 60.0 + (c % 2) * 50.0
 		for pass_i in 2:
 			for b: Vector3 in [Vector3(0, 0, 22), Vector3(26, -9, 26), Vector3(54, 0, 21), Vector3(27, 7, 20)]:
 				canvas.draw_circle(Vector2(x + b.x, y + b.y), b.z + (2.5 if pass_i == 0 else 0.0), Color(0.48, 0.62, 0.82) if pass_i == 0 else Color.WHITE)
+	_ground_strip(sz)
+
+
+func _sky_hills(sz: Vector2) -> void :
+	canvas.draw_polygon(PackedVector2Array([Vector2(0, 0), Vector2(sz.x, 0), Vector2(sz.x, ground_y), Vector2(0, ground_y)]), 
+		PackedColorArray([Color(0.42, 0.72, 1.0), Color(0.42, 0.72, 1.0), Color(0.85, 0.95, 1.0), Color(0.85, 0.95, 1.0)]))
 
 	for layer in 2:
 		var pts: = PackedVector2Array()
@@ -1109,6 +1127,8 @@ func _backdrop(sz: Vector2) -> void :
 		canvas.draw_colored_polygon(pts, col)
 		canvas.draw_polyline(pts.slice(1, pts.size() - 1), col.darkened(0.35), 2.5)
 
+
+func _ground_strip(sz: Vector2) -> void :
 	canvas.draw_rect(Rect2(0, ground_y, sz.x, sz.y - ground_y), Color(0.55, 0.38, 0.22))
 	canvas.draw_rect(Rect2(0, ground_y, sz.x, 16), Color(0.38, 0.7, 0.28))
 	canvas.draw_line(Vector2(0, ground_y), Vector2(sz.x, ground_y), INK, 3.0)
@@ -1129,8 +1149,14 @@ func _fork_pts() -> Array:
 
 func _sling_back() -> void :
 	var f: = _fork_pts()
-	canvas.draw_line(f[1], f[3], INK, 15)
-	canvas.draw_line(f[1], f[3], Color(0.6, 0.38, 0.2), 10)
+	var sl: = SPR.tex("catapulta", "estilingue")
+	if sl != null:
+		# forquilha inteira em sprite (as pontas ficam perto de f[2] e f[3])
+		var h: = (f[0] as Vector2).y - (f[2] as Vector2).y + 14.0
+		SPR.draw(canvas, sl, (f[0] as Vector2) + Vector2(0, 4), h)
+	else:
+		canvas.draw_line(f[1], f[3], INK, 15)
+		canvas.draw_line(f[1], f[3], Color(0.6, 0.38, 0.2), 10)
 	if state == "aim":
 		var p: = _w2s(SLING + pull)
 		canvas.draw_line(f[3], p, Color(0.45, 0.1, 0.1), 7)
@@ -1138,11 +1164,12 @@ func _sling_back() -> void :
 
 func _sling_front() -> void :
 	var f: = _fork_pts()
-	canvas.draw_line(f[0], f[1], INK, 20)
-	canvas.draw_line(f[0], f[1], Color(0.66, 0.42, 0.22), 14)
-	canvas.draw_line(f[1], f[2], INK, 15)
-	canvas.draw_line(f[1], f[2], Color(0.7, 0.46, 0.25), 10)
-	canvas.draw_line(f[0] + Vector2(-3, 0), f[1] + Vector2(-3, 0), Color(0.85, 0.62, 0.38), 3)
+	if SPR.tex("catapulta", "estilingue") == null:
+		canvas.draw_line(f[0], f[1], INK, 20)
+		canvas.draw_line(f[0], f[1], Color(0.66, 0.42, 0.22), 14)
+		canvas.draw_line(f[1], f[2], INK, 15)
+		canvas.draw_line(f[1], f[2], Color(0.7, 0.46, 0.25), 10)
+		canvas.draw_line(f[0] + Vector2(-3, 0), f[1] + Vector2(-3, 0), Color(0.85, 0.62, 0.38), 3)
 	if state == "aim" and shot_i < SHOTS:
 		var p: = _w2s(SLING + pull)
 		var kind: String = ammo_list[shot_i]
@@ -1172,6 +1199,12 @@ func _ammo_queue() -> void :
 func _ammo(kind: String, p: Vector2, rot: float, sc: float) -> void :
 	var r: float = float(AMMO[kind]["r"]) * S * sc
 	canvas.draw_set_transform(p, rot, Vector2.ONE)
+	var sp: = SPR.tex("catapulta", kind)
+	if sp != null:
+		var top: = 1.55 if kind == "galinha" else 1.2
+		SPR.draw_fit(canvas, sp, Rect2(- r * 1.25, - r * top, r * 2.5, r * (top + 1.15)))
+		canvas.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		return
 	match kind:
 		"ovo":
 			canvas.draw_set_transform(p, rot, Vector2(0.86, 1.08))
@@ -1236,7 +1269,14 @@ func _block(b: Body) -> void :
 	var r: = Rect2( - h, h * 2.0)
 	canvas.draw_rect(r.grow(2.5), INK)
 	var hurt: = clampf(b.dmg / b.hp, 0.0, 1.0)
-	match b.kind:
+	var bt: = SPR.tex("catapulta", BLOCO_IA.get(b.kind, ""))
+	if bt != null:
+		# textura repetida (tile) numa escala que acompanha o lado menor do bloco
+		var k: = clampf(minf(h.x, h.y) * 2.0 / bt.get_height(), 0.35, 1.0)
+		canvas.draw_set_transform(p, b.rot, Vector2(k, k))
+		canvas.draw_texture_rect(bt, Rect2(r.position / k, r.size / k), true)
+		canvas.draw_set_transform(p, b.rot, Vector2.ONE)
+	match "" if bt != null else b.kind:
 		"w":
 			canvas.draw_rect(r, Color(0.86, 0.6, 0.32))
 			var horiz: = h.x > h.y
@@ -1287,6 +1327,13 @@ func _crow(b: Body) -> void :
 	var p: = _w2s(b.pos)
 	var r: = b.rad * S
 	canvas.draw_set_transform(p, b.rot * 0.3, Vector2.ONE)
+	var cw: = SPR.tex("catapulta", "corvo")
+	if cw != null:
+		SPR.draw_fit(canvas, cw, Rect2(- r * 1.45, - r * 1.5, r * 2.9, r * 2.7))
+		if b.dmg > b.hp * 0.4:
+			canvas.draw_line(Vector2(r * 0.1, - r * 1.1), Vector2(r * 0.35, - r * 0.75), INK, 2.5)
+		canvas.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		return
 
 	var tail: = PackedVector2Array([Vector2(r * 0.6, 0), Vector2(r * 1.45, - r * 0.25), Vector2(r * 1.35, r * 0.25)])
 	canvas.draw_colored_polygon(tail, Color(0.2, 0.18, 0.3))

@@ -19,6 +19,8 @@ const GRASS: = Color(0.47, 0.74, 0.33)
 const PLANK: = Color(0.72, 0.5, 0.28)
 const HAY: = Color(0.97, 0.83, 0.38)
 const PUMPKIN: = Color(0.98, 0.55, 0.12)
+const SPR = preload("res://scripts/minigames/sprites.gd")
+const MIP: = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 
 var phase: = 0
 var n: = 6
@@ -239,12 +241,14 @@ func build() -> void :
 	canvas = Control.new()
 	canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	canvas.mouse_filter = Control.MOUSE_FILTER_STOP
+	canvas.texture_filter = MIP
 	canvas.draw.connect(_paint)
 	canvas.gui_input.connect(_input_board)
 	body.add_child(canvas)
 	carl = Control.new()
 	carl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	carl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	carl.texture_filter = MIP
 	body.add_child(carl)
 	fxl = Control.new()
 	fxl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -570,6 +574,8 @@ func _paint() -> void :
 		ci.draw_rect(rr, DIRT.darkened(0.06))
 	for f: Dictionary in deco:
 		var p: Vector2 = f["p"]
+		if _deco_ia(f):
+			continue
 		match f["k"]:
 			"tufo":
 				var gc: = GRASS.darkened(0.25)
@@ -590,6 +596,8 @@ func _paint() -> void :
 				ci.draw_rect(Rect2(br.position + Vector2(x, y) * cell, Vector2(cell, cell)).grow(-1.5), Color(1, 1, 1, 0.06))
 	for f: Dictionary in deco:
 		var p: Vector2 = f["p"]
+		if f["k"] == "pedra" and _deco_ia(f):
+			continue
 		match f["k"]:
 			"pedra":
 				var rr: float = f["r"]
@@ -603,6 +611,26 @@ func _paint() -> void :
 				ci.draw_line(p - v * 0.5 + o, p + v * 0.5 + o, DIRT.darkened(0.12), 3.0, true)
 				ci.draw_line(p - v * 0.5 - o, p + v * 0.5 - o, DIRT.darkened(0.12), 3.0, true)
 	_paint_fence(outer.grow( - ring * 0.32), gw)
+
+
+func _deco_ia(f: Dictionary) -> bool:
+	var k: String = f["k"]
+	if k == "trilha":
+		return false
+	var t: Texture2D = SPR.tex("carrocas", k)
+	if t == null:
+		return false
+	var p: Vector2 = f["p"]
+	match k:
+		"pedra":
+			var rr: float = f["r"]
+			SPR.draw(ci, t, p + Vector2(0, rr * 0.8), rr * 2.0)
+		"flor":
+			var fc: Color = [Color(1, 1, 1), Color(1, 0.9, 0.5), Color(1, 0.7, 0.85)][int(f["c"])]
+			SPR.draw(ci, t, p + Vector2(0, 4), 15.0, 1.0, fc)
+		_:
+			SPR.draw(ci, t, p + Vector2(0, 1), 12.0)
+	return true
 
 
 func _paint_fence(fr: Rect2, gw: float) -> void :
@@ -722,6 +750,9 @@ func _draw_car(nd: Node2D, i: int) -> void :
 	_rbox(Rect2(Vector2( - lp * 0.5, - w * 0.5 - 2) + so, Vector2(lp, w + 4)), Color(0, 0, 0, 0.2), Color(0, 0, 0, 0), 10, 0)
 	var x0: = - lp * 0.5
 	var x1: = lp * 0.5
+	if _car_ia(c, x0, x1, w, col):
+		_arrow(Vector2.ZERO if c["kind"] != "comboio" else Vector2(x0 + (lp - cell) * 0.5, 0), w)
+		return
 	match c["kind"]:
 		"trator":
 			_tractor(x0, x1, w, col)
@@ -734,6 +765,42 @@ func _draw_car(nd: Node2D, i: int) -> void :
 		_:
 			_cart(x0, x1, w, col, c["cargo"], true)
 	_arrow(Vector2.ZERO if c["kind"] != "comboio" else Vector2(x0 + (lp - cell) * 0.5, 0), w)
+
+
+func _car_ia(c: Dictionary, x0: float, x1: float, w: float, col: Color) -> bool:
+	var tr: Texture2D = SPR.tex("carrocas", "trator")
+	var c2: Texture2D = SPR.tex("carrocas", "carroca2")
+	var c3: Texture2D = SPR.tex("carrocas", "carroca3")
+	if tr == null or c2 == null or c3 == null:
+		return false
+	var tint: = col.lerp(Color.WHITE, 0.12)
+	match c["kind"]:
+		"trator":
+			ci.draw_texture_rect(tr, Rect2(x0, - w * 0.5 - 4, x1 - x0, w + 8), false, tint)
+		"comboio":
+			var split: = x1 - cell * 0.95
+			ci.draw_line(Vector2(split - 12, 0), Vector2(split + 6, 0), Ui.INK, 6.0)
+			ci.draw_line(Vector2(split - 12, 0), Vector2(split + 6, 0), Color(0.45, 0.45, 0.48), 3.0)
+			_cart_ia(c2, x0, split - 4, w, col.lightened(0.1).lerp(Color.WHITE, 0.12), c["cargo"])
+			ci.draw_texture_rect(tr, Rect2(split, - w * 0.5 - 4, x1 - split, w + 8), false, tint)
+		_:
+			_cart_ia(c2 if int(c["len"]) < 3 else c3, x0, x1, w, tint, c["cargo"])
+	return true
+
+
+func _cart_ia(t: Texture2D, x0: float, x1: float, w: float, tint: Color, cargo: String) -> void :
+	var r: = Rect2(x0, - w * 0.5 - 3, x1 - x0, w + 6)
+	ci.draw_texture_rect(t, r, false, tint)
+	var ct: Texture2D = SPR.tex("carrocas", cargo)
+	if ct == null:
+		return
+	var bed: = Rect2(r.position.x + r.size.x * 0.05, r.position.y + r.size.y * 0.2, r.size.x * 0.78, r.size.y * 0.6)
+	var asp: = float(ct.get_width()) / ct.get_height()
+	var cw: = bed.size.y * asp
+	var k: = maxi(1, int(round(bed.size.x / cw)))
+	var step: = bed.size.x / k
+	for j in k:
+		SPR.draw_fit(ci, ct, Rect2(bed.position.x + step * j, bed.position.y, step, bed.size.y))
 
 
 func _wheel(p: Vector2, s: Vector2) -> void :

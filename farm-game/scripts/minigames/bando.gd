@@ -21,6 +21,10 @@ const PATTERN: = ["gates", "obst", "gates", "crows", "gates", "obst", "crows", "
 const AUTO_LIMIT: = 44.0
 
 const INK: = Color(0.2, 0.1, 0.07)
+const SPR = preload("res://scripts/minigames/sprites.gd")
+const MIP: = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+# enfeite da beira da estrada (k % 4) -> sprite IA e altura (em unidades de s)
+const DECOR_IA: = [["arbusto", 1.3], ["girassol", 1.9], ["feno", 0.95], ["arbusto_fruta", 1.3]]
 const GOOD: = Color(0.24, 0.58, 1.0)
 const BAD: = Color(0.95, 0.3, 0.24)
 
@@ -268,6 +272,7 @@ func build() -> void :
 	canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	canvas.mouse_filter = Control.MOUSE_FILTER_STOP
 	canvas.clip_contents = true
+	canvas.texture_filter = MIP
 	canvas.draw.connect(_paint)
 	canvas.gui_input.connect(_input)
 	body.add_child(canvas)
@@ -596,9 +601,13 @@ func _sky(sz: Vector2) -> void :
 		PackedColorArray([Color(0.38, 0.7, 1.0), Color(0.38, 0.7, 1.0), Color(0.83, 0.94, 1.0), Color(0.83, 0.94, 1.0)]))
 	var sun: = Vector2(sz.x - 170, 46)
 	canvas.draw_circle(sun, 52, Color(1, 0.95, 0.6, 0.35))
-	canvas.draw_circle(sun, 36, INK)
-	canvas.draw_circle(sun, 33, Color(1.0, 0.86, 0.3))
-	canvas.draw_circle(sun + Vector2(-9, -9), 11, Color(1, 1, 0.85))
+	var sol: = SPR.tex("bando", "sol")
+	if sol != null:
+		SPR.draw_fit(canvas, sol, Rect2(sun - Vector2(48, 48), Vector2(96, 96)))
+	else:
+		canvas.draw_circle(sun, 36, INK)
+		canvas.draw_circle(sun, 33, Color(1.0, 0.86, 0.3))
+		canvas.draw_circle(sun + Vector2(-9, -9), 11, Color(1, 1, 0.85))
 	# nuvens: o mesmo desenho pronto no atlas, só muda a posição
 	for c in 4:
 		var x: = fmod(c * 360.0 + t * 12.0 + 80.0, sz.x + 300.0) - 150.0
@@ -628,6 +637,10 @@ func _sky(sz: Vector2) -> void :
 	var cs: = 18.0 + prog * 26.0
 	var base: = Vector2(mid, hor + 1)
 	var dark: = Color(0.22, 0.17, 0.3)
+	var cas: = SPR.tex("bando", "castelo")
+	if cas != null:
+		SPR.draw(canvas, cas, base + Vector2(0, 2), cs * 2.0)
+		return
 	for tw in [-1, 0, 1]:
 		var w2: = cs * (0.32 if tw != 0 else 0.42)
 		var h2: = cs * (1.0 if tw != 0 else 1.45)
@@ -640,7 +653,31 @@ func _sky(sz: Vector2) -> void :
 	canvas.draw_rect(Rect2(base + Vector2( - cs * 0.07, - cs * 0.45), Vector2(cs * 0.14, cs * 0.45)), Color(1, 0.8, 0.3))
 
 
+# sprite IA desenhado dentro de uma página do atlas (o nó da página não herda o
+# filtro do jogo: liga os mipmaps nele, senão o sprite reduzido serrilha)
+static func _bake_spr(ci: CanvasItem, tex: Texture2D, r: Rect2, flip: = false) -> void :
+	if ci.texture_filter != MIP:
+		ci.texture_filter = MIP
+	if flip:
+		ci.draw_texture_rect(tex, Rect2(r.end.x, r.position.y, - r.size.x, r.size.y), false)
+	else:
+		ci.draw_texture_rect(tex, r, false)
+
+
+# retângulo (pé no ponto zero) de um sprite com altura h
+static func _foot_rect(tex: Texture2D, h: float) -> Rect2:
+	var w: = h * tex.get_width() / float(tex.get_height())
+	return Rect2(- w * 0.5, - h, w, h)
+
+
 func _cloud(ci: CanvasItem) -> void :
+	var nv: = SPR.tex("bando", "nuvem")
+	if nv != null:
+		var sz: = nv.get_size()
+		var w: = 98.0
+		var h: = w * sz.y / sz.x
+		_bake_spr(ci, nv, Rect2(-25, 30 - h, w, h))
+		return
 	for pass_i in 2:
 		for b: Vector3 in [Vector3(0, 0, 20), Vector3(24, -8, 24), Vector3(50, 0, 19), Vector3(25, 6, 18)]:
 			ci.draw_circle(Vector2(b.x, b.y), b.z + (2.5 if pass_i == 0 else 0.0), Color(0.45, 0.6, 0.8) if pass_i == 0 else Color(1, 1, 1))
@@ -703,6 +740,14 @@ func _decor(a: Array) -> void :
 
 
 func _decor_draw(ci: CanvasItem, p: Vector2, k: int, s: float) -> void :
+	var di: Array = DECOR_IA[k % 4]
+	var dt: = SPR.tex("bando", di[0])
+	if dt != null:
+		var r: = _foot_rect(dt, float(di[1]) * s)
+		if r.size.x > 1.8 * s:
+			r = _foot_rect(dt, float(di[1]) * s * 1.8 * s / r.size.x)
+		_bake_spr(ci, dt, Rect2(r.position + p, r.size), k % 2 == 1)
+		return
 	match k % 4:
 		0, 3:
 
@@ -853,6 +898,18 @@ func _scare(ev: Dictionary, z: float, s: float) -> void :
 	var a: float = float(ev["ph"]) + float(ev["w"]) * t
 	var L2: float = ev["L"]
 	_shadow(_proj(c, z), 0.6 * s)
+	var esp: = SPR.tex("bando", "espantalho")
+	if esp != null:
+		var foot: = _proj(c, z)
+		SPR.draw(canvas, esp, foot, foot.y - _proj(c, z, 2.9).y)
+		var a1: = _proj(c + cos(a) * L2, z + sin(a) * L2, 1.45)
+		var a2: = _proj(c - cos(a) * L2, z - sin(a) * L2, 1.45)
+		canvas.draw_line(a1, a2, INK, 0.22 * s + 4)
+		canvas.draw_line(a1, a2, Color(0.66, 0.42, 0.22), 0.22 * s)
+		for e: Vector2 in [a1, a2]:
+			canvas.draw_circle(e, 0.24 * s + 2, INK)
+			canvas.draw_circle(e, 0.24 * s, Color(0.95, 0.8, 0.35))
+		return
 	_post(c, z, 2.3, s)
 
 	var e1: = _proj(c + cos(a) * L2, z + sin(a) * L2, 1.1)
@@ -887,6 +944,13 @@ func _crow(p: Vector2, s: float, ph: float, big: = false) -> void :
 	var c: = p + Vector2(0, - r * 1.25 - bob)
 	_shadow(p, r * 1.1)
 
+	var cs: = SPR.tex("bando", "corvo")
+	if cs != null and not big:
+		# sprite IA (já com os pés), pronto no atlas por faixa de tamanho
+		var rb0: = _bucket(r)
+		var fr: = _foot_rect(cs, rb0 * 2.7)
+		bake().put(canvas, "corvo_ia|%.3f" % rb0, fr.grow(2.0), func(ci: CanvasItem) -> void : _bake_spr(ci, cs, fr), p + Vector2(0, - bob), r / rb0)
+		return
 	for f in [-1, 1]:
 		canvas.draw_line(c + Vector2(f * r * 0.35, r * 0.7), p + Vector2(f * r * 0.4, 0), Color(0.95, 0.55, 0.1), maxf(1.5, r * 0.16))
 	if big:
@@ -944,6 +1008,10 @@ func _boss(ev: Dictionary, j: int) -> void :
 	var s: = _scale(z)
 	var p: = _proj(0.0, z)
 
+	var rei: = SPR.tex("bando", "corvo_rei")
+	if rei != null:
+		_boss_ia(rei, ev, hp, z, s, p, fighting)
+		return
 	var mound: = PackedVector2Array()
 	for i in 13:
 		var a: = PI + i * PI / 12.0
@@ -981,6 +1049,31 @@ func _boss(ev: Dictionary, j: int) -> void :
 	_txt(p + Vector2(0, -3.55) * s, "Corvo-Rei", int(s * 0.32), Ui.GOLD, 6)
 
 
+# Corvo-Rei em sprite IA: monte de terra, rei com bater de asas (squash) e
+# tremor ao apanhar; derrotado sobra só a coroa no monte.
+func _boss_ia(rei: Texture2D, ev: Dictionary, hp: int, z: float, s: float, p: Vector2, fighting: bool) -> void :
+	var monte: = SPR.tex("bando", "monte")
+	if monte != null:
+		SPR.draw(canvas, monte, p + Vector2(0, 0.35 * s), 5.4 * s * monte.get_height() / float(monte.get_width()))
+	if win and fighting:
+		var cr: = SPR.tex("bando", "coroa")
+		var cp: = _proj(0.4, z, 0.35)
+		canvas.draw_set_transform(cp, 0.5, Vector2.ONE)
+		if cr != null:
+			SPR.draw_fit(canvas, cr, Rect2(Vector2(-0.55, -0.5) * s, Vector2(1.1, 0.9) * s))
+		canvas.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		return
+	var sh: = Vector2(randf_range(-4, 4), 0) if boss_hit > 0.0 else Vector2.ZERO
+	_shadow(p, 1.1 * s)
+	var fl: = sin(t * 14.0) * 0.04
+	var h: = 2.5 * s * (1.0 + fl)
+	var w: = h * rei.get_width() / float(rei.get_height()) * (1.0 - fl)
+	var mod: = SPR.flash(boss_hit * 2.0)
+	canvas.draw_texture_rect(rei, Rect2(p + sh - Vector2(w * 0.5, h - 0.1 * s), Vector2(w, h)), false, mod)
+	_badge(p + Vector2(0, -2.85) * s, "Vida %d" % hp, int(s * 0.5), true)
+	_txt(p + Vector2(0, -3.55) * s, "Corvo-Rei", int(s * 0.32), Ui.GOLD, 6)
+
+
 func _badge(center: Vector2, s: String, size: int, red: = false) -> void :
 	size = clampi(size, 14, 46)
 	var w: = font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
@@ -1004,6 +1097,19 @@ func _chick(p: Vector2, s: float, ph: float, running: = true, rot: = 0.0) -> voi
 	var bob: = absf(run) * 0.06 * s
 	_shadow(p, r * 1.1)
 	var c: = p + Vector2(0, - r * 1.25 - bob)
+	var pf: = SPR.frames("bando", "pinto")
+	if pf.size() >= 2:
+		var tx: Texture2D = pf[1 if run < 0.0 else 0]
+		var rb: = _bucket(r)
+		var fr: = _foot_rect(tx, rb * 2.9)
+		if rot != 0.0:
+			canvas.draw_set_transform(c, rot, Vector2(r / rb, r / rb))
+			canvas.draw_texture_rect(tx, Rect2(fr.position + Vector2(0, rb * 1.3), fr.size), false)
+			canvas.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+			return
+		bake().put(canvas, "pinto_ia|%d|%.3f" % [1 if run < 0.0 else 0, rb], fr.grow(2.0), func(ci: CanvasItem) -> void : _bake_spr(ci, tx, fr),
+			p + Vector2(0, - bob), r / rb)
+		return
 	if rot != 0.0:
 		canvas.draw_set_transform(c, rot, Vector2.ONE)
 		_chick_body(canvas, Vector2.ZERO, r)

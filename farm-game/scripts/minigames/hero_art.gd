@@ -16,6 +16,7 @@ const Ui = preload("res://scripts/game/ui.gd")
 const L = preload("res://scripts/lib.gd")
 const MGR = preload("res://scripts/minigames/registry.gd")
 const P = preload("res://scripts/minigames/prog.gd")
+const SPR = preload("res://scripts/minigames/sprites.gd")
 
 const INK: = Color(0.2, 0.1, 0.07)
 const WHITE: = Color(1, 1, 1)
@@ -59,6 +60,8 @@ static func draw_hero(ci: CanvasItem, game_id: String, hero_id: String, level: i
 	var s: = minf(rect.size.x, rect.size.y) / 200.0
 	if s <= 0.0:
 		return
+	if not hero_id in ["espantalho", "heroi_vaca", "heroi_pato"] and _mascote_ia(ci, game_id, level, rect, t, locked):
+		return
 	_ci = ci
 	_t = t
 	_sil = locked
@@ -93,6 +96,42 @@ static func _game_color(game_id: String) -> Color:
 	if not _colors.has(game_id):
 		_colors[game_id] = MGR.ticket(game_id).get("color", GOLD) if MGR.LIST.has(game_id) else GOLD
 	return _colors[game_id]
+
+
+# Mascote em sprite IA: um por jogo (art/ia/geral/mascote_<jogo>_<estágio>),
+# ou o branco tingido com a cor da ficha. Trancado = silhueta escura.
+static func _mascote_ia(ci: CanvasItem, game_id: String, level: int, rect: Rect2, t: float, locked: bool) -> bool:
+	var stage: = 0 if locked else P.look_stage(level)
+	var mod: = Color.WHITE
+	var sp: = SPR.tex("geral", "mascote_%s_%d" % [game_id, stage])
+	if sp == null:
+		sp = SPR.tex("geral", "mascote_%d" % stage)
+		mod = _game_color(game_id).lightened(0.1)
+	if sp == null:
+		return false
+	_mip(ci)
+	if locked:
+		mod = Color(SIL.r * 1.4, SIL.g * 1.4, SIL.b * 1.4)
+	if stage >= 4:
+		_ci = ci
+		_t = t
+		_sil = false
+		var k: = minf(rect.size.x, rect.size.y) / 200.0
+		_b = Transform2D(0.0, Vector2(k, k), 0.0, rect.get_center())
+		_aura()
+		ci.draw_set_transform_matrix(Transform2D.IDENTITY)
+	# como SPR.hero_box, com modulate e o "squash" do mascote
+	var h: = minf(rect.size.x, rect.size.y)
+	var kk: = h / 200.0
+	var foot: = rect.get_center() + Vector2(0, 88.0 * kk)
+	ci.draw_colored_polygon(_ellp(foot, 54.0 * kk, 11.0 * kk, 20), Color(0, 0, 0, 0.18))
+	var sq: = 1.0 + sin(t * 2.6) * 0.03
+	var bob: = - absf(sin(t * 2.6)) * 3.0 * kk
+	var sz: = sp.get_size()
+	var hh: = 176.0 * kk / sq
+	var w: = hh * sz.x / sz.y * sq * sq
+	ci.draw_texture_rect(sp, Rect2(foot.x - w * 0.5, foot.y - hh + 2.0 * kk + bob, w, hh), false, mod)
+	return true
 
 
 # ---------------------------------------------------------------- ajudantes
@@ -451,8 +490,32 @@ static func _scene_horta(ci: CanvasItem, r: Rect2, t: float) -> void :
 		ci.draw_rect(Rect2(pc + Vector2(-3, -26), Vector2(6, 9)), Color(0.35, 0.55, 0.2))
 
 
+# fundo IA cobrindo o retângulo (corta as sobras, sem distorcer)
+# sprites IA reduzidos precisam de mipmaps no nó que desenha
+static func _mip(ci: CanvasItem) -> void:
+	if ci.texture_filter != CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS:
+		ci.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+
+
+static func _cover(ci: CanvasItem, tex: Texture2D, r: Rect2) -> void :
+	_mip(ci)
+	var ts: = tex.get_size()
+	var k: = maxf(r.size.x / ts.x, r.size.y / ts.y)
+	var src: = Rect2(Vector2.ZERO, r.size / k)
+	src.position = (ts - src.size) * Vector2(0.5, 1.0)
+	ci.draw_texture_rect_region(tex, r, src)
+
+
 static func _scene_lago(ci: CanvasItem, r: Rect2, t: float, accent: Color) -> void :
 	var H: = r.size.y
+	var bg: = SPR.tex("geral", "cena_lago")
+	if bg != null:
+		_cover(ci, bg, r)
+		for k in 10:
+			var y: = r.position.y + H * (0.62 + (k % 5) * 0.07)
+			var x: = fposmod(k * 173.0 + t * 20.0, r.size.x + 200.0) + r.position.x - 100.0
+			ci.draw_line(Vector2(x, y), Vector2(x + 40, y), Color(1, 1, 1, 0.25), 3.0, true)
+		return
 	_grad(ci, Rect2(r.position, Vector2(r.size.x, H * 0.6)), Color(0.45, 0.75, 0.98), Color(0.85, 0.95, 1.0))
 	_clouds(ci, r, t)
 	_hills(ci, r, r.position.y + H * 0.48, 18.0, 0.007, 1.0, Color(0.42, 0.68, 0.36))
@@ -478,6 +541,10 @@ static func _clouds(ci: CanvasItem, r: Rect2, t: float) -> void :
 
 static func _scene_feira(ci: CanvasItem, r: Rect2, t: float, accent: Color, tcol: Color) -> void :
 	var H: = r.size.y
+	var bg: = SPR.tex("geral", "cena_feira")
+	if bg != null:
+		_cover(ci, bg, r)
+		return
 	_grad(ci, Rect2(r.position, Vector2(r.size.x, H * 0.66)), Color(0.42, 0.7, 0.98), Color(0.95, 0.9, 0.78))
 	_clouds(ci, r, t)
 	_hills(ci, r, r.position.y + H * 0.5, 22.0, 0.006, 0.5, Color(0.5, 0.72, 0.4))
@@ -532,6 +599,19 @@ static func draw_chest(ci: CanvasItem, c: Vector2, s: float, tier: String, open_
 				Color(1.0, 0.92, 0.5, 0.35 * g))
 		ci.draw_circle(Vector2(0, -24), 70.0 * g, Color(1, 0.95, 0.6, 0.45 * g))
 	ci.draw_colored_polygon(_ellp(Vector2(0, 74), 96, 16), Color(0, 0, 0, 0.25))
+	var sp: = SPR.tex("geral", "bau_%s%s" % [tier if CHEST_COLOR.has(tier) else "comum", "_aberto" if open_k >= 0.5 else ""])
+	if sp != null:
+		_mip(ci)
+		# sprite IA: fechado / aberto (a luz e os brilhos continuam por código)
+		var sz: = sp.get_size()
+		var w: = 196.0
+		var h: = w * sz.y / sz.x
+		var shake: = sin(t * 30.0) * 2.0 * clampf(open_k * 4.0, 0.0, 1.0) * (1.0 if open_k < 0.5 else 0.0)
+		ci.draw_texture_rect(sp, Rect2(-w * 0.5 + shake, 76.0 - h, w, h), false)
+		if tier == "epico":
+			_chest_sparks(ci, t)
+		ci.draw_set_transform_matrix(Transform2D.IDENTITY)
+		return
 	# corpo
 	var body: = PackedVector2Array([Vector2(-86, -14), Vector2(86, -14), Vector2(80, 70), Vector2(-80, 70)])
 	ci.draw_colored_polygon(body, col)
@@ -566,13 +646,17 @@ static func draw_chest(ci: CanvasItem, c: Vector2, s: float, tier: String, open_
 		ci.draw_rect(Rect2(-12, -22, 24, 28), band.lightened(0.2))
 		ci.draw_circle(Vector2(0, -10), 5.0, INK)
 	if tier == "epico":
-		for i in 3:
-			var ph: = t * 3.0 + i * 2.1
-			var sp: = Vector2(cos(ph) * 100.0, -30.0 + sin(ph * 1.3) * 50.0)
-			var a2: = 0.5 + 0.5 * sin(ph * 2.0)
-			ci.draw_line(sp - Vector2(10 * a2, 0), sp + Vector2(10 * a2, 0), Color(1, 1, 0.9, a2), 3.0)
-			ci.draw_line(sp - Vector2(0, 10 * a2), sp + Vector2(0, 10 * a2), Color(1, 1, 0.9, a2), 3.0)
+		_chest_sparks(ci, t)
 	ci.draw_set_transform_matrix(Transform2D.IDENTITY)
+
+
+static func _chest_sparks(ci: CanvasItem, t: float) -> void :
+	for i in 3:
+		var ph: = t * 3.0 + i * 2.1
+		var sp: = Vector2(cos(ph) * 100.0, -30.0 + sin(ph * 1.3) * 50.0)
+		var a2: = 0.5 + 0.5 * sin(ph * 2.0)
+		ci.draw_line(sp - Vector2(10 * a2, 0), sp + Vector2(10 * a2, 0), Color(1, 1, 0.9, a2), 3.0)
+		ci.draw_line(sp - Vector2(0, 10 * a2), sp + Vector2(0, 10 * a2), Color(1, 1, 0.9, a2), 3.0)
 
 
 # Carta: moldura na cor da raridade, herói desenhado e "+n" embaixo.

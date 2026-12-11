@@ -1,192 +1,245 @@
 extends "res://scripts/minigames/base.gd"
 
-
-
-
-
-
-
-
-
-
-
-
-
-
+# ============================================================================
+# ESPANTALHO SOBREVIVENTE (Fase 6: partida sorteada, 7 heróis, 8 armas)
+# ============================================================================
+# Arquivos do jogo:
+#   sobrevivente.gd          este: declarações (ROSTER/GEAR/...), controle da
+#                            partida (noites em sequência), desenho do mundo/HUD
+#   sobrevivente_sim.gd      regras sem desenho (pragas, armas, poderes, chefes)
+#   sobrevivente_partida.gd  sorteio da partida pela semente (noites, chefes)
+#   sobrevivente_arte.gd     arte estática: heróis por nível e itens da loja
+#   sobrevivente_noites.gd   noites antigas (só para levels()/compatibilidade)
+# A partida: 2–4 noites sorteadas (mapas, objetivos, modificadores), chefe
+# intermediário no meio e chefe final no fim; vitória = vencer o chefe final.
+# ============================================================================
 
 const NT = preload("res://scripts/minigames/sobrevivente_noites.gd")
+const Sim = preload("res://scripts/minigames/sobrevivente_sim.gd")
+const PL = preload("res://scripts/minigames/sobrevivente_partida.gd")
+const ART = preload("res://scripts/minigames/sobrevivente_arte.gd")
+const Prog = preload("res://scripts/minigames/prog.gd")
 
-const INFO: = {"name": "Espantalho Sobrevivente", "genre": "sobrevivência", "level": 3, "island": "", 
-	"desc": "Sobreviva às noites da horta, do milharal e do cemitério. O Espantalho atira sozinho!", 
+const RUN_MODE: = true
+# itens da loja que este jogo desenha em draw_shop_item (lido por shop_art.has_art)
+const SHOP_ART_IDS: = ART.ITEM_IDS
+
+const INFO: = {"name": "Espantalho Sobrevivente", "genre": "sobrevivência", "level": 3, "island": "",
+	"desc": "Sobreviva às noites da horta, do milharal e do cemitério e derrote o chefe. O herói atira sozinho!",
 	"cost": {"energia": 1}, "hint": "moedas, grãos e milho"}
 
 const WORLDS: = [
-	{"name": "Horta", "from": 1, "to": 12, "stars_needed": 0, "bg": Color(0.24, 0.42, 0.18), "accent": Color(0.98, 0.78, 0.2)}, 
-	{"name": "Milharal", "from": 13, "to": 24, "stars_needed": 18, "bg": Color(0.5, 0.42, 0.16), "accent": Color(0.95, 0.6, 0.15)}, 
-	{"name": "Cemitério de Abóboras", "from": 25, "to": 36, "stars_needed": 45, "bg": Color(0.16, 0.14, 0.24), "accent": Color(0.98, 0.5, 0.12)}, 
-	{"name": "Desafio do Dia", "from": 37, "to": 37, "stars_needed": 0, "bg": Color(0.14, 0.24, 0.36), "accent": Color(0.4, 0.8, 0.95)}, 
+	{"name": "Horta", "from": 1, "to": 12, "stars_needed": 0, "bg": Color(0.24, 0.42, 0.18), "accent": Color(0.98, 0.78, 0.2)},
+	{"name": "Milharal", "from": 13, "to": 24, "stars_needed": 18, "bg": Color(0.5, 0.42, 0.16), "accent": Color(0.95, 0.6, 0.15)},
+	{"name": "Cemitério de Abóboras", "from": 25, "to": 36, "stars_needed": 45, "bg": Color(0.16, 0.14, 0.24), "accent": Color(0.98, 0.5, 0.12)},
+	{"name": "Desafio do Dia", "from": 37, "to": 37, "stars_needed": 0, "bg": Color(0.14, 0.24, 0.36), "accent": Color(0.4, 0.8, 0.95)},
 ]
+# Loja antiga (continua à venda; heróis comprados aqui viram heróis nível 1)
 const SHOP: = [
-	{"id": "heroi_vaca", "name": "Vaca-Tanque", "kind": "skin", "slot": "heroi", "price": 20, 
-		"desc": "Heroína: 160 de vida e couro grosso (-30% de dano), mas anda devagar. Começa com a Abóbora Rolante."}, 
-	{"id": "heroi_pato", "name": "Pato-Ninja", "kind": "skin", "slot": "heroi", "price": 24, 
-		"desc": "Herói: muito rápido, ímã grande e desvia de 1 em 4 tiros, mas só 75 de vida. Começa com Espigas Teleguiadas."}, 
-	{"id": "perm_vida", "name": "Chapéu de Couro", "kind": "perm", "price": 8, 
-		"desc": "+25 de vida máxima em todas as noites."}, 
-	{"id": "perm_ima", "name": "Bolso Imantado", "kind": "perm", "price": 6, 
-		"desc": "Os grãos de milho vêm de mais longe (+60 de ímã)."}, 
-	{"id": "perm_botas", "name": "Botinas Novas", "kind": "perm", "price": 10, 
-		"desc": "Anda 10% mais rápido em todas as noites."}, 
-	{"id": "perm_arma", "name": "Arma Afiada", "kind": "perm", "price": 16, 
-		"desc": "A arma inicial do herói já começa no nível 2."}, 
+	{"id": "heroi_vaca", "name": "Vaca-Tanque", "kind": "skin", "slot": "heroi", "price": 20,
+		"desc": "Heroína: 160 de vida e couro grosso (-30% de dano), mas anda devagar. Começa com a Abóbora Rolante."},
+	{"id": "heroi_pato", "name": "Pato-Ninja", "kind": "skin", "slot": "heroi", "price": 24,
+		"desc": "Herói: muito rápido, ímã grande e desvia de 1 em 4 tiros, mas só 75 de vida. Começa com Espigas Teleguiadas."},
+	{"id": "perm_vida", "name": "Chapéu de Couro", "kind": "perm", "price": 8,
+		"desc": "+25 de vida máxima em todas as noites."},
+	{"id": "perm_ima", "name": "Bolso Imantado", "kind": "perm", "price": 6,
+		"desc": "Os grãos de milho vêm de mais longe (+60 de ímã)."},
+	{"id": "perm_botas", "name": "Botinas Novas", "kind": "perm", "price": 10,
+		"desc": "Anda 10% mais rápido em todas as noites."},
+	{"id": "perm_arma", "name": "Arma Afiada", "kind": "perm", "price": 16,
+		"desc": "A arma inicial do herói já começa no nível 2."},
 ]
+# atributos dos heróis da loja antiga (a vitrine compara com o equipado)
 const HEROES: = {
-	"espantalho": {"name": "Espantalho", "hp": 100.0, "speed": 185.0, "magnet": 120.0, "armor": 0.0, "dodge": 0.0, "start": "bodoque"}, 
-	"heroi_vaca": {"name": "Vaca-Tanque", "hp": 160.0, "speed": 158.0, "magnet": 120.0, "armor": 0.3, "dodge": 0.0, "start": "abobora"}, 
-	"heroi_pato": {"name": "Pato-Ninja", "hp": 75.0, "speed": 240.0, "magnet": 175.0, "armor": 0.0, "dodge": 0.25, "start": "espiga"}, 
+	"espantalho": {"name": "Espantalho", "hp": 100.0, "speed": 185.0, "magnet": 120.0, "armor": 0.0, "dodge": 0.0, "start": "bodoque"},
+	"heroi_vaca": {"name": "Vaca-Tanque", "hp": 160.0, "speed": 158.0, "magnet": 120.0, "armor": 0.3, "dodge": 0.0, "start": "abobora"},
+	"heroi_pato": {"name": "Pato-Ninja", "hp": 75.0, "speed": 240.0, "magnet": 175.0, "armor": 0.0, "dodge": 0.25, "start": "espiga"},
 }
 const PERKS: = ["perm_vida", "perm_ima", "perm_botas", "perm_arma"]
 
-# Fase 6 (modelo provisório): os 3 heróis que o jogo já tinha viram ROSTER.
-# A onda 1 troca por 7 personagens com poderes de verdade; aqui os atributos
-# já valem na partida (ctx.run.hero.stats) e os poderes ainda são só texto.
+# ---------------------------------------------------------------- Fase 6: heróis
+# "dano" é o dano das armas em % (100 = normal). Poderes funcionam no Sim.
 const ROSTER: = [
 	{"id": "espantalho", "name": "Espantalho", "rarity": "comum", "lock": {},
-		"base": {"hp": 100.0, "speed": 185.0, "magnet": 120.0}, "growth": {"hp": 8.0, "speed": 2.0, "magnet": 4.0},
+		"base": {"hp": 100.0, "speed": 185.0, "magnet": 120.0, "dano": 100.0}, "growth": {"hp": 8.0, "speed": 2.0, "magnet": 4.0, "dano": 3.0},
 		"powers": {5: {"id": "palha_dupla", "name": "Palha Dupla", "desc": "O bodoque atira um grão a mais."},
-			10: {"id": "rei_da_horta", "name": "Rei da Horta", "desc": "Pragas fogem quando a vida está cheia."}},
-		"desc": "O guardião da horta. Equilibrado e cheio de palha."},
+			10: {"id": "rei_da_horta", "name": "Rei da Horta", "desc": "Com a vida cheia, as pragas em volta fogem de medo."}},
+		"desc": "O guardião da horta. Equilibrado, começa com o Bodoque de Milho."},
 	{"id": "heroi_vaca", "name": "Vaca-Tanque", "rarity": "raro", "lock": {"lvl": 3},
-		"base": {"hp": 160.0, "speed": 158.0, "magnet": 120.0, "armor": 0.3}, "growth": {"hp": 12.0, "speed": 1.5, "armor": 0.01},
-		"powers": {5: {"id": "muu_atordoante", "name": "Muu Atordoante", "desc": "Um mugido que paralisa as pragas por perto."},
-			10: {"id": "estouro", "name": "Estouro da Boiada", "desc": "Atropela tudo numa corrida curta."}},
-		"desc": "Couro grosso e muita vida, mas anda devagar."},
+		"base": {"hp": 160.0, "speed": 158.0, "magnet": 120.0, "armor": 0.3, "dano": 100.0}, "growth": {"hp": 12.0, "speed": 1.5, "armor": 0.01, "dano": 3.0},
+		"powers": {5: {"id": "muu_atordoante", "name": "Muu Atordoante", "desc": "A cada 7 s, um mugido paralisa as pragas por perto."},
+			10: {"id": "estouro", "name": "Estouro da Boiada", "desc": "A cada 10 s, dispara numa corrida que atropela tudo."}},
+		"desc": "Couro grosso e muita vida, mas anda devagar. Começa com a Abóbora Rolante."},
 	{"id": "heroi_pato", "name": "Pato-Ninja", "rarity": "epico", "lock": {"lvl": 6, "pimenta": 1},
-		"base": {"hp": 75.0, "speed": 240.0, "magnet": 175.0, "dodge": 0.25}, "growth": {"hp": 5.0, "speed": 3.0, "dodge": 0.01},
-		"powers": {5: {"id": "bomba_fumaca", "name": "Bomba de Fumaça", "desc": "Some por um instante e as pragas se perdem."},
-			10: {"id": "mil_penas", "name": "Mil Penas", "desc": "Uma chuva de penas afiadas em volta."}},
-		"desc": "Rapidíssimo, ímã grande e desvia de tiros. Pouca vida."},
+		"base": {"hp": 75.0, "speed": 240.0, "magnet": 175.0, "dodge": 0.25, "dano": 100.0}, "growth": {"hp": 5.0, "speed": 3.0, "dodge": 0.01, "dano": 3.0},
+		"powers": {5: {"id": "bomba_fumaca", "name": "Bomba de Fumaça", "desc": "Cercado ou machucado, some na fumaça e as pragas se perdem."},
+			10: {"id": "mil_penas", "name": "Mil Penas", "desc": "A cada 5 s, uma roda de penas afiadas que atravessam pragas."}},
+		"desc": "Rapidíssimo, ímã grande e desvia de tiros. Pouca vida. Começa com Espigas Teleguiadas."},
+	{"id": "galinha", "name": "Galinha Bombardeira", "rarity": "comum", "lock": {"lvl": 7},
+		"base": {"hp": 90.0, "speed": 195.0, "magnet": 130.0, "dano": 105.0}, "growth": {"hp": 7.0, "speed": 2.0, "magnet": 3.0, "dano": 3.0},
+		"powers": {5: {"id": "ovo_duplo", "name": "Ovo Duplo", "desc": "Bota ovos-mina mais depressa e o Ovo-Bomba joga um ovo a mais."},
+			10: {"id": "chuva_ovos", "name": "Chuva de Ovos", "desc": "A cada 8 s, dez ovos caem do céu em cima das pragas."}},
+		"desc": "Vai botando ovos-mina pelo caminho: corra em círculos e deixe as pragas pisarem. Começa com o Ovo-Bomba."},
+	{"id": "porco", "name": "Porco Glutão", "rarity": "comum", "lock": {"col": 6},
+		"base": {"hp": 140.0, "speed": 165.0, "magnet": 200.0, "dano": 90.0}, "growth": {"hp": 11.0, "speed": 1.5, "magnet": 8.0, "dano": 3.0},
+		"powers": {5: {"id": "arroto", "name": "Arroto Atômico", "desc": "A cada 6 s, um arroto empurra e machuca as pragas em volta."},
+			10: {"id": "banquete", "name": "Banquete", "desc": "Cada grão cura o dobro e aumenta a vida máxima (até +150)."}},
+		"desc": "Cura comendo os grãos de milho! Ímã enorme e muita vida. Começa com o Garfo Giratório."},
+	{"id": "bode", "name": "Bode Chifrudo", "rarity": "raro", "lock": {"boss": "javali_ferro"},
+		"base": {"hp": 120.0, "speed": 200.0, "magnet": 120.0, "armor": 0.1, "dano": 110.0}, "growth": {"hp": 9.0, "speed": 2.0, "armor": 0.01, "dano": 4.0},
+		"powers": {5: {"id": "chifrada_dupla", "name": "Chifrada Dupla", "desc": "Investe quase o dobro de vezes e atordoa quem acerta."},
+			10: {"id": "rolo_compressor", "name": "Rolo Compressor", "desc": "Cada investida termina num tremor que derruba tudo em volta."}},
+		"desc": "Investe sozinho contra a praga mais perto, sem levar dano na corrida. Começa com a Foice Bumerangue."},
+	{"id": "coruja", "name": "Coruja Feiticeira", "rarity": "epico", "lock": {"lvl": 12},
+		"base": {"hp": 85.0, "speed": 190.0, "magnet": 150.0, "dodge": 0.1, "dano": 115.0}, "growth": {"hp": 6.0, "speed": 2.0, "dodge": 0.01, "dano": 5.0},
+		"powers": {5: {"id": "corrente", "name": "Corrente Elétrica", "desc": "O raio pula para mais 3 pragas."},
+			10: {"id": "tempestade", "name": "Tempestade", "desc": "A cada 9 s, doze raios caem do céu."}},
+		"desc": "Solta raios sozinha e enxerga longe nas noites escuras. Começa com o Sino Atordoante."},
 ]
+
+# ---------------------------------------------------------------- Fase 6: equipamentos
+# Armas: equipada = começa a partida com ela, +10% de dano por nível,
+# nível 3 = começa no nível 2 + truque, nível 5 = a arma sobe até o nível 4.
 const GEAR: = [
+	{"id": "arma_garfo", "name": "Garfo Giratório", "rarity": "comum", "lock": {}, "max_level": 5, "slot_kind": "arma",
+		"prices": [6, 12, 20, 32, 48], "weapon": "forcado",
+		"effects": ["Ganha o garfo, +10% dano", "+20% de dano", "Nv 2, garfos maiores, +30%", "+40% de dano", "+50%, garfo extra (nv 4)"],
+		"desc": "Garfos girando em volta do herói. Ótimo contra quem chega perto."},
+	{"id": "arma_bodoque", "name": "Bodoque de Milho", "rarity": "comum", "lock": {"lvl": 9}, "max_level": 5, "slot_kind": "arma",
+		"prices": [6, 12, 20, 32, 48], "weapon": "bodoque",
+		"effects": ["Ganha o bodoque, +10%", "+20% de dano", "Nv 2, grão atravessa, +30%", "+40% de dano", "+50%, 3 grãos (nv 4)"],
+		"desc": "Atira grãos de milho na praga mais perto."},
+	{"id": "arma_abobora", "name": "Abóbora Rolante", "rarity": "comum", "lock": {"lvl": 11}, "max_level": 5, "slot_kind": "arma",
+		"prices": [8, 14, 24, 36, 52], "weapon": "abobora",
+		"effects": ["Ganha a abóbora, +10%", "+20% de dano", "Nv 2, abóbora explode, +30%", "+40% de dano", "+50%, 3 abóboras (nv 4)"],
+		"desc": "Abóboras que rolam e quicam nas cercas atropelando pragas."},
+	{"id": "arma_espiga", "name": "Espigas Teleguiadas", "rarity": "raro", "lock": {"lvl": 14}, "max_level": 5, "slot_kind": "arma",
+		"prices": [10, 18, 28, 42, 60], "weapon": "espiga",
+		"effects": ["Ganha espigas, +10%", "+20% de dano", "Nv 2, espiga atravessa, +30%", "+40% de dano", "+50%, 4 espigas (nv 4)"],
+		"desc": "Espigas que perseguem as pragas sozinhas."},
+	{"id": "arma_foice", "name": "Foice Bumerangue", "rarity": "raro", "lock": {"lvl": 16}, "max_level": 5, "slot_kind": "arma",
+		"prices": [10, 18, 28, 42, 60], "weapon": "foice",
+		"effects": ["Ganha a foice, +10%", "+20% de dano", "Nv 2, vai mais longe, +30%", "+40% de dano", "+50%, 3 foices (nv 4)"],
+		"desc": "Arma nova: vai e volta cortando tudo no caminho."},
+	{"id": "arma_regador", "name": "Regador de Fogo", "rarity": "raro", "lock": {"lvl": 17}, "max_level": 5, "slot_kind": "arma",
+		"prices": [10, 18, 28, 42, 60], "weapon": "regador",
+		"effects": ["Ganha o regador, +10%", "+20% de dano", "Nv 2, queima em dobro, +30%", "+40% de dano", "+50%, cone largo (nv 4)"],
+		"desc": "Jato de fogo em cone: queima, atrasa as pragas e continua queimando."},
+	{"id": "arma_sino", "name": "Sino Atordoante", "rarity": "epico", "lock": {"boss": "corvo_rei"}, "max_level": 5, "slot_kind": "arma",
+		"prices": [14, 24, 36, 52, 75], "weapon": "sino",
+		"effects": ["Ganha o sino, +10%", "+20% de dano", "Nv 2, atordoa mais, +30%", "+40% de dano", "+50%, badalada (nv 4)"],
+		"desc": "Arma nova: dlém! Uma onda que paralisa as pragas em volta."},
+	{"id": "arma_pimenta", "name": "Pimenta Lança-Chamas", "rarity": "epico", "lock": {"pimenta": 3}, "max_level": 5, "slot_kind": "arma",
+		"prices": [16, 28, 42, 60, 85], "weapon": "pimenta",
+		"effects": ["Ganha o lança-chamas, +10%", "+20% de dano", "Nv 2, um jato a mais, +30%", "+40% de dano", "+50%, jatos extras (nv 4)"],
+		"desc": "Arma nova: um jato de fogo que mira sozinho e queima tudo na frente."},
 	{"id": "gear_chapeu", "name": "Chapéu Remendado", "rarity": "comum", "lock": {}, "max_level": 5,
 		"prices": [5, 10, 18, 30, 45], "stats": {"hp": [10.0, 20.0, 32.0, 45.0, 60.0]},
 		"effects": ["+10 de vida", "+20 de vida", "+32 de vida", "+45 de vida", "+60 de vida"],
-		"desc": "Um chapéu cheio de remendos que aguenta bicada de corvo."},
+		"desc": "Amuleto: um chapéu cheio de remendos que aguenta bicada de corvo."},
 	{"id": "gear_botas", "name": "Botas de Corrida", "rarity": "comum", "lock": {"lvl": 3}, "max_level": 5,
 		"prices": [6, 12, 20, 32, 48], "stats": {"speed": [6.0, 12.0, 18.0, 26.0, 34.0]},
 		"effects": ["+6 de velocidade", "+12 de velocidade", "+18 de velocidade", "+26 de velocidade", "+34 de velocidade"],
-		"desc": "Solado de borracha de pneu de trator."},
+		"desc": "Amuleto: solado de borracha de pneu de trator."},
 	{"id": "gear_ima", "name": "Ímã de Ferradura", "rarity": "raro", "lock": {"pimenta": 1}, "max_level": 5,
 		"prices": [8, 15, 25, 40, 60], "stats": {"magnet": [20.0, 40.0, 60.0, 85.0, 110.0]},
 		"effects": ["+20 de ímã", "+40 de ímã", "+60 de ímã", "+85 de ímã", "+110 de ímã"],
-		"desc": "Puxa os grãos de milho de bem longe."},
+		"desc": "Amuleto: puxa os grãos de milho de bem longe."},
+	{"id": "gear_pena", "name": "Pena da Fênix", "rarity": "raro", "lock": {"lvl": 22}, "max_level": 5,
+		"prices": [12, 20, 32, 48, 70],
+		"effects": ["Revive com 30% da vida", "Volta com 40%", "Volta com 50%", "Volta com 60%", "Volta com 70%"],
+		"desc": "Amuleto: quando a vida acaba, o herói levanta de novo (uma vez por partida)."},
+	{"id": "gear_ferradura", "name": "Ferradura Dourada", "rarity": "epico", "lock": {"pimenta": 2}, "max_level": 5,
+		"prices": [12, 20, 32, 48, 70],
+		"effects": ["+10% de XP na partida", "+18% de XP", "+26% de XP", "+33% de XP", "+40% de XP"],
+		"desc": "Amuleto: cada grão vale mais, você sobe de nível mais rápido na partida."},
 ]
-const BOSS_NAMES: = {"corvo_rei": "Corvo-Rei", "toupeira_gigante": "Toupeira Gigante", "abobora_assombrada": "Abóbora Assombrada"}
+const BOSS_NAMES: = {"corvo_rei": "Corvo-Rei", "toupeira_gigante": "Toupeira Gigante", "abobora_assombrada": "Abóbora Assombrada",
+	"rei_gafanhoto": "Rei Gafanhoto", "javali_ferro": "Javali de Ferro", "espantalho_sombrio": "Espantalho Sombrio"}
+
+# regras (re-exportadas do Sim para quem lê as constantes do jogo)
+const K_NAME: = Sim.K_NAME
+const K_R: = Sim.K_R
+const K_XP: = Sim.K_XP
+const BOSSES: = Sim.BOSSES
+const WEAPONS: = Sim.ALL_WEAPONS
+const PASSIVES: = Sim.PASSIVES
+const UPG: = Sim.UPG
+const ARENA: = Sim.ARENA
+const PR: = Sim.PR
+const CROP_R: = Sim.CROP_R
+const DEMO_PACE: = 3.0
+const PREVIEW_PACE: = 2.5
+const ROBOT_ORDER: = ["forcado", "abobora", "pimenta", "foice", "bodoque", "espiga", "sino", "regador", "vida", "ovo", "cerca", "botas", "ima", "cura"]
+const MEDALS: = [25, 100, 400]
+const MEDALS_BOSS: = [1, 3, 10]
+const COL_COLORS: = [Color(0.32, 0.34, 0.5), Color(0.45, 0.75, 0.3), Color(0.55, 0.8, 0.25), Color(0.5, 0.36, 0.25),
+	Color(0.4, 0.2, 0.5), Color(0.6, 0.58, 0.62), Color(0.85, 0.9, 1.0), Color(0.45, 0.3, 0.2), Color(0.95, 0.55, 0.15),
+	Color(0.5, 0.75, 0.2), Color(0.7, 0.85, 0.35), Color(0.35, 0.25, 0.45), Color(0.5, 0.35, 0.25), Color(0.45, 0.3, 0.35),
+	Color(0.85, 0.8, 0.55), Color(0.4, 0.65, 0.15), Color(0.5, 0.52, 0.58), Color(0.2, 0.15, 0.3)]
 
 
 static func levels() -> Array:
 	return NT.list()
 
 
-const MAX_E: = 150
-const MAX_P: = 100
-const MAX_B: = 120
-const MAX_G: = 220
-const ARENA: = Rect2(-1100, -720, 2200, 1440)
-const DEMO_PACE: = 3.0
-const PREVIEW_PACE: = 2.5
-const PR: = 16.0
-const CROP_R: = 44.0
-const FINAL: = 0.0
-
-
-
-const K_NAME: = ["Corvo", "Lagarta", "Gafanhoto", "Toupeira", "Corvo-Rei", "Rato", "Fantasma", "Toupeira Gigante", "Abóbora Assombrada"]
-const K_SPD: = [104.0, 40.0, 92.0, 62.0, 70.0, 140.0, 66.0, 150.0, 55.0]
-const K_HP: = [9.0, 42.0, 5.0, 28.0, 700.0, 8.0, 22.0, 900.0, 1000.0]
-const K_DPS: = [9.0, 13.0, 6.0, 11.0, 26.0, 7.0, 10.0, 28.0, 26.0]
-const K_R: = [16.0, 19.0, 12.0, 18.0, 44.0, 11.0, 17.0, 46.0, 50.0]
-const K_XP: = [1, 3, 1, 2, 30, 1, 2, 30, 30]
-const BOSSES: = [4, 7, 8]
-
-const MEDALS: = [25, 100, 400]
-const MEDALS_BOSS: = [1, 3, 10]
-
-
-const WEAPONS: = ["bodoque", "forcado", "ovo", "regador", "espiga", "cerca", "abobora"]
-const PASSIVES: = ["vida", "botas", "ima"]
-const UPG: = {
-	"bodoque": {"name": "Bodoque de Milho", "col": Color(0.98, 0.78, 0.2), 
-		"desc": ["Atira grãos na praga mais perto.", "Atira mais rápido e mais forte.", "Dois grãos por tiro!"]}, 
-	"forcado": {"name": "Forcado Giratório", "col": Color(0.62, 0.66, 0.74), 
-		"desc": ["Um forcado gira em volta do herói.", "Dois forcados girando.", "Três forcados e mais força!", 
-			"Quatro forcados, girando mais longe!", "Cinco forcados: moedor de pragas!"]}, 
-	"ovo": {"name": "Ovo-Bomba", "col": Color(1.0, 0.97, 0.88), 
-		"desc": ["Joga um ovo que estoura em área.", "Estouro maior e mais forte.", "Dois ovos de cada vez!"]}, 
-	"regador": {"name": "Regador Turbo", "col": Color(0.35, 0.68, 0.95), 
-		"desc": ["Jato em cone que molha e atrasa.", "Jato mais longo e frequente.", "Enxurrada! Dano dobrado."]}, 
-	"espiga": {"name": "Espigas Teleguiadas", "col": Color(1.0, 0.85, 0.3), 
-		"desc": ["Uma espiga que persegue pragas.", "Duas espigas teleguiadas.", "Três espigas, mais dano."]}, 
-	"cerca": {"name": "Cerca de Estacas", "col": Color(0.72, 0.5, 0.28), 
-		"desc": ["Ergue uma roda de estacas que barra pragas.", "Mais estacas, dura mais.", "Cercado completo e espinhudo!"]}, 
-	"abobora": {"name": "Abóbora Rolante", "col": Color(0.98, 0.55, 0.15), 
-		"desc": ["Uma abóbora rola atropelando tudo.", "Abóbora maior e mais pesada.", "Duas abóboras de uma vez!"]}, 
-	"vida": {"name": "Sopa da Vovó", "col": Color(0.92, 0.3, 0.3), 
-		"desc": ["+25 de vida máxima e cura.", "+25 de vida máxima e cura.", "+25 de vida máxima e cura."]}, 
-	"botas": {"name": "Botas de Palha", "col": Color(0.6, 0.42, 0.25), 
-		"desc": ["Anda 12% mais rápido.", "Anda mais 12% mais rápido.", "Corre como o vento!"]}, 
-	"ima": {"name": "Ímã de Milho", "col": Color(0.85, 0.25, 0.3), 
-		"desc": ["Puxa os grãos de mais longe.", "Puxa de mais longe ainda.", "Grão nenhum escapa!"]}, 
-	"cura": {"name": "Pipoca Quentinha", "col": Color(1.0, 0.92, 0.7), 
-		"desc": ["Cura 40 de vida.", "Cura 40 de vida.", "Cura 40 de vida."]}, 
-}
-
-const ROBOT_ORDER: = ["forcado", "abobora", "bodoque", "espiga", "regador", "vida", "ovo", "cerca", "botas", "ima", "cura"]
-
-
-
-static func spawn_rate(c: float) -> float:
-	return Sim.spawn_rate(c)
-
-
-static func hp_mult(c: float) -> float:
-	return Sim.hp_mult(c)
-
-
-static func pick_kind(c: float, r: float, map: = 0) -> int:
-	return Sim.pick_kind(c, r, map)
-
-
-static func xp_need(level: int) -> int:
-	return Sim.xp_need(level)
-
-
-static func roll_choices(lv: Dictionary, r: RandomNumberGenerator, forks: = false) -> Array:
-	return Sim.roll_choices(lv, r, forks)
-
-
 static func is_boss(k: int) -> bool:
 	return Sim.is_boss(k)
 
 
-static func rewards_for(kills: int, clock: float, win: bool, map: = 0, boss: = false) -> Dictionary:
-	var r: = {"moedas": mini(240, int(kills / 3.0 + clock / 2.0)), "graos": mini(90, int(kills / 8.0 + clock / 6.0))}
+static func xp_need(l: int) -> int:
+	return Sim.xp_need(l)
+
+
+# ---------------------------------------------------------------- coleção e missões
+
+static func collection() -> Array:
+	var out: = []
+	for k in K_NAME.size():
+		out.append({"id": "praga_%d" % k, "name": String(K_NAME[k]), "color": COL_COLORS[k % COL_COLORS.size()],
+			"rare": "chefe" if k in BOSSES else ("rara" if k in [12, 13, 14] else "comum"), "shape": "bicho"})
+	return out
+
+
+static func missions() -> Array:
+	return [
+		{"id": "sob_pragas", "text": "Espante 300 pragas", "stat": "pragas", "goal": 300, "reward": 3},
+		{"id": "sob_noites", "text": "Sobreviva a 6 noites", "stat": "noites", "goal": 6, "reward": 3},
+		{"id": "sob_chefes", "text": "Derrote 2 chefes", "stat": "chefes", "goal": 2, "reward": 4},
+		{"id": "sob_final", "text": "Vença um chefe final", "stat": "chefe_final", "goal": 1, "reward": 5},
+		{"id": "sob_nivel", "text": "Chegue ao nível 15 numa partida", "stat": "nivel", "goal": 15, "mode": "max", "reward": 4},
+		{"id": "sob_vencer", "text": "Vença 1 partida", "stat": "vitorias", "goal": 1, "reward": 3},
+		{"id": "sob_desafio", "text": "Jogue o Desafio do Dia", "stat": "desafios", "goal": 1, "reward": 3},
+	]
+
+
+# ---------------------------------------------------------------- arte para a moldura
+
+static func draw_hero(ci_: CanvasItem, hero_id_: String, level: int, rect: Rect2, t: float, locked: = false) -> void :
+	var k: = minf(rect.size.x, rect.size.y) / 200.0
+	if k <= 0.0:
+		return
+	ART.hero(ci_, hero_id_, level, rect.get_center(), k, t, 1.0, false, false, locked)
+
+
+static func draw_shop_item(ci_: CanvasItem, item_id: String, rect: Rect2, t: float) -> bool:
+	return ART.item(ci_, item_id, rect, t)
+
+
+# ---------------------------------------------------------------- prêmios
+
+static func rewards_for(kills: int, clock: float, win: bool, nights: = 0, bosses: = 0) -> Dictionary:
+	var r: = {"moedas": mini(300, int(kills / 3.0 + clock / 2.0)), "graos": mini(110, int(kills / 8.0 + clock / 6.0))}
 	if win:
-		r["moedas"] += 40 + map * 20
-		r["milho"] = 6 + map * 3
-		if boss:
-			r["girassol"] = 4 + map * 2
+		r["moedas"] += 60
+		r["milho"] = 6 + 2 * nights
+	if bosses > 0:
+		r["girassol"] = 3 * bosses
 	return r
 
 
-static func score_for(kills: int, clock: float, win: bool, stars: = 0) -> int:
-	return kills * 10 + int(clock) * 2 + (1000 if win else 0) + stars * 250
-
-
-
-static func stars_for(won: bool, hp_frac: float, bonus: bool) -> int:
-	return Sim.stars_for(won, hp_frac, bonus)
-
+static func score_for(kills: int, clock: float, win: bool, stars: = 0, bosses: = 0) -> int:
+	return kills * 10 + int(clock) * 2 + (1000 if win else 0) + stars * 250 + bosses * 400
 
 
 static func medals(k: int, n: int) -> int:
@@ -196,7 +249,6 @@ static func medals(k: int, n: int) -> int:
 		if n >= x:
 			m += 1
 	return m
-
 
 
 static func almanac_add(old: Dictionary, got: Dictionary) -> Array:
@@ -210,6 +262,8 @@ static func almanac_add(old: Dictionary, got: Dictionary) -> Array:
 		new_m += medals(k, after) - medals(k, before)
 	return [out, new_m]
 
+
+# ---------------------------------------------------------------- robô
 
 static func robot_pick(s: Sim) -> int:
 	var best: = 0
@@ -227,8 +281,6 @@ static func robot_pick(s: Sim) -> int:
 	return best
 
 
-
-
 static func robot_dir(s: Sim) -> Vector2:
 	var push: = Vector2.ZERO
 	for i in s.e_pos.size():
@@ -237,14 +289,16 @@ static func robot_dir(s: Sim) -> Vector2:
 		var d: Vector2 = s.pos - s.e_pos[i]
 		var l2: = d.length_squared()
 		var k: int = s.e_kind[i]
-		if l2 > (90000.0 if k == 7 else 62500.0):
+		if l2 > (90000.0 if k == 7 or k == 16 else 62500.0):
 			continue
 		var w: = 1.0
 		if is_boss(k):
 			w = 5.0
 			if k == 7 and fmod(s.e_t[i], 7.0) >= 2.6 and fmod(s.e_t[i], 7.0) < 3.8:
 				w = 14.0
-		elif k == 1:
+			elif k == 16:
+				w = 9.0
+		elif k == 1 or k == 12 or k == 13:
 			w = 1.4
 		elif k == 3 and s.e_t[i] < 0.0:
 			w = 0.6
@@ -258,6 +312,11 @@ static func robot_dir(s: Sim) -> Vector2:
 		var l2: = d.length_squared()
 		if l2 < 14400.0:
 			push += d / max(l2, 64.0) * 1.2
+	for i in s.h_pos.size():
+		var d: Vector2 = s.pos - s.h_pos[i]
+		var l2: = d.length_squared()
+		if l2 < 4900.0:
+			push += d / max(l2, 64.0) * 1.5
 	var home: = s.crop_pos if s.crop_on else Vector2.ZERO
 	var orbit: = 120.0 if s.crop_on else 320.0
 	var rel: = s.pos - home
@@ -280,11 +339,69 @@ static func robot_dir(s: Sim) -> Vector2:
 	return dir.normalized() if dir.length() > 0.01 else Vector2.ZERO
 
 
+static func hero_def(hid: String) -> Dictionary:
+	for h: Dictionary in ROSTER:
+		if String(h["id"]) == hid:
+			return h
+	return ROSTER[0]
 
-static func robot_night(night: Dictionary, seed: int, hero: = "espantalho", perks: Array = [], dt: = 0.05, limit: = 400.0) -> Dictionary:
+
+# atributos de um herói no nível hlv com os equipamentos (como state.mg_run_hero)
+static func hero_stats_for(hid: String, hlv: int, gear: Dictionary) -> Dictionary:
+	var s: = Prog.hero_stats(hero_def(hid), hlv)
+	for g: Dictionary in GEAR:
+		var gl: = int(gear.get(String(g["id"]), 0))
+		if gl <= 0 or not g.has("stats"):
+			continue
+		for st: String in g["stats"]:
+			s[st] = float(s.get(st, 0.0)) + float(g["stats"][st][gl - 1])
+	return s
+
+
+static func hero_power_ids(hid: String, hlv: int) -> Array:
+	var out: = []
+	for p: Dictionary in Prog.hero_powers(hero_def(hid), hlv):
+		if bool(p["on"]):
+			out.append(String(p["id"]))
+	return out
+
+
+# Partida inteira sem tela (testes e balanço): devolve o resumo.
+static func robot_run(seed: int, pimenta: = 0, minutes: = 5, hid: = "espantalho", hlv: = 1, gear: = {},
+		pace: = 1.0, dt: = 0.05, limit: = 3000.0) -> Dictionary:
+	var plan: = PL.plan(seed, pimenta, minutes)
+	var s: = Sim.new(seed, pace)
+	s.fx_on = false
+	s.setup_hero(hid, hero_stats_for(hid, hlv, gear), hero_power_ids(hid, hlv), gear, [], pimenta, hlv)
+	var nights: Array = plan["nights"]
+	var i: = 0
+	var won: = false
+	var reached: = 0
+	var times: = []
+	for n in nights.size():
+		s.start_night(nights[n])
+		reached = n
+		var c0: = s.total_clock
+		while not s.over and s.total_clock < limit:
+			if not s.choices.is_empty():
+				s.choose(robot_pick(s))
+			if i % 2 == 0:
+				s.move = robot_dir(s)
+			s.step(dt)
+			i += 1
+		times.append(int(s.total_clock - c0))
+		if not s.won:
+			break
+		won = n == nights.size() - 1
+	return {"won": won, "nights": s.nights_won, "reached": reached, "segments": nights.size(), "clock": s.total_clock,
+		"kills": s.kills, "level": s.level, "hp": s.hp / s.max_hp, "why": s.why, "bosses": s.bosses_dead.duplicate(),
+		"hits": s.hits.duplicate(), "lv": s.lv.duplicate(), "plan": plan, "times": times}
+
+
+static func robot_night(night_: Dictionary, seed: int, hero: = "espantalho", perks: Array = [], dt: = 0.05, limit: = 400.0) -> Dictionary:
 	var s: = Sim.new(seed)
 	s.fx_on = false
-	s.setup(night, hero, perks)
+	s.setup(night_, hero, perks)
 	var i: = 0
 	while not s.over and s.clock < limit:
 		if not s.choices.is_empty():
@@ -293,904 +410,7 @@ static func robot_night(night: Dictionary, seed: int, hero: = "espantalho", perk
 			s.move = robot_dir(s)
 		s.step(dt)
 		i += 1
-	return {"won": s.won, "stars": s.stars(night), "clock": s.clock, "kills": s.kills, "level": s.level, 
-		"hp": s.hp / s.max_hp, "why": s.why, "crop": s.crop_hp / s.crop_max if s.crop_on else 1.0}
-
-
-
-class Sim:
-	extends RefCounted
-	const GC: = 64.0
-	const GW: = 30
-	const GH: = 22
-
-	var rng: = RandomNumberGenerator.new()
-	var pace: = 1.0
-	var spawning: = true
-	var fx_on: = true
-	var t: = 0.0
-	var clock: = 0.0
-	var frame: = 0
-	var over: = false
-	var won: = false
-	var why: = ""
-
-	var goal: = "sobreviva"
-	var goal_t: = 60.0
-	var goal_n: = 0
-	var mod: = ""
-	var map: = 0
-	var d0: = 0.0
-	var ramp: = 1.0
-	var xp_k: = 1.0
-	var boss_kind: = 4
-	var boss_at: Array = []
-	var boss_t0: = -1.0
-	var boss_dead_at: = -1.0
-	var light_r: = 0.0
-	var forks_only: = false
-	var crop_on: = false
-	var crop_pos: = Vector2.ZERO
-	var crop_hp: = 0.0
-	var crop_max: = 20.0
-	var crop_hurt: = 0.0
-	var view: = Vector2(640, 322)
-
-	var hero: = "espantalho"
-	var armor: = 0.0
-	var dodge: = 0.0
-	var pos: = Vector2.ZERO
-	var move: = Vector2.ZERO
-	var face: = Vector2.RIGHT
-	var hp: = 100.0
-	var max_hp: = 100.0
-	var speed: = 185.0
-	var magnet: = 120.0
-	var hurt_t: = 0.0
-	var xp: = 0
-	var level: = 1
-	var choices: Array = []
-	var queued: = 0
-	var kills: = 0
-	var kills_by: = {}
-	var boss_next: = 0
-	var boss_alive: = 0
-	var lv: = {"bodoque": 1}
-	var wt: = {}
-	var hits: = {}
-	var news: Array = []
-	var spawn_acc: = 0.0
-	var swarm_t: = 10.0
-	var mole_t: = 5.0
-	var fork_a: = 0.0
-	var spray_t: = 0.0
-	var spray_dir: = Vector2.RIGHT
-	var spray_tick: = 0.0
-	var e_pos: = PackedVector2Array()
-	var e_kb: = PackedVector2Array()
-	var e_hp: = PackedFloat32Array()
-	var e_max: = PackedFloat32Array()
-	var e_kind: = PackedInt32Array()
-	var e_t: = PackedFloat32Array()
-	var e_flash: = PackedFloat32Array()
-	var e_cd: = PackedFloat32Array()
-	var e_slow: = PackedFloat32Array()
-	var e_cell: = PackedInt32Array()
-	var e_tgt: = PackedByteArray()
-	var p_pos: = PackedVector2Array()
-	var p_vel: = PackedVector2Array()
-	var p_from: = PackedVector2Array()
-	var p_kind: = PackedInt32Array()
-	var p_life: = PackedFloat32Array()
-	var p_max: = PackedFloat32Array()
-	var p_dmg: = PackedFloat32Array()
-	var p_r: = PackedFloat32Array()
-	var b_pos: = PackedVector2Array()
-	var b_vel: = PackedVector2Array()
-	var b_life: = PackedFloat32Array()
-	var g_pos: = PackedVector2Array()
-	var g_val: = PackedInt32Array()
-	var g_fly: = PackedByteArray()
-	var f_pos: = PackedVector2Array()
-	var f_life: = PackedFloat32Array()
-	var f_max: = PackedFloat32Array()
-	var fx: Array = []
-	var g_start: = PackedInt32Array()
-	var g_items: = PackedInt32Array()
-	var g_o: = Vector2.ZERO
-
-
-	static func spawn_rate(c: float) -> float:
-		return 0.9 + c * 0.028
-
-	static func hp_mult(c: float) -> float:
-		return 1.0 + c / 110.0
-
-
-	static func pick_kind(c: float, r: float, map: = 0) -> int:
-		match map:
-			1:
-				var w_rat: float = 0.0 if c < 15.0 else 0.38
-				var w_lag: float = 0.0 if c < 60.0 else 0.14
-				if r < w_rat:
-					return 5
-				return 1 if r < w_rat + w_lag else 0
-			2:
-				var w_gh: float = 0.4
-				var w_lag: float = 0.0 if c < 40.0 else 0.15
-				if r < w_gh:
-					return 6
-				return 1 if r < w_gh + w_lag else 0
-		var w_l: float = 0.0 if c < 25.0 else min(0.4, 0.12 + c / 700.0)
-		return 1 if r < w_l else 0
-
-	static func is_boss(k: int) -> bool:
-		return k == 4 or k == 7 or k == 8
-
-	static func stars_for(won: bool, hp_frac: float, bonus: bool) -> int:
-		if not won:
-			return 0
-		return 1 + (1 if hp_frac >= 0.5 else 0) + (1 if bonus else 0)
-
-	static func xp_need(level: int) -> int:
-		return 3 + level * 2 + int(level * level / 8.0)
-
-	static func max_lv(id: String, forks: bool) -> int:
-		return 5 if forks and id == "forcado" else 3
-
-
-
-	static func roll_choices(lv: Dictionary, r: RandomNumberGenerator, forks: = false) -> Array:
-		var pool: = []
-		for id: String in (["forcado"] if forks else WEAPONS) + PASSIVES:
-			if int(lv.get(id, 0)) < max_lv(id, forks):
-				pool.append(id)
-		var out: = []
-		while out.size() < 3 and not pool.is_empty():
-			out.append(pool.pop_at(r.randi() % pool.size()))
-		while out.size() < 3:
-			out.append("cura")
-		return out
-
-	func _init(seed: = 7, pace_: = 1.0) -> void :
-		rng.seed = seed
-		pace = pace_
-		g_start.resize(GW * GH)
-
-
-	func setup(night: Dictionary, hero_id: = "espantalho", perks: Array = []) -> void :
-		goal = String(night.get("goal", "sobreviva"))
-		goal_t = float(night.get("t", 60.0))
-		goal_n = int(night.get("n", 0))
-		mod = String(night.get("mod", ""))
-		map = int(night.get("map", 0))
-		d0 = float(night.get("d0", 0.0))
-		ramp = float(night.get("ramp", 1.0))
-		xp_k = 1.0 + d0 / 150.0
-		boss_kind = int(night.get("boss", NT.BOSS_OF_MAP[map]))
-		boss_at = []
-		if goal == "chefe":
-			boss_at = [[NT.BOSS_WARM, 1.0]]
-		elif night.get("mini", false):
-			boss_at = [[goal_t * 0.45, 0.45]]
-		light_r = 270.0 if mod == "lanterna" else 0.0
-		forks_only = mod == "garfos"
-		crop_on = goal == "proteja"
-		if crop_on:
-			crop_hp = crop_max
-			pos = Vector2(0, 110)
-		hero = hero_id if HEROES.has(hero_id) else "espantalho"
-		var h: Dictionary = HEROES[hero]
-		max_hp = float(h["hp"])
-		speed = float(h["speed"])
-		magnet = float(h["magnet"])
-		armor = float(h["armor"])
-		dodge = float(h["dodge"])
-		if "perm_vida" in perks:
-			max_hp += 25.0
-		if "perm_ima" in perks:
-			magnet += 60.0
-		if "perm_botas" in perks:
-			speed *= 1.1
-		hp = max_hp
-		var start: String = "forcado" if forks_only else String(h["start"])
-		lv = {start: 2 if "perm_arma" in perks else 1}
-
-
-	func dclock() -> float:
-		return d0 * clampf(0.3 + clock / 40.0, 0.3, 1.0) + clock * ramp
-
-	func time_left() -> float:
-		return maxf(0.0, goal_t - clock)
-
-
-	func bonus_ok(night: Dictionary) -> bool:
-		match goal:
-			"derrote":
-				return won and clock <= float(night.get("star_t", goal_t * 0.7))
-			"proteja":
-				return crop_hp / crop_max >= float(night.get("star_crop", 0.6))
-			"chefe":
-				return boss_dead_at >= 0.0 and boss_dead_at - boss_t0 <= float(night.get("star_t", 75.0))
-		return kills >= int(night.get("star_n", 30))
-
-	func stars(night: Dictionary) -> int:
-		return stars_for(won, hp / max_hp, bonus_ok(night))
-
-
-	func step(dt: float) -> void :
-		if over or not choices.is_empty():
-			return
-		t += dt
-		frame += 1
-		clock += dt * pace
-		hurt_t = maxf(0.0, hurt_t - dt)
-		crop_hurt = maxf(0.0, crop_hurt - dt)
-		_player(dt)
-		if spawning:
-			_spawn(dt)
-		_grid()
-		_enemies(dt)
-		_weapons(dt)
-		_projectiles(dt)
-		_bullets(dt)
-		_fences(dt)
-		_contact(dt)
-		_gems(dt)
-		_cleanup()
-		if fx_on:
-			_fx(dt)
-		_check()
-
-	func _check() -> void :
-		if hp <= 0.0:
-			hp = 0.0
-			_end(false, "vida")
-		elif crop_on and crop_hp <= 0.0:
-			crop_hp = 0.0
-			_end(false, "plantacao")
-		else:
-			match goal:
-				"sobreviva", "proteja":
-					if clock >= goal_t:
-						_end(true, "")
-				"derrote":
-					if kills >= goal_n:
-						_end(true, "")
-					elif clock >= goal_t:
-						_end(false, "tempo")
-				"chefe":
-					if boss_dead_at >= 0.0:
-						_end(true, "")
-
-	func eaters() -> int:
-		var n: = 0
-		for i in e_tgt.size():
-			if e_tgt[i] == 1:
-				n += 1
-		return n
-
-	func _end(win: bool, reason: String) -> void :
-		over = true
-		won = win
-		why = reason
-
-	func _player(dt: float) -> void :
-		var m: = move.limit_length(1.0)
-		if m.length() > 0.05:
-			face = m.normalized()
-		pos += m * speed * dt
-		pos.x = clampf(pos.x, ARENA.position.x + 24.0, ARENA.end.x - 24.0)
-		pos.y = clampf(pos.y, ARENA.position.y + 30.0, ARENA.end.y - 24.0)
-		hp = minf(max_hp, hp + 0.4 * dt)
-
-	func ring_point() -> Vector2:
-		var a: = rng.randf() * TAU
-		var d: = Vector2(cos(a), sin(a))
-
-		var k: = minf(absf((view.x + 60.0) / d.x) if absf(d.x) > 0.001 else 9999.0, absf((view.y + 60.0) / d.y) if absf(d.y) > 0.001 else 9999.0)
-		return pos + d * k
-
-	func add_enemy(k: int, p: Vector2, hp_scale: = 1.0) -> int:
-		var h: float = K_HP[k] * hp_mult(dclock()) * hp_scale
-		e_pos.append(p)
-		e_kb.append(Vector2.ZERO)
-		e_hp.append(h)
-		e_max.append(h)
-		e_kind.append(k)
-		e_t.append(-1.1 if k == 3 else rng.randf() * 3.0)
-		e_flash.append(0.0)
-		e_cd.append(0.0)
-		e_slow.append(0.0)
-		e_cell.append(-1)
-		e_tgt.append(0)
-		if is_boss(k):
-			boss_alive += 1
-		return e_pos.size() - 1
-
-	func _spawn(dt: float) -> void :
-		while boss_next < boss_at.size() and clock >= float(boss_at[boss_next][0]):
-			var b: = add_enemy(boss_kind, ring_point(), float(boss_at[boss_next][1]))
-			e_t[b] = 0.0
-			boss_next += 1
-			if goal == "chefe":
-				boss_t0 = clock
-			news.append("chefe")
-		var c: = dclock()
-		var rate: = spawn_rate(c)
-		var enx: = mod == "enxame"
-		if enx:
-			rate *= 1.6
-		if goal == "chefe" and boss_alive > 0:
-			rate *= 0.45
-		spawn_acc += rate * dt
-		while spawn_acc >= 1.0:
-			spawn_acc -= 1.0
-			if e_pos.size() < MAX_E:
-				var j: = add_enemy(pick_kind(c, rng.randf(), map), ring_point(), 0.7 if enx else 1.0)
-
-				if crop_on and clock > 6.0 and K_HP[e_kind[j]] < 30.0 and eaters() < 3 and rng.randf() < 0.3:
-					e_tgt[j] = 1
-		if c >= 45.0:
-			swarm_t -= dt
-			if swarm_t <= 0.0:
-				swarm_t = 13.0
-				var cc: = ring_point()
-				var n: = 7 + int(c / 50.0)
-				var sk: int = [2, 5, 0][map]
-				if map == 1:
-					n += 3
-				for i in n:
-					if e_pos.size() < MAX_E:
-						add_enemy(sk, cc + Vector2(rng.randf_range(-50, 50), rng.randf_range(-50, 50)), 0.7 if enx else 1.0)
-		if c >= 80.0:
-			mole_t -= dt
-			if mole_t <= 0.0:
-				mole_t = maxf(3.5, 7.0 - c / 80.0)
-				if e_pos.size() < MAX_E:
-					var a: = rng.randf() * TAU
-					var p: = pos + Vector2(cos(a), sin(a)) * rng.randf_range(150.0, 240.0)
-					p.x = clampf(p.x, ARENA.position.x + 40.0, ARENA.end.x - 40.0)
-					p.y = clampf(p.y, ARENA.position.y + 40.0, ARENA.end.y - 40.0)
-					add_enemy(3, p)
-
-
-	func _grid() -> void :
-
-		g_o = pos - Vector2(GW, GH) * GC * 0.5
-		g_start.fill(-1)
-		var n: = e_pos.size()
-		g_items.resize(n)
-		var ox: = g_o.x
-		var oy: = g_o.y
-		for i in n:
-			var p: = e_pos[i]
-			var cx: = int((p.x - ox) / GC)
-			var cy: = int((p.y - oy) / GC)
-			var c: = -1
-			if p.x >= ox and p.y >= oy and cx < GW and cy < GH:
-				c = cy * GW + cx
-			e_cell[i] = c
-			if c >= 0:
-				g_items[i] = g_start[c]
-				g_start[c] = i
-
-
-	func near(p: Vector2, r: float) -> PackedInt32Array:
-		var out: = PackedInt32Array()
-		var x0: = maxi(0, int(floorf((p.x - r - g_o.x) / GC)))
-		var x1: = mini(GW - 1, int(floorf((p.x + r - g_o.x) / GC)))
-		var y0: = maxi(0, int(floorf((p.y - r - g_o.y) / GC)))
-		var y1: = mini(GH - 1, int(floorf((p.y + r - g_o.y) / GC)))
-		for cy in range(y0, y1 + 1):
-			for cx in range(x0, x1 + 1):
-				var j: = g_start[cy * GW + cx]
-				while j >= 0:
-					out.append(j)
-					j = g_items[j]
-		return out
-
-
-	func alive(i: int) -> bool:
-		if e_hp[i] <= 0.0:
-			return false
-		match e_kind[i]:
-			3:
-				return e_t[i] >= 0.0
-			6:
-				return fmod(e_t[i], 3.2) < 2.3
-			7:
-				return fmod(e_t[i], 7.0) >= 3.8
-		return true
-
-
-	func _enemies(dt: float) -> void :
-		var n: = e_pos.size()
-		var damp: = maxf(0.0, 1.0 - 7.0 * dt)
-		for i in n:
-			e_t[i] += dt
-			if e_flash[i] > 0.0:
-				e_flash[i] -= dt
-			if e_cd[i] > 0.0:
-				e_cd[i] -= dt
-			if e_slow[i] > 0.0:
-				e_slow[i] -= dt
-			var k: = e_kind[i]
-			if k == 3 and e_t[i] < 0.0:
-				continue
-			var p: = e_pos[i]
-			var goal_p: = crop_pos if e_tgt[i] == 1 else pos
-			var to: = goal_p - p
-			var d: = to.length()
-			if d > 1500.0 and not is_boss(k):
-				e_pos[i] = ring_point()
-				continue
-			var dir: = to / maxf(d, 0.01)
-			var sp: float = K_SPD[k]
-			if e_slow[i] > 0.0:
-				sp *= 0.45
-			match k:
-				0:
-					dir = dir.rotated(sin(e_t[i] * 2.6 + i) * 0.4)
-				2:
-					sp *= 0.3 + 1.4 * maxf(0.0, sin(e_t[i] * 7.0 + i))
-				5:
-					dir = dir.rotated(sin(e_t[i] * 9.0 + i) * 0.5)
-				6:
-					dir = dir.rotated(sin(e_t[i] * 1.3 + i) * 0.6)
-				4:
-					var ph: = fmod(e_t[i], 5.0)
-					if ph > 4.0:
-						sp = 290.0
-					elif ph > 3.2:
-						sp = 0.0
-					if fmod(e_t[i], 7.0) < dt and e_t[i] > 1.0:
-						for j in 3:
-							if e_pos.size() < MAX_E + 2:
-								add_enemy(0, p + Vector2(rng.randf_range(-60, 60), rng.randf_range(-60, 60)))
-				7:
-					var ph: = fmod(e_t[i], 7.0)
-					if ph < 3.0:
-						sp = 175.0
-					elif ph < 3.8:
-						sp = 0.0
-					else:
-						sp = 45.0
-					if ph >= 3.8 and ph - dt < 3.8:
-						_quake(i, p)
-				8:
-					if d < 230.0:
-						dir = dir.rotated(1.25)
-					var half: = e_hp[i] < e_max[i] * 0.5
-					var per: = 1.8 if half else 2.7
-					if fmod(e_t[i], per) < dt and e_t[i] > 1.0:
-						var nb: = 12 if half else 9
-						for j in nb:
-							_fire(p, Vector2.RIGHT.rotated(TAU * j / nb + e_t[i]) * 165.0)
-					if fmod(e_t[i], 9.0) < dt and e_t[i] > 2.0:
-						for j in 3:
-							if e_pos.size() < MAX_E + 2:
-								add_enemy(6, p + Vector2(rng.randf_range(-70, 70), rng.randf_range(-70, 70)))
-
-			if e_tgt[i] == 1:
-				sp *= 0.6
-				if d < K_R[k] + CROP_R and alive(i):
-					crop_hp -= 1.0
-					crop_hurt = 0.35
-					e_tgt[i] = 0
-					e_kb[i] = - dir * 260.0
-					news.append("roubo")
-			var vel: = dir * sp + e_kb[i]
-			e_kb[i] = e_kb[i] * damp
-
-			var c: = e_cell[i]
-			if c >= 0 and (i + frame) % 3 == 0:
-				var j: = g_start[c]
-				var left: = 6
-				while j >= 0 and left > 0:
-					left -= 1
-					var nj: = g_items[j]
-					if j == i:
-						j = nj
-						continue
-					var dd: = p - e_pos[j]
-					var rr: float = (K_R[k] + K_R[e_kind[j]]) * 0.8
-					var l2: = dd.length_squared()
-					if l2 < rr * rr and l2 > 0.01:
-						var l: = sqrt(l2)
-						vel += dd / l * (rr - l) * 14.0
-			e_pos[i] = p + vel * dt
-
-
-	func _quake(i: int, p: Vector2) -> void :
-		if (pos - p).length() < 120.0 and rng.randf() >= dodge:
-			hp -= 18.0 * (1.0 - armor)
-			hurt_t = 0.4
-		add_fx(p, 0.6, 5, 120.0)
-		news.append("terremoto")
-		for j in 2:
-			if e_pos.size() < MAX_E + 2:
-				var m: = add_enemy(3, p + Vector2.RIGHT.rotated(rng.randf() * TAU) * 70.0)
-				e_t[m] = 0.0
-
-	func _fire(p: Vector2, v: Vector2) -> void :
-		if b_pos.size() >= MAX_B:
-			return
-		b_pos.append(p)
-		b_vel.append(v)
-		b_life.append(4.0)
-
-	func _bullets(dt: float) -> void :
-		var i: = b_pos.size() - 1
-		while i >= 0:
-			b_life[i] -= dt
-			b_pos[i] += b_vel[i] * dt
-			var hit: = (b_pos[i] - pos).length_squared() < (PR + 7.0) * (PR + 7.0)
-			if hit and rng.randf() >= dodge:
-				hp -= 7.0 * (1.0 - armor)
-				hurt_t = 0.25
-			if hit or b_life[i] <= 0.0:
-				var last: = b_pos.size() - 1
-				b_pos[i] = b_pos[last]
-				b_vel[i] = b_vel[last]
-				b_life[i] = b_life[last]
-				b_pos.resize(last)
-				b_vel.resize(last)
-				b_life.resize(last)
-			i -= 1
-
-	func hurt(i: int, dmg: float, kb: Vector2, src: String) -> void :
-		if e_hp[i] <= 0.0:
-			return
-		e_hp[i] -= dmg
-		e_flash[i] = 0.12
-		e_kb[i] += kb * (0.15 if is_boss(e_kind[i]) else 1.0)
-		hits[src] = int(hits.get(src, 0)) + 1
-		if e_hp[i] <= 0.0:
-			_killed(i)
-
-	func _killed(i: int) -> void :
-		kills += 1
-		var k: = e_kind[i]
-		kills_by[k] = int(kills_by.get(k, 0)) + 1
-		var p: = e_pos[i]
-		if is_boss(k):
-			boss_alive -= 1
-			for j in 8:
-				drop(p + Vector2(cos(j * 0.8), sin(j * 0.8)) * 40.0, 5)
-			add_fx(p, 0.9, 4, 90.0)
-			if goal == "chefe" and boss_next >= boss_at.size() and boss_alive == 0:
-				boss_dead_at = clock
-			news.append("chefe_caiu")
-		else:
-			drop(p, K_XP[k])
-			add_fx(p, 0.4, 0, K_R[k])
-
-	func drop(p: Vector2, v: int) -> void :
-		if g_pos.size() >= MAX_G:
-			var j: = rng.randi() % g_pos.size()
-			g_val[j] += v
-			return
-		g_pos.append(p)
-		g_val.append(v)
-		g_fly.append(0)
-
-	func add_fx(p: Vector2, life: float, kind: int, r: float) -> void :
-		if fx_on and fx.size() < 80:
-			fx.append([p, 0.0, life, kind, r])
-
-
-	func nearest(from: Vector2, rng_max: float) -> int:
-		var best: = -1
-		var bd: = rng_max * rng_max
-		for i in e_pos.size():
-			if not alive(i):
-				continue
-			var l: = (e_pos[i] - from).length_squared()
-			if e_tgt[i] == 1:
-				l *= 0.3
-			if l < bd:
-				bd = l
-				best = i
-		return best
-
-
-	func reach(r: float) -> float:
-		return minf(r, light_r + 40.0) if light_r > 0.0 else r
-
-	func _ready_w(id: String, dt: float, cd: float) -> bool:
-		var left: float = wt.get(id, 0.4) - dt
-		if left > 0.0:
-			wt[id] = left
-			return false
-		wt[id] = cd
-		return true
-
-	func shoot(kind: int, from: Vector2, vel: Vector2, life: float, dmg: float, r: = 6.0) -> void :
-		if p_pos.size() >= MAX_P:
-			return
-		p_pos.append(from)
-		p_vel.append(vel)
-		p_from.append(Vector2.INF if kind == 2 else from)
-		p_kind.append(kind)
-		p_life.append(life)
-		p_max.append(life)
-		p_dmg.append(dmg)
-		p_r.append(r)
-
-	func fork_r() -> float:
-		return 108.0 if int(lv.get("forcado", 0)) >= 4 else 92.0
-
-	func _weapons(dt: float) -> void :
-		var l: int = lv.get("bodoque", 0)
-		if l > 0 and wt.get("bodoque", 0.0) - dt <= 0.0:
-			var tg: = nearest(pos, reach(480.0))
-			if tg >= 0:
-				_ready_w("bodoque", dt, [0.7, 0.55, 0.45][l - 1])
-				var dir: = (e_pos[tg] - pos).normalized()
-				var n: int = [1, 1, 2][l - 1]
-				for s in n:
-					shoot(0, pos, dir.rotated((s - (n - 1) * 0.5) * 0.18) * 560.0, 1.0, [10.0, 14.0, 17.0][l - 1], 5.0)
-		elif l > 0:
-			wt["bodoque"] = wt.get("bodoque", 0.0) - dt
-		l = lv.get("forcado", 0)
-		if l > 0:
-			fork_a += dt * 3.3
-			var nf: = l
-			var dmg: float = [14.0, 17.0, 24.0, 28.0, 34.0][l - 1]
-			var fr: = fork_r()
-			for f in nf:
-				var fp: = pos + Vector2.RIGHT.rotated(fork_a + TAU * f / nf) * fr
-				for j in near(fp, 50.0):
-					if alive(j) and e_cd[j] <= 0.0 and (e_pos[j] - fp).length() < K_R[e_kind[j]] + 24.0:
-						e_cd[j] = 0.35
-						hurt(j, dmg, (e_pos[j] - pos).normalized() * 260.0, "forcado")
-		l = lv.get("ovo", 0)
-		if l > 0 and _ready_w("ovo", dt, [2.4, 2.0, 1.6][l - 1]):
-			var cand: = []
-			var rr: = reach(420.0)
-			for j in e_pos.size():
-				if alive(j) and (e_pos[j] - pos).length_squared() < rr * rr:
-					cand.append(j)
-			for s in [1, 1, 2][l - 1]:
-				if cand.is_empty():
-					break
-				var j: int = cand[rng.randi() % cand.size()]
-
-				shoot(1, pos, e_pos[j], 0.65, [26.0, 36.0, 50.0][l - 1], [70.0, 85.0, 100.0][l - 1])
-		l = lv.get("regador", 0)
-		if l > 0:
-			if spray_t <= 0.0 and _ready_w("regador", dt, [2.2, 1.9, 1.5][l - 1]):
-				var tg: = nearest(pos, 300.0)
-				spray_dir = (e_pos[tg] - pos).normalized() if tg >= 0 else face
-				spray_t = 0.7
-				spray_tick = 0.0
-			if spray_t > 0.0:
-				spray_t -= dt
-				spray_tick -= dt
-				if spray_tick <= 0.0:
-					spray_tick = 0.1
-					var rr: float = spray_range()
-					var dmg: float = [5.0, 7.0, 13.0][l - 1]
-					for j in near(pos, rr + 20.0):
-						if not alive(j):
-							continue
-						var d: = e_pos[j] - pos
-						var dl: = d.length()
-						if dl < rr + K_R[e_kind[j]] and absf(d.angle_to(spray_dir)) < 0.55:
-							e_slow[j] = 1.0
-							hurt(j, dmg, d / maxf(dl, 1.0) * 70.0, "regador")
-		l = lv.get("espiga", 0)
-		if l > 0 and _ready_w("espiga", dt, [1.7, 1.45, 1.2][l - 1]):
-			for s in l:
-				var a: = face.angle() + (s - (l - 1) * 0.5) * 0.7 + PI
-				shoot(2, pos, Vector2.RIGHT.rotated(a) * 300.0, 3.0, [18.0, 24.0, 32.0][l - 1], 9.0)
-		l = lv.get("cerca", 0)
-		if l > 0 and _ready_w("cerca", dt, [7.0, 6.0, 5.0][l - 1]):
-			f_pos.clear()
-			f_life.clear()
-			f_max.clear()
-			var np: int = [6, 8, 10][l - 1]
-			var life: float = [3.0, 3.5, 4.0][l - 1]
-			for s in np:
-				f_pos.append(pos + Vector2.RIGHT.rotated(TAU * s / np) * 125.0)
-				f_life.append(life)
-				f_max.append(life)
-		l = lv.get("abobora", 0)
-		if l > 0 and _ready_w("abobora", dt, [3.2, 2.7, 2.2][l - 1]):
-			var tg: = nearest(pos, reach(400.0))
-			var base: = (e_pos[tg] - pos).angle() if tg >= 0 else rng.randf() * TAU
-			for s in [1, 1, 2][l - 1]:
-				shoot(3, pos, Vector2.RIGHT.rotated(base + s * PI) * 250.0, 3.0, [30.0, 42.0, 58.0][l - 1], [24.0, 28.0, 32.0][l - 1])
-
-	func spray_range() -> float:
-		return [170.0, 200.0, 235.0][maxi(1, lv.get("regador", 1)) - 1]
-
-	func _projectiles(dt: float) -> void :
-		for i in p_pos.size():
-			if p_life[i] <= 0.0:
-				continue
-			p_life[i] -= dt
-			var k: = p_kind[i]
-			if k == 1:
-				var u: = 1.0 - p_life[i] / p_max[i]
-				p_pos[i] = p_from[i].lerp(p_vel[i], minf(1.0, u))
-				if p_life[i] <= 0.0:
-					var c: = p_pos[i]
-					var rr: = p_r[i]
-					for j in near(c, rr + 50.0):
-						if alive(j) and (e_pos[j] - c).length() < rr + K_R[e_kind[j]]:
-							hurt(j, p_dmg[i], (e_pos[j] - c).normalized() * 200.0, "ovo")
-					add_fx(c, 0.45, 1, rr)
-				continue
-			var p: = p_pos[i]
-			var v: = p_vel[i]
-			if k == 2:
-
-				if (frame + i) % 6 == 0:
-					var tg: = nearest(p, reach(420.0))
-					p_from[i] = e_pos[tg] if tg >= 0 else Vector2.INF
-				if p_from[i].x < 1e+20:
-					var want: = (p_from[i] - p).angle()
-					var a: = v.angle()
-					var turn: = clampf(wrapf(want - a, - PI, PI), -5.0 * dt, 5.0 * dt)
-					v = v.rotated(turn)
-			elif k == 3:
-				if p.x < ARENA.position.x + 30.0 or p.x > ARENA.end.x - 30.0:
-					v.x = - v.x
-				if p.y < ARENA.position.y + 30.0 or p.y > ARENA.end.y - 30.0:
-					v.y = - v.y
-			p += v * dt
-			p_pos[i] = p
-			p_vel[i] = v
-			var r: = p_r[i]
-			for j in near(p, r + 50.0):
-				if not alive(j):
-					continue
-				var d: = e_pos[j] - p
-				if d.length() < r + K_R[e_kind[j]]:
-					if k == 3:
-						if e_cd[j] <= 0.0:
-							e_cd[j] = 0.4
-							hurt(j, p_dmg[i], v.normalized() * 240.0, "abobora")
-					else:
-						hurt(j, p_dmg[i], v.normalized() * 90.0, "bodoque" if k == 0 else "espiga")
-						p_life[i] = 0.0
-						if fx_on:
-							add_fx(p, 0.2, 2, 8.0)
-						break
-
-	func _fences(dt: float) -> void :
-		if f_pos.is_empty():
-			return
-		var l: int = maxi(1, lv.get("cerca", 1))
-		var dmg: float = [10.0, 14.0, 18.0][l - 1]
-		for i in f_pos.size():
-			f_life[i] -= dt
-			if f_life[i] <= 0.0:
-				continue
-			var fp: = f_pos[i]
-			for j in near(fp, 60.0):
-				if not alive(j):
-					continue
-				var d: = e_pos[j] - fp
-				var dl: = d.length()
-				var rr: float = K_R[e_kind[j]] + 15.0
-				if dl < rr:
-					var n: = d / maxf(dl, 0.1) if dl > 0.1 else Vector2.RIGHT
-					if not is_boss(e_kind[j]):
-						e_pos[j] = fp + n * rr
-					if e_cd[j] <= 0.0:
-						e_cd[j] = 0.4
-						hurt(j, dmg, n * 200.0, "cerca")
-		if f_life[0] <= 0.0:
-			f_pos.clear()
-			f_life.clear()
-			f_max.clear()
-
-	func _contact(dt: float) -> void :
-		for j in near(pos, 80.0):
-			if not alive(j):
-				continue
-			var k: = e_kind[j]
-			if (e_pos[j] - pos).length() < K_R[k] + PR:
-				hp -= K_DPS[k] * dt * (1.0 - armor)
-				hurt_t = 0.25
-
-	func _gems(dt: float) -> void :
-		var i: = 0
-		while i < g_pos.size():
-			var d: = pos - g_pos[i]
-			var l: = d.length()
-			if l < 24.0:
-				xp += int(round(g_val[i] * pace * xp_k))
-				var last: = g_pos.size() - 1
-				g_pos[i] = g_pos[last]
-				g_val[i] = g_val[last]
-				g_fly[i] = g_fly[last]
-				g_pos.resize(last)
-				g_val.resize(last)
-				g_fly.resize(last)
-				continue
-			if g_fly[i] == 1 or l < magnet:
-				g_fly[i] = 1
-				g_pos[i] += d / l * minf(l, (360.0 + speed) * dt)
-			i += 1
-		while xp >= xp_need(level):
-			xp -= xp_need(level)
-			level += 1
-			queued += 1
-			news.append("nivel")
-		if choices.is_empty() and queued > 0:
-			queued -= 1
-			choices = roll_choices(lv, rng, forks_only)
-
-	func choose(i: int) -> void :
-		if i < 0 or i >= choices.size():
-			return
-		var id: String = choices[i]
-		if id == "cura":
-			hp = minf(max_hp, hp + 40.0)
-		else:
-			lv[id] = int(lv.get(id, 0)) + 1
-			match id:
-				"vida":
-					max_hp += 25.0
-					hp = minf(max_hp, hp + 35.0)
-				"botas":
-					speed *= 1.12
-				"ima":
-					magnet += 60.0
-		choices = []
-		if queued > 0:
-			queued -= 1
-			choices = roll_choices(lv, rng, forks_only)
-
-	func _cleanup() -> void :
-		var i: = e_pos.size() - 1
-		while i >= 0:
-			if e_hp[i] <= 0.0:
-				var last: = e_pos.size() - 1
-				if i != last:
-					e_pos[i] = e_pos[last];e_kb[i] = e_kb[last];e_hp[i] = e_hp[last];e_max[i] = e_max[last]
-					e_kind[i] = e_kind[last];e_t[i] = e_t[last];e_flash[i] = e_flash[last];e_cd[i] = e_cd[last]
-					e_slow[i] = e_slow[last];e_cell[i] = e_cell[last];e_tgt[i] = e_tgt[last]
-				e_pos.resize(last);e_kb.resize(last);e_hp.resize(last);e_max.resize(last);e_kind.resize(last)
-				e_t.resize(last);e_flash.resize(last);e_cd.resize(last);e_slow.resize(last);e_cell.resize(last)
-				e_tgt.resize(last)
-			i -= 1
-		i = p_pos.size() - 1
-		while i >= 0:
-			if p_life[i] <= 0.0 or (p_kind[i] == 0 and (p_pos[i] - pos).length_squared() > 1200.0 * 1200.0):
-				var last: = p_pos.size() - 1
-				if i != last:
-					p_pos[i] = p_pos[last];p_vel[i] = p_vel[last];p_from[i] = p_from[last];p_kind[i] = p_kind[last]
-					p_life[i] = p_life[last];p_max[i] = p_max[last];p_dmg[i] = p_dmg[last];p_r[i] = p_r[last]
-				p_pos.resize(last);p_vel.resize(last);p_from.resize(last);p_kind.resize(last)
-				p_life.resize(last);p_max.resize(last);p_dmg.resize(last);p_r.resize(last)
-			i -= 1
-
-	func _fx(dt: float) -> void :
-		var i: = fx.size() - 1
-		while i >= 0:
-			fx[i][1] += dt
-			if fx[i][1] >= fx[i][2]:
-				fx.remove_at(i)
-			i -= 1
-
-	func count_kind(k: int) -> int:
-		var n: = 0
-		for i in e_kind.size():
-			if e_kind[i] == k and e_hp[i] > 0.0:
-				n += 1
-		return n
-
-	func boss_index() -> int:
-		for i in e_kind.size():
-			if is_boss(e_kind[i]) and e_hp[i] > 0.0:
-				return i
-		return -1
-
+	return {"won": s.won, "clock": s.clock, "kills": s.kills, "level": s.level, "hp": s.hp / s.max_hp, "why": s.why}
 
 
 const INK: = Color(0.2, 0.1, 0.07)
@@ -1208,7 +428,10 @@ const HUD_SZ: = Vector2(1280, 644)
 const LOD_N: = 70
 
 var sim: Sim
+var plan: = {}
 var night: = {}
+var night_i: = 0
+var dawn_t: = -1.0
 var canvas: Control
 var hud: Control
 var ci: CanvasItem
@@ -1222,6 +445,7 @@ var joy_on: = false
 var joy_o: = Vector2.ZERO
 var joy_p: = Vector2.ZERO
 var banner: = ""
+var banner2: = ""
 var banner_t: = 0.0
 var end_t: = -1.0
 var phase: = "intro"
@@ -1236,47 +460,21 @@ var sb_top: = {}
 var tex_soil: Texture2D
 var tex_grass: Texture2D
 var tex_dark: Texture2D
+var tile_vps: Array = []
 var tile_map: = 0
 var intro: Control
 var unit: = PackedVector2Array()
 var drawn_simple: = 0
 var new_medals: = 0
-
-
-static func today() -> int:
-	return int(Time.get_unix_time_from_system() / 86400.0)
-
-
-
-static func night_for(lvl: int, day: = -1) -> Dictionary:
-	var defs: = levels()
-	var n: Dictionary = defs[clampi(lvl, 1, defs.size()) - 1]
-	if n.get("daily", false):
-		return NT.daily(day if day >= 0 else today())
-	return n
+var hero_lv_: = 1
 
 
 func hero_id() -> String:
 	var rh: = String(run_hero().get("id", ""))
-	if HEROES.has(rh):
+	if Sim.HERO_START.has(rh):
 		return rh
 	var h: = equipped("heroi")
 	return h if HEROES.has(h) and has_item(h) else "espantalho"
-
-
-# Fase 6: nível do herói e equipamentos somam nos atributos (diferença para a base).
-func _apply_hero_stats() -> void :
-	var st6: Variant = run_hero().get("stats", {})
-	if not st6 is Dictionary or (st6 as Dictionary).is_empty():
-		return
-	var h: Dictionary = HEROES[sim.hero]
-	var d_hp: = float(st6.get("hp", h["hp"])) - float(h["hp"])
-	sim.max_hp += d_hp
-	sim.hp = sim.max_hp
-	sim.speed += float(st6.get("speed", h["speed"])) - float(h["speed"])
-	sim.magnet += float(st6.get("magnet", h["magnet"])) - float(h["magnet"])
-	sim.armor = clampf(sim.armor + float(st6.get("armor", h["armor"])) - float(h["armor"]), 0.0, 0.7)
-	sim.dodge = clampf(sim.dodge + float(st6.get("dodge", h["dodge"])) - float(h["dodge"]), 0.0, 0.6)
 
 
 func perks() -> Array:
@@ -1287,11 +485,34 @@ func perks() -> Array:
 	return out
 
 
+# Equipados na partida: {gear_id: nível} (ctx.run.gear).
+func run_gear() -> Dictionary:
+	var out: = {}
+	var g: Variant = run_ctx().get("gear", [])
+	if g is Array:
+		for e: Variant in g:
+			if e is Dictionary:
+				out[String(e.get("id", ""))] = int(e.get("level", 0))
+	return out
+
+
 func build() -> void :
-	night = night_for(cur_level())
-	sim = Sim.new(int(night.get("seed", ctx.get("seed", 7))), 1.0)
-	sim.setup(night, hero_id(), perks())
-	_apply_hero_stats()
+	var rc: = run_ctx()
+	var seed: = int(rc.get("seed", ctx.get("seed", 7)))
+	var preview: bool = ctx.get("preview", false)
+	plan = PL.plan(seed, pimenta(), int(rc.get("minutes_target", 5)), preview)
+	sim = Sim.new(seed, 1.0)
+	var hid: = hero_id()
+	hero_lv_ = maxi(1, hero_level()) if not run_hero().is_empty() else 1
+	var stats: Dictionary = run_hero().get("stats", {}) if run_hero().get("stats") is Dictionary else {}
+	var pw: Array = []
+	var rp: Variant = run_hero().get("powers", [])
+	if rp is Array:
+		pw = (rp as Array).duplicate()
+	sim.setup_hero(hid, stats, pw, run_gear(), perks(), pimenta(), hero_lv_)
+	night_i = 0
+	night = plan["nights"][0]
+	sim.start_night(night)
 	font = L.font(800)
 	for k in 20:
 		unit.append(Vector2(cos(TAU * k / 20.0), sin(TAU * k / 20.0)))
@@ -1303,11 +524,8 @@ func build() -> void :
 	for id: String in UPG:
 		var col: Color = UPG[id]["col"]
 		sb_top[id] = Ui.sbox(col.lerp(WHITE, 0.45), col.darkened(0.35), 16, 3)
-	tile_map = sim.map
-	tex_soil = _render_tile(SOIL_TILE, _paint_soil_tile)
-	tex_grass = _render_tile(GRASS_TILE, _paint_grass_tile)
-	if sim.light_r > 0.0:
-		tex_dark = _dark_tex()
+	_tiles()
+	tex_dark = _dark_tex()
 	canvas = Control.new()
 	canvas.name = "sob_world"
 	canvas.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -1320,16 +538,27 @@ func build() -> void :
 	hud = add_layer(_paint_hud, true)
 	hud.name = "sob_hud"
 	_fit()
-	if night.get("daily", false):
-		set_title("Desafio do Dia")
-	else:
-		set_title("Noite %d: %s" % [int(night.get("night", 1)), night.get("name", "")])
-	if ctx.get("preview", false):
+	_title()
+	if preview:
 		_start()
 	else:
 		_intro_card()
 	set_process(true)
 
+
+func _title() -> void :
+	set_title("%s · %s" % [PL.night_label(night), String(night.get("name", ""))])
+
+
+# chão do mapa da noite (refeito quando a noite troca de mapa)
+func _tiles() -> void :
+	for vp: Variant in tile_vps:
+		if is_instance_valid(vp):
+			(vp as Node).queue_free()
+	tile_vps.clear()
+	tile_map = sim.map
+	tex_soil = _render_tile(SOIL_TILE, _paint_soil_tile)
+	tex_grass = _render_tile(GRASS_TILE, _paint_grass_tile)
 
 
 func _fit() -> void :
@@ -1356,6 +585,7 @@ func _render_tile(sz: Vector2i, paint: Callable) -> Texture2D:
 	c.draw.connect( func() -> void : paint.call(c))
 	vp.add_child(c)
 	add_child(vp)
+	tile_vps.append(vp)
 	return vp.get_texture()
 
 
@@ -1384,37 +614,24 @@ func _intro_card() -> void :
 	var v: = VBoxContainer.new()
 	v.add_theme_constant_override("separation", 6)
 	intro.add_child(v)
-	var daily: bool = night.get("daily", false)
-	var t: = Ui.label("Desafio do Dia" if daily else "Noite %d: %s" % [int(night.get("night", 1)), night["name"]], 32, Ui.WOOD.darkened(0.35), 800)
+	var t: = Ui.label("Desafio do Dia" if is_daily() else "Partida sorteada", 32, Ui.WOOD.darkened(0.35), 800)
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(t)
-	var sub: = Ui.label(String(NT.MAP_NAMES[sim.map]) + (" · a mesma noite para todos, hoje" if daily else ""), 17, INK.lightened(0.3), 700)
+	var hname: = String(hero_def(sim.hero)["name"])
+	var sub: = Ui.label("%s nível %d · %d noites · chefe final: %s" % [hname, hero_lv_, (plan["nights"] as Array).size(),
+		PL.boss_name(int(plan["final"]))], 18, INK.lightened(0.3), 700)
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(sub)
-	for line: Array in [[NT.goal_text(night), 24, INK], [String(NT.MOD_TEXT.get(sim.mod, "")), 19, Color(0.45, 0.2, 0.55)], 
-			["Estrelas: vencer · acabar com metade da vida · " + NT.bonus_text(night), 16, Color(0.5, 0.36, 0.2)]]:
+	v.add_child(_plan_strip())
+	for line: Array in [[PL.goal_text(night), 24, INK], [String(PL.MOD_TEXT.get(sim.mod, "")), 19, Color(0.45, 0.2, 0.55)],
+			["Vença o chefe final para ganhar a partida!", 16, Color(0.5, 0.36, 0.2)]]:
 		if String(line[0]) == "":
 			continue
 		var l: = Ui.label(String(line[0]), int(line[1]), line[2], 800)
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		l.custom_minimum_size = Vector2(560, 0)
+		l.custom_minimum_size = Vector2(620, 0)
 		v.add_child(l)
-	var ps: = perks()
-	var names: = []
-	for it: Dictionary in SHOP:
-		if it["id"] in ps:
-			names.append(it["name"])
-	var extra: = ("  ·  " + ", ".join(names)) if not names.is_empty() else "  (mais heróis na Loja)"
-	var hl: = Ui.label("Herói: %s%s" % [HEROES[sim.hero]["name"], extra], 17, Ui.GREEN.darkened(0.35), 800)
-	hl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	hl.custom_minimum_size = Vector2(560, 0)
-	v.add_child(hl)
-	var at: = Ui.label("Almanaque de Pragas", 16, INK.lightened(0.25), 800)
-	at.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	v.add_child(at)
-	v.add_child(_almanac_strip())
 	var go: = Ui.button("Jogar!", Ui.GREEN, 26)
 	go.name = "btn_sob_play"
 	go.custom_minimum_size = Vector2(220, 58)
@@ -1425,40 +642,65 @@ func _intro_card() -> void :
 	intro.position = ((HUD_SZ - intro.size) * 0.5).floor()
 
 
-
-func _almanac_strip() -> Control:
-	var alm: Dictionary = progress().get("meta", {}).get("alm", {})
+# Trilha da partida: uma ficha por noite (cor do mapa), chefes com o retrato.
+func _plan_strip() -> Control:
+	var nights: Array = plan["nights"]
 	var strip: = Control.new()
-	strip.name = "sob_almanaque"
-	strip.custom_minimum_size = Vector2(560, 96)
+	strip.name = "sob_plano"
+	var w: = 104.0
+	strip.custom_minimum_size = Vector2(maxf(620.0, nights.size() * (w + 8.0)), 120)
 	strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var order: = [0, 1, 2, 3, 5, 6, 4, 7, 8]
-	for j in order.size():
-		var k: int = order[j]
-		var n: = int(alm.get(str(k), 0))
-		var ic: = Control.new()
-		var sc: = 0.3 if is_boss(k) else 0.62
-		ic.position = Vector2(j * 62.0, 0)
-		ic.scale = Vector2(sc, sc)
-		ic.size = Vector2(62, 56) / sc
-		ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		if n == 0:
-			ic.modulate = Color(0, 0, 0, 0.35)
-		ic.draw.connect( func() -> void :
-			ci = ic
-			_pest(k, Vector2(31, 34) / sc, 1.0, 0.0, Vector2.RIGHT, k, true))
-		strip.add_child(ic)
 	strip.draw.connect( func() -> void :
 		ci = strip
-		for j in order.size():
-			var k: int = order[j]
-			var n: = int(alm.get(str(k), 0))
-			var cx: = j * 62.0 + 31.0
-			_txt(str(n) if n > 0 else "?", cx, 76, 16, INK, 0, INK, 60)
-			var m: = medals(k, n)
-			for q in 3:
-				_disc(Vector2(cx - 12 + q * 12, 88), 4.0, Color(1, 0.78, 0.15) if q < m else Color(0.8, 0.76, 0.68), 1.5))
+		var x0: = (strip.size.x - nights.size() * (w + 8.0) + 8.0) * 0.5
+		for i in nights.size():
+			var nt: Dictionary = nights[i]
+			var r: = Rect2(x0 + i * (w + 8.0), 4, w, 108)
+			var m: = int(nt["map"])
+			var boss: bool = nt["goal"] == "chefe"
+			var bg: Color = (MAP_GRASS[m] as Color).darkened(0.15)
+			if bool(nt.get("final", false)):
+				bg = Color(0.55, 0.15, 0.15)
+			ci.draw_style_box(flat_cached(bg, 14), r)
+			ci.draw_style_box(sbox_cached(Color(0, 0, 0, 0), INK, 14, 3), r)
+			if i < nights.size() - 1:
+				ci.draw_line(Vector2(r.end.x, r.get_center().y), Vector2(r.end.x + 8, r.get_center().y), INK, 4.0)
+			if boss:
+				var k: int = nt["boss"]
+				var sc: = 0.42
+				_base = Transform2D(0.0, Vector2(sc, sc), 0.0, r.get_center() + Vector2(0, -12))
+				_xf(Vector2.ZERO)
+				_pest(k, Vector2.ZERO, 1.0, 0.0, Vector2.RIGHT, k, true)
+				_base = Transform2D.IDENTITY
+				_xf(Vector2.ZERO)
+			else:
+				_goal_icon(String(nt["goal"]), r.get_center() + Vector2(0, -14))
+				if String(nt["mod"]) != "":
+					_txt(String(PL.MOD_SHORT[nt["mod"]]), r.get_center().x, r.position.y + 72, 13, Color(1, 0.9, 1), 4, INK, w)
+			_txt(PL.night_label(nt), r.get_center().x, r.end.y - 10, 16, WHITE, 5, INK, w))
 	return strip
+
+
+# transformação de desenho relativa a _base (retratos pequenos usam _base)
+var _base: = Transform2D.IDENTITY
+
+
+func _xf(p: Vector2, rot: = 0.0, sc: = Vector2.ONE) -> void:
+	ci.draw_set_transform_matrix(_base * Transform2D(rot, sc, 0.0, p))
+
+
+func _goal_icon(goal_: String, c: Vector2) -> void :
+	match goal_:
+		"derrote":
+			_crow(c, 1.1, 1.0, anim, 0.0, Vector2.RIGHT, false)
+		"proteja":
+			_disc(c + Vector2(-10, 4), 11.0, Color(0.55, 0.85, 0.35), 2.5)
+			_disc(c + Vector2(10, 4), 11.0, Color(0.55, 0.85, 0.35), 2.5)
+			_disc(c + Vector2(0, -8), 11.0, Color(0.62, 0.9, 0.4), 2.5)
+		_:
+			# lua da noite
+			_disc(c, 18.0, Color(1, 0.95, 0.7), 2.5)
+			ci.draw_circle(c + Vector2(8, -5), 15.0, Color(0.2, 0.25, 0.35))
 
 
 func _start() -> void :
@@ -1468,16 +710,19 @@ func _start() -> void :
 	if intro:
 		intro.queue_free()
 		intro = null
+	_goal_say()
+
+
+func _goal_say() -> void :
 	match sim.goal:
 		"derrote":
 			_say("Derrote %d pragas!" % sim.goal_n)
 		"proteja":
 			_say("Proteja a plantação!")
 		"chefe":
-			_say("Prepare-se: o chefe vem aí!")
+			_say("Prepare-se: %s vem aí!" % PL.boss_name(sim.boss_kind, true))
 		_:
 			_say("Aguente até amanhecer!")
-
 
 
 func _process(d: float) -> void :
@@ -1494,13 +739,19 @@ func _process(d: float) -> void :
 			_end()
 		canvas.queue_redraw()
 		return
+	if dawn_t >= 0.0:
+		dawn_t -= d
+		if dawn_t < 0.0:
+			_next_night()
+		canvas.queue_redraw()
+		return
 	if phase == "play" and sim.choices.is_empty():
 		if robot:
 			sim.move = robot_dir(sim)
 		elif joy_on:
 			sim.move = ((joy_p - joy_o) / 60.0).limit_length(1.0)
 		else:
-			var k: = Vector2(int(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) - int(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)), 
+			var k: = Vector2(int(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) - int(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)),
 				int(Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)) - int(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)))
 			sim.move = k.normalized()
 		var left: = minf(d, 0.1) * time_scale
@@ -1511,23 +762,32 @@ func _process(d: float) -> void :
 		for n: String in sim.news:
 			match n:
 				"chefe":
-					_say("%s chegou!" % NT.boss_name(sim.boss_kind))
-				"chefe_caiu":
-					if sim.goal != "chefe":
-						_say("Chefe espantado!")
+					_say("%s chegou!" % PL.boss_name(sim.boss_kind))
 				"terremoto":
 					shake = 0.45
+				"escuro":
+					_say("O Espantalho Sombrio apagou a luz!")
+				"revive":
+					_say("A Pena da Fênix te levantou!")
 		sim.news.clear()
 		if sim.over:
-			var res: = almanac_add(progress().get("meta", {}).get("alm", {}), sim.kills_by)
-			new_medals = int(res[1])
-			var msg: = ""
-			if sim.won:
-				msg = ("%s derrotad%s!" % [K_NAME[sim.boss_kind], "a" if sim.boss_kind == 8 else "o"]) if sim.goal == "chefe" else "Amanheceu! Noite vencida!"
+			var last: = night_i >= (plan["nights"] as Array).size() - 1
+			if sim.won and not last:
+				_say("Chefe espantado!" if sim.goal == "chefe" else "Amanheceu! Noite vencida!")
+				var nx: Dictionary = plan["nights"][night_i + 1]
+				banner2 = "Agora: %s · %s" % [PL.night_label(nx), String(nx["name"])]
+				dawn_t = 1.2 if robot else 2.6
 			else:
-				msg = String({"tempo": "Acabou o tempo!", "plantacao": "Comeram a plantação!"}.get(sim.why, "O %s caiu!" % HEROES[sim.hero]["name"]))
-			_say(msg)
-			end_t = 1.8
+				var res: = almanac_add(progress().get("meta", {}).get("alm", {}), sim.kills_by)
+				new_medals = int(res[1])
+				var msg: = ""
+				if sim.won:
+					msg = "%s derrotad%s! Vitória!" % [PL.boss_name(sim.boss_kind), "a" if sim.boss_kind in PL.BOSS_FEM else "o"]
+				else:
+					msg = String({"tempo": "Acabou o tempo!", "plantacao": "Comeram a plantação!"}.get(sim.why, "O herói caiu!"))
+				_say(msg)
+				banner2 = ""
+				end_t = 1.8
 	cam = sim.pos
 	var half: = canvas.size * 0.5
 	cam.x = clampf(cam.x, ARENA.position.x - 90.0 + half.x, ARENA.end.x + 90.0 - half.x) if half.x * 2.0 < ARENA.size.x + 180.0 else 0.0
@@ -1537,31 +797,47 @@ func _process(d: float) -> void :
 	canvas.queue_redraw()
 
 
+func _next_night() -> void :
+	night_i += 1
+	night = plan["nights"][night_i]
+	sim.start_night(night)
+	if sim.map != tile_map:
+		_tiles()
+	banner2 = ""
+	_title()
+	_goal_say()
+
+
 func _say(s: String) -> void :
 	banner = s
 	banner_t = 2.4
 
 
+# nomes dos chefes vencidos (ids de BOSS_NAMES) para finish(..., {bosses})
+func bosses_won() -> Array:
+	var out: = []
+	for k: int in sim.bosses_dead:
+		out.append(String(Sim.BOSS_IDS[k]))
+	return out
+
+
 func _end() -> void :
-	var stars: = sim.stars(night)
-	var rw: = rewards_for(sim.kills, sim.clock, sim.won, sim.map, sim.goal == "chefe")
-	var sc: = score_for(sim.kills, sim.clock, sim.won, stars)
+	var won: = sim.won and night_i >= (plan["nights"] as Array).size() - 1
+	var bs: = bosses_won()
+	var stars: = sim.run_stars() if won else 0
+	var rw: = rewards_for(sim.kills, sim.total_clock, won, sim.nights_won, bs.size())
+	var sc: = score_for(sim.kills, sim.total_clock, won, stars, bs.size())
 	var meta: Dictionary = progress().get("meta", {})
 	var res: = almanac_add(meta.get("alm", {}), sim.kills_by)
 	var pm: = {"alm": res[0]}
-	var bonus: = int(res[1])
-	if night.get("daily", false):
-		var dm: Dictionary = meta.get("daily", {})
-		var day: = int(night.get("day", 0))
-		var won_before: = int(dm.get("won_day", -1)) == day
-		var best: = int(dm.get("best", 0)) if int(dm.get("day", -1)) == day else 0
-		if sim.won and not won_before:
-			bonus += 3
-		pm["daily"] = {"day": day, "best": maxi(best, sc), "won_day": day if (sim.won or won_before) else int(dm.get("won_day", -1))}
+	var col: = []
+	for k: int in sim.kills_by:
+		col.append("praga_%d" % k)
+	var stats: = {"pragas": sim.kills, "noites": sim.nights_won, "chefe_final": 1 if won else 0, "nivel": sim.level}
 	if ctx.get("preview", false):
 		pm = {}
-		bonus = 0
-	finish(sim.won, rw, sc, {"stars": stars, "tickets": bonus, "progress_meta": pm})
+		col = []
+	finish(won, rw, sc, {"stars": stars, "tickets": int(res[1]), "progress_meta": pm, "bosses": bs, "col": col, "stats": stats, "time": sim.total_clock})
 
 
 func pick(i: int) -> void :
@@ -1598,7 +874,9 @@ func _input_board(ev: InputEvent) -> void :
 
 func autoplay() -> void :
 	robot = true
-	sim.pace = PREVIEW_PACE if ctx.get("preview", false) else DEMO_PACE
+	var preview: bool = ctx.get("preview", false)
+	sim.pace = PREVIEW_PACE if preview else DEMO_PACE
+	time_scale = 1.0 if preview else 3.0
 	await wait(0.4)
 	if phase == "intro":
 		await wait(0.9)
@@ -1608,11 +886,10 @@ func autoplay() -> void :
 		if done:
 			break
 		if not sim.choices.is_empty() and end_t < 0.0:
-			await wait(0.35)
+			await wait(0.3 if preview else 0.15)
 			hot = robot_pick(sim)
-			await wait(0.3)
+			await wait(0.25 if preview else 0.12)
 			pick(hot)
-
 
 
 func _w2s(p: Vector2) -> Vector2:
@@ -1766,16 +1043,22 @@ func _paint() -> void :
 	if sim.crop_on:
 		_crop_patch(_w2s(sim.crop_pos))
 	_fence_ring()
+	_puddles(vg)
 	_gems(vg)
+	_mines(vg)
 	var lit: = sim.light_r + 60.0
-
 	for i in sim.e_pos.size():
 		var k: int = sim.e_kind[i]
 		if (k == 3 and sim.e_t[i] < 0.0) and vg.has_point(sim.e_pos[i]):
 			_mound(_w2s(sim.e_pos[i]), sim.e_t[i])
 		elif k == 7 and fmod(sim.e_t[i], 7.0) < 3.8:
 			_big_mound(_w2s(sim.e_pos[i]), fmod(sim.e_t[i], 7.0))
+		elif (k == 12 or k == 16) and vg.has_point(sim.e_pos[i]):
+			_charge_warn(i)
+		elif k == 15 and vg.has_point(sim.e_pos[i]):
+			_leap_warn(i)
 	_spray()
+	_flames()
 	var n_vis: = 0
 	for i in sim.e_pos.size():
 		if vg.has_point(sim.e_pos[i]):
@@ -1791,12 +1074,17 @@ func _paint() -> void :
 		if sim.light_r > 0.0 and dl > lit and not is_boss(k):
 			continue
 		var fl: float = sim.e_flash[i] / 0.12
+		var s: = _w2s(p)
 		if lod and dl > 300.0 and not is_boss(k):
-			_pest_simple(k, _w2s(p), fl)
+			_pest_simple(k, s, fl)
 			drawn_simple += 1
 			continue
 		var look: = (sim.pos - p).normalized()
-		_pest(k, _w2s(p), sim.e_t[i], fl, look, i, false, sim.alive(i) or k != 6, sim.e_hp[i] < sim.e_max[i] * 0.5)
+		_pest(k, s, sim.e_t[i], fl, look, i, false, sim.alive(i) or k != 6, sim.e_hp[i] < sim.e_max[i] * 0.5)
+		if sim.e_burn[i] > 0.0:
+			_burn_mark(s + Vector2(0, - K_R[k] * 0.6), K_R[k])
+		if sim.e_stun[i] > 0.0:
+			_stun_mark(s + Vector2(0, - K_R[k] - 14.0), i)
 	_seeds(vg)
 	_hero(_w2s(sim.pos))
 	_forks()
@@ -1807,6 +1095,102 @@ func _paint() -> void :
 	if sim.light_r > 0.0:
 		_darkness()
 	_boss_arrows(view)
+
+
+func _puddles(view: Rect2) -> void :
+	for i in sim.h_pos.size():
+		var p: Vector2 = sim.h_pos[i]
+		if not view.has_point(p):
+			continue
+		var s: = _w2s(p)
+		var a: = clampf(sim.h_life[i], 0.0, 1.0)
+		_ell(s, 30.0, 14.0, Color(0.55, 0.9, 0.2, 0.45 * a))
+		_ell(s + Vector2(-6, -2), 16.0, 7.0, Color(0.75, 1.0, 0.35, 0.5 * a))
+		var bub: = fmod(anim * 2.0 + i * 0.37, 1.0)
+		ci.draw_arc(s + Vector2(8, -2 - bub * 6.0), 3.0 + bub * 2.0, 0.0, TAU, 8, Color(0.85, 1.0, 0.5, a * (1.0 - bub)), 1.5)
+
+
+func _mines(view: Rect2) -> void :
+	for i in sim.p_pos.size():
+		if sim.p_kind[i] != 5 or sim.p_life[i] <= 0.0 or not view.has_point(sim.p_pos[i]):
+			continue
+		var s: = _w2s(sim.p_pos[i])
+		var blink: = sim.p_life[i] < 2.0 and fmod(anim, 0.3) < 0.15
+		_xf(s, sin(anim * 3.0 + i) * 0.1, Vector2(1.0, 1.25))
+		ci.draw_circle(Vector2.ZERO, 9.5, INK)
+		ci.draw_circle(Vector2.ZERO, 7.5, Color(1, 0.4, 0.3) if blink else Color(1.0, 0.96, 0.85))
+		ci.draw_circle(Vector2(-2.5, -3), 2.2, WHITE)
+		_xf(Vector2.ZERO)
+		ci.draw_line(s + Vector2(0, -12), s + Vector2(3, -17), Color(1, 0.7, 0.2), 2.0)
+
+
+func _charge_warn(i: int) -> void :
+	var k: int = sim.e_kind[i]
+	var per: = 4.2
+	var a0: = 2.6
+	var a1: = 3.2
+	if k == 16:
+		per = 2.7 if sim.e_hp[i] < sim.e_max[i] * 0.5 else 3.6
+		a0 = per - 2.2
+		a1 = per - 1.4
+	var ph: = fmod(maxf(sim.e_t[i], 0.0), per)
+	if ph < a0 or ph >= a1:
+		return
+	var s: = _w2s(sim.e_pos[i])
+	var d: Vector2 = (sim.pos - sim.e_pos[i]).normalized()
+	var ln: = 330.0 if k == 12 else 560.0
+	var w: float = K_R[k] * 1.6
+	var blink: = 0.35 + 0.35 * float(fmod(anim, 0.2) < 0.1)
+	var side: Vector2 = Vector2( - d.y, d.x) * w * 0.5
+	ci.draw_colored_polygon(PackedVector2Array([s + side, s + side + d * ln, s - side + d * ln, s - side]), Color(1, 0.2, 0.15, blink * 0.5))
+	ci.draw_line(s, s + d * ln, Color(1, 0.3, 0.2, blink), 3.0)
+
+
+func _leap_warn(i: int) -> void :
+	var ph: = fmod(sim.e_t[i], 6.0)
+	if ph < 3.4 or ph >= 4.2:
+		return
+	var c: = _w2s(sim.e_aux[i])
+	var u: = (ph - 3.4) / 0.8
+	ci.draw_circle(c, 140.0, Color(1, 0.25, 0.15, 0.12 + 0.12 * u))
+	ci.draw_arc(c, 140.0, 0.0, TAU, 40, Color(1, 0.3, 0.2, 0.8), 4.0, true)
+	ci.draw_arc(c, 140.0 * u, 0.0, TAU, 40, Color(1, 0.5, 0.3, 0.7), 3.0, true)
+
+
+func _burn_mark(s: Vector2, r: float) -> void :
+	for q in 3:
+		var x: = (q - 1) * r * 0.45
+		var h: = 10.0 + 6.0 * sin(anim * 14.0 + q * 2.0)
+		ci.draw_colored_polygon(PackedVector2Array([s + Vector2(x - 5, 2), s + Vector2(x, - h), s + Vector2(x + 5, 2)]), Color(1, 0.45, 0.1, 0.85))
+		ci.draw_colored_polygon(PackedVector2Array([s + Vector2(x - 2.5, 2), s + Vector2(x, - h * 0.55), s + Vector2(x + 2.5, 2)]), Color(1, 0.9, 0.3, 0.9))
+
+
+func _stun_mark(s: Vector2, i: int) -> void :
+	for q in 3:
+		var a: = anim * 5.0 + q * TAU / 3.0 + i
+		var p: = s + Vector2(cos(a) * 13.0, sin(a) * 4.0)
+		_star(p, 5.0, true, false)
+
+
+# jato da Pimenta Lança-Chamas
+func _flames() -> void :
+	var nb: = sim.pim_beams()
+	if nb <= 0:
+		return
+	var c: = _w2s(sim.pos)
+	var ln: = sim.pim_len()
+	for b in nb:
+		var dir: = Vector2.RIGHT.rotated(sim.pim_a + TAU * b / nb)
+		var side: = Vector2( - dir.y, dir.x)
+		var pts: = PackedVector2Array([c + side * 6.0, c + dir * ln + side * 22.0, c + dir * (ln + 14.0), c + dir * ln - side * 22.0, c - side * 6.0])
+		ci.draw_colored_polygon(pts, Color(1.0, 0.35, 0.05, 0.35))
+		for q in 14:
+			var u: = fmod(anim * 3.2 + q * 0.0714, 1.0)
+			var p: = c + dir * ln * u + side * sin(q * 2.3 + anim * 9.0) * 14.0 * u
+			var r: = 5.0 + 11.0 * u
+			ci.draw_circle(p, r, Color(1.0, 0.25 + 0.6 * (1.0 - u), 0.05, 0.75 * (1.0 - u * 0.6)))
+		ci.draw_circle(c + dir * 20.0, 9.0, Color(0.9, 0.12, 0.08))
+		ci.draw_arc(c + dir * 20.0, 9.0, 0.0, TAU, 12, INK, 2.0)
 
 
 func _ground(view: Rect2) -> void :
@@ -1996,13 +1380,13 @@ func _gems(view: Rect2) -> void :
 
 
 func _cob(s: Vector2, scale: float, alpha: float, ang: = -0.6) -> void :
-	ci.draw_set_transform(s, ang, Vector2(scale, scale))
+	_xf(s, ang, Vector2(scale, scale))
 	ci.draw_colored_polygon(PackedVector2Array([Vector2(-14, 0), Vector2(-26, -10), Vector2(-20, 0), Vector2(-26, 10)]), Color(0.36, 0.66, 0.24, alpha))
 	_ell(Vector2.ZERO, 17, 8, Color(1.0, 0.82, 0.22, alpha), 2.5)
 	for k in 4:
 		ci.draw_circle(Vector2(-8 + k * 5.5, -2.5), 1.8, Color(0.9, 0.6, 0.1, alpha))
 		ci.draw_circle(Vector2(-5.5 + k * 5.5, 2.5), 1.8, Color(0.9, 0.6, 0.1, alpha))
-	ci.draw_set_transform(Vector2.ZERO)
+	_xf(Vector2.ZERO)
 
 
 func _mound(s: Vector2, et: float) -> void :
@@ -2062,12 +1446,32 @@ func _pest(k: int, s: Vector2, et: float, fl: float, look: Vector2, i: int, icon
 			_giant_mole(s, 4.5 if icon else fmod(et, 7.0), fl, look)
 		8:
 			_pumpkin_boss(s, et, fl, i, half)
+		9:
+			_swarm_hopper(s, -1.0 if (sim != null and i < sim.e_aux.size() and not icon and sim.e_aux[i].x < 0.0) else 1.0, et, fl, look)
+		10:
+			_slug(s, flip, et, fl, look)
+		11:
+			_bat(s, flip, et, fl, look)
+		12:
+			var angry: = not icon and fmod(maxf(et, 0.0), 4.2) >= 2.6 and fmod(maxf(et, 0.0), 4.2) < 4.0
+			_boar(s, flip, et if angry or icon else et * 0.5, fl, look, 1.0, false, angry)
+		13:
+			_cursed_scarecrow(s, flip, et, fl, look, 1.0, false, false)
+		14:
+			_moth(s, flip, et, fl, look)
+		15:
+			_hopper_king(s, flip, et, fl, look, half)
+		16:
+			_boar(s, flip, et, fl, look, 2.4, true, half or icon)
+		17:
+			_cursed_scarecrow(s, flip, et, fl, look, 2.4, true, half)
 
 
 
 func _pest_simple(k: int, s: Vector2, fl: float) -> void :
-	var col: Color = [Color(0.17, 0.16, 0.24), Color(0.52, 0.8, 0.26), Color(0.66, 0.86, 0.3), Color(0.5, 0.36, 0.3), Color.BLACK, 
-		Color(0.6, 0.6, 0.66), Color(0.94, 0.96, 1.0)][mini(k, 6)]
+	var col: Color = COL_COLORS[k % COL_COLORS.size()]
+	if k == 0:
+		col = Color(0.17, 0.16, 0.24)
 	var r: float = K_R[k] * 0.75
 	_disc(s, r, _tint(col, fl), 2.5)
 	ci.draw_circle(s + Vector2( - r * 0.35, - r * 0.25), r * 0.3, WHITE)
@@ -2077,7 +1481,7 @@ func _pest_simple(k: int, s: Vector2, fl: float) -> void :
 
 
 func _crow(s: Vector2, sc: float, flip: float, et: float, fl: float, look: Vector2, king: bool) -> void :
-	ci.draw_set_transform(s, 0.0, Vector2(sc * flip, sc))
+	_xf(s, 0.0, Vector2(sc * flip, sc))
 	var bodyc: = _tint(Color(0.17, 0.16, 0.24) if not king else Color(0.3, 0.16, 0.38), fl)
 	var flap: = sin(et * (16.0 if not king else 8.0))
 	ci.draw_colored_polygon(PackedVector2Array([Vector2(-2, -4), Vector2(-14, -16 - flap * 10), Vector2(6, -6)]), INK)
@@ -2086,9 +1490,9 @@ func _crow(s: Vector2, sc: float, flip: float, et: float, fl: float, look: Vecto
 	if king:
 		ci.draw_colored_polygon(PackedVector2Array([Vector2(-6, -8), Vector2(-22, 12), Vector2(4, 12)]), _tint(Color(0.85, 0.2, 0.2), fl))
 	ci.draw_circle(Vector2.ZERO, 14.5, INK)
-	ci.draw_set_transform(s, 0.0, Vector2(sc * flip, sc * 0.82))
+	_xf(s, 0.0, Vector2(sc * flip, sc * 0.82))
 	ci.draw_circle(Vector2.ZERO, 12.5, bodyc)
-	ci.draw_set_transform(s, 0.0, Vector2(sc * flip, sc))
+	_xf(s, 0.0, Vector2(sc * flip, sc))
 	ci.draw_circle(Vector2(2, 4), 6.0, bodyc.lightened(0.18))
 	ci.draw_colored_polygon(PackedVector2Array([Vector2(-4, 0), Vector2(-10, -12 + flap * 10), Vector2(8, -2)]), INK)
 	ci.draw_colored_polygon(PackedVector2Array([Vector2(-3, -1), Vector2(-8, -10 + flap * 9), Vector2(6, -2)]), bodyc.lightened(0.08))
@@ -2106,7 +1510,7 @@ func _crow(s: Vector2, sc: float, flip: float, et: float, fl: float, look: Vecto
 		cr.append(cr[0])
 		ci.draw_polyline(cr, INK, 1.5, true)
 		ci.draw_circle(Vector2(0, -16), 1.8, Color(0.9, 0.2, 0.3))
-	ci.draw_set_transform(Vector2.ZERO)
+	_xf(Vector2.ZERO)
 
 
 func _caterpillar(s: Vector2, look: Vector2, et: float, fl: float) -> void :
@@ -2132,7 +1536,7 @@ func _caterpillar(s: Vector2, look: Vector2, et: float, fl: float) -> void :
 func _hopper(s: Vector2, flip: float, et: float, fl: float, look: Vector2) -> void :
 	var hop: = absf(sin(et * 7.0)) * 10.0
 	_ell(s + Vector2(0, 12), 11, 4, Color(0, 0, 0, 0.16))
-	ci.draw_set_transform(s + Vector2(0, - hop), 0.0, Vector2(flip, 1))
+	_xf(s + Vector2(0, - hop), 0.0, Vector2(flip, 1))
 	var col: = _tint(Color(0.66, 0.86, 0.3), fl)
 	ci.draw_polyline(PackedVector2Array([Vector2(-4, 0), Vector2(-12, -10), Vector2(-15, 8)]), INK, 3.5)
 	ci.draw_polyline(PackedVector2Array([Vector2(-4, 0), Vector2(-12, -10), Vector2(-15, 8)]), col.darkened(0.2), 2.0)
@@ -2143,7 +1547,7 @@ func _hopper(s: Vector2, flip: float, et: float, fl: float, look: Vector2) -> vo
 	_disc(Vector2(9, -2), 6.5, col, 2.0)
 	ci.draw_line(Vector2(10, -7), Vector2(18, -16), INK, 1.5)
 	_eye(Vector2(11, -5), 4.5, Vector2(look.x * flip, look.y))
-	ci.draw_set_transform(Vector2.ZERO)
+	_xf(Vector2.ZERO)
 
 
 func _mole(s: Vector2, et: float, fl: float, look: Vector2) -> void :
@@ -2164,7 +1568,7 @@ func _mole(s: Vector2, et: float, fl: float, look: Vector2) -> void :
 func _rat(s: Vector2, flip: float, et: float, fl: float, look: Vector2) -> void :
 	var run: = sin(et * 22.0)
 	_ell(s + Vector2(0, 10), 13, 4, Color(0, 0, 0, 0.16))
-	ci.draw_set_transform(s + Vector2(0, - absf(run) * 2.0), 0.0, Vector2(flip, 1))
+	_xf(s + Vector2(0, - absf(run) * 2.0), 0.0, Vector2(flip, 1))
 	var col: = _tint(Color(0.6, 0.6, 0.66), fl)
 	ci.draw_polyline(PackedVector2Array([Vector2(-11, 2), Vector2(-20, -2 + run * 3), Vector2(-27, 3 - run * 3)]), Color(0.95, 0.6, 0.65), 2.5)
 	ci.draw_line(Vector2(-4, 6), Vector2(-6 + run * 3, 11), INK, 2.0)
@@ -2177,7 +1581,7 @@ func _rat(s: Vector2, flip: float, et: float, fl: float, look: Vector2) -> void 
 	ci.draw_line(Vector2(15, 3), Vector2(22, 6), INK, 1.0)
 	ci.draw_line(Vector2(15, 1), Vector2(22, 0), INK, 1.0)
 	_eye(Vector2(11, -3), 3.5, Vector2(look.x * flip, look.y))
-	ci.draw_set_transform(Vector2.ZERO)
+	_xf(Vector2.ZERO)
 
 
 func _ghost(s: Vector2, et: float, fl: float, look: Vector2, solid: bool) -> void :
@@ -2207,7 +1611,7 @@ func _ghost(s: Vector2, et: float, fl: float, look: Vector2, solid: bool) -> voi
 func _giant_mole(s: Vector2, ph: float, fl: float, look: Vector2) -> void :
 	var et: = ph - 3.8
 	_ell(s + Vector2(0, 30), 60, 18, Color(0, 0, 0, 0.22))
-	ci.draw_set_transform(s, 0.0, Vector2(2.5, 2.5))
+	_xf(s, 0.0, Vector2(2.5, 2.5))
 	_mole(Vector2.ZERO, et, fl, look)
 	var b: = Vector2(0, (1.0 - minf(1.0, et / 0.3)) * 14.0 - sin(et * 8.0) * 1.5)
 
@@ -2220,7 +1624,7 @@ func _giant_mole(s: Vector2, ph: float, fl: float, look: Vector2) -> void :
 	ci.draw_polyline(hat, INK, 1.5, true)
 	ci.draw_rect(Rect2(b + Vector2(-16, -11), Vector2(32, 3)), INK)
 	_disc(b + Vector2(0, -16), 3.5, Color(1, 1, 0.7), 1.2)
-	ci.draw_set_transform(Vector2.ZERO)
+	_xf(Vector2.ZERO)
 
 
 func _pumpkin_boss(s: Vector2, et: float, fl: float, i: int, half: bool) -> void :
@@ -2262,156 +1666,226 @@ func _pumpkin_boss(s: Vector2, et: float, fl: float, i: int, half: bool) -> void
 
 
 
+# ---------------------------------------------------------------- pragas novas (Fase 6)
+
+func _swarm_hopper(s: Vector2, flip: float, et: float, fl: float, look: Vector2) -> void :
+	_xf(s + Vector2(0, sin(et * 9.0) * 2.0), 0.0, Vector2(flip * 0.8, 0.8))
+	var col: = _tint(Color(0.55, 0.62, 0.2), fl)
+	var wing: = absf(sin(et * 40.0))
+	ci.draw_colored_polygon(PackedVector2Array([Vector2(-2, -4), Vector2(-18, -14 - wing * 6), Vector2(-14, 0)]), Color(0.95, 1.0, 0.85, 0.55))
+	ci.draw_colored_polygon(PackedVector2Array([Vector2(0, -4), Vector2(-10, -20 - wing * 4), Vector2(-4, -2)]), Color(0.95, 1.0, 0.85, 0.45))
+	_ell(Vector2(-2, 0), 12.0, 6.6, INK)
+	_ell(Vector2(-2, 0), 10.0, 5.2, col)
+	for q in 3:
+		ci.draw_line(Vector2(-8 + q * 5, -4), Vector2(-8 + q * 5, 4), col.darkened(0.3), 1.5)
+	_disc(Vector2(9, -2), 6.0, col.lightened(0.1), 2.0)
+	ci.draw_line(Vector2(10, -7), Vector2(18, -14), INK, 1.5)
+	_eye(Vector2(11, -4), 4.0, Vector2(look.x * flip, look.y))
+	ci.draw_circle(Vector2(12, -4), 1.2, Color(0.9, 0.1, 0.1))
+	_xf(Vector2.ZERO)
+
+
+func _slug(s: Vector2, flip: float, et: float, fl: float, look: Vector2) -> void :
+	_xf(s, 0.0, Vector2(flip, 1))
+	var col: = _tint(Color(0.62, 0.86, 0.25), fl)
+	var w: = sin(et * 4.0) * 2.5
+	_ell(Vector2(-2, 10), 26, 6, Color(0.6, 1.0, 0.3, 0.35))
+	var pts: = PackedVector2Array([Vector2(-26, 8), Vector2(-18, 0 + w), Vector2(0, -4), Vector2(14, -10), Vector2(22, -6), Vector2(24, 6), Vector2(0, 10)])
+	ci.draw_colored_polygon(pts, col)
+	pts.append(pts[0])
+	ci.draw_polyline(pts, INK, 2.5, true)
+	for q in 3:
+		ci.draw_circle(Vector2(-14 + q * 9, 2 + w * 0.5), 2.5, col.darkened(0.25))
+	for sx in [0.0, 7.0]:
+		ci.draw_line(Vector2(14 + sx, -8), Vector2(12 + sx * 1.4, -24), INK, 2.5)
+		_eye(Vector2(12 + sx * 1.4, -25), 4.0, Vector2(look.x * flip, look.y))
+	var drip: = fmod(et * 1.5, 1.0)
+	ci.draw_circle(Vector2(18, 8 + drip * 8.0), 2.5 * (1.0 - drip) + 0.5, Color(0.7, 1.0, 0.3, 0.9))
+	ci.draw_arc(Vector2(20, 0), 4.0, 0.2, PI - 0.2, 6, INK, 1.5)
+	_xf(Vector2.ZERO)
+
+
+func _bat(s: Vector2, flip: float, et: float, fl: float, look: Vector2) -> void :
+	var flap: = sin(et * 18.0)
+	_ell(s + Vector2(0, 22), 10, 3, Color(0, 0, 0, 0.14))
+	_xf(s + Vector2(0, -8 + flap * 2.0), 0.0, Vector2(flip, 1))
+	var col: = _tint(Color(0.38, 0.26, 0.5), fl)
+	for sx in [-1.0, 1.0]:
+		var wing: = PackedVector2Array([Vector2(sx * 6, -2), Vector2(sx * 22, -10 - flap * 10), Vector2(sx * 30, -2 - flap * 6),
+			Vector2(sx * 24, 2), Vector2(sx * 18, 0), Vector2(sx * 14, 6)])
+		ci.draw_colored_polygon(wing, col.darkened(0.15))
+		wing.append(wing[0])
+		ci.draw_polyline(wing, INK, 2.0, true)
+	_disc(Vector2(0, 0), 10.0, col, 2.5)
+	ci.draw_colored_polygon(PackedVector2Array([Vector2(-8, -6), Vector2(-6, -16), Vector2(-2, -8)]), col)
+	ci.draw_colored_polygon(PackedVector2Array([Vector2(8, -6), Vector2(6, -16), Vector2(2, -8)]), col)
+	_eye(Vector2(-4, -2), 3.5, Vector2(look.x * flip, look.y))
+	_eye(Vector2(4, -2), 3.5, Vector2(look.x * flip, look.y))
+	ci.draw_colored_polygon(PackedVector2Array([Vector2(-3, 4), Vector2(-1.5, 8), Vector2(0, 4)]), WHITE)
+	ci.draw_colored_polygon(PackedVector2Array([Vector2(1, 4), Vector2(2.5, 8), Vector2(4, 4)]), WHITE)
+	_xf(Vector2.ZERO)
+
+
+func _boar(s: Vector2, flip: float, et: float, fl: float, look: Vector2, sc: float, iron: bool, angry: bool) -> void :
+	var run: = sin(et * 16.0)
+	_ell(s + Vector2(0, 16 * sc), 24 * sc, 6 * sc, Color(0, 0, 0, 0.2))
+	_xf(s + Vector2(0, - absf(run) * 2.0 * sc), 0.0, Vector2(flip * sc, sc))
+	var col: = _tint(Color(0.48, 0.32, 0.22) if not iron else Color(0.42, 0.36, 0.34), fl)
+	for q in 4:
+		var x: = -14.0 + q * 9.0
+		ci.draw_line(Vector2(x, 6), Vector2(x + run * (3.0 if q % 2 == 0 else -3.0), 15), INK, 4.0)
+	_ell(Vector2(-2, 0), 22.0, 13.0, col, 2.5)
+	for q in 5:
+		ci.draw_line(Vector2(-16 + q * 6, -11), Vector2(-18 + q * 6, -17), INK, 2.0)
+	if iron:
+		var metal: = Color(0.7, 0.74, 0.8)
+		for q in 3:
+			var r: = Rect2(-18 + q * 11, -10, 10, 14)
+			ci.draw_rect(r, metal)
+			ci.draw_rect(r, INK, false, 1.5)
+			ci.draw_circle(r.get_center(), 1.5, metal.darkened(0.4))
+	_disc(Vector2(16, -2), 11.0, col.lightened(0.05), 2.5)
+	_ell(Vector2(26, 1), 6.0, 5.0, Color(0.85, 0.55, 0.55), 2.0)
+	ci.draw_circle(Vector2(25, 0), 1.2, INK)
+	ci.draw_circle(Vector2(28, 0), 1.2, INK)
+	ci.draw_polyline(PackedVector2Array([Vector2(22, 5), Vector2(27, 9), Vector2(30, 4)]), WHITE, 3.0)
+	ci.draw_polyline(PackedVector2Array([Vector2(22, 5), Vector2(27, 9), Vector2(30, 4)]), INK, 1.0)
+	ci.draw_colored_polygon(PackedVector2Array([Vector2(10, -10), Vector2(8, -20), Vector2(16, -12)]), col.darkened(0.2))
+	if iron:
+		ci.draw_colored_polygon(PackedVector2Array([Vector2(6, -12), Vector2(10, -16), Vector2(24, -12), Vector2(24, -6), Vector2(8, -6)]), Color(0.7, 0.74, 0.8))
+		ci.draw_polyline(PackedVector2Array([Vector2(6, -12), Vector2(10, -16), Vector2(24, -12), Vector2(24, -6), Vector2(8, -6), Vector2(6, -12)]), INK, 1.5)
+	if angry:
+		ci.draw_circle(Vector2(17, -4), 3.2, Color(1, 0.15, 0.1))
+		ci.draw_line(Vector2(12, -9), Vector2(21, -6), INK, 2.0)
+	else:
+		_eye(Vector2(17, -4), 3.5, Vector2(look.x * flip, look.y))
+	_xf(Vector2.ZERO)
+
+
+func _cursed_scarecrow(s: Vector2, flip: float, et: float, fl: float, look: Vector2, sc: float, boss: bool, half: bool) -> void :
+	var sway: = sin(et * 2.0) * 0.12
+	_ell(s + Vector2(0, 24 * sc), 18 * sc, 5 * sc, Color(0, 0, 0, 0.25))
+	if boss:
+		var a: = 0.18 + 0.08 * sin(anim * 4.0)
+		ci.draw_circle(s + Vector2(0, -6 * sc), 30.0 * sc, Color(0.45, 0.15, 0.7, a))
+	_xf(s + Vector2(0, sin(et * 3.0) * 2.0 * sc), sway, Vector2(flip * sc, sc))
+	var wood: = Color(0.3, 0.22, 0.2)
+	ci.draw_line(Vector2(0, 4), Vector2(0, 24), INK, 5.0)
+	ci.draw_line(Vector2(0, 4), Vector2(0, 23), wood, 2.5)
+	ci.draw_line(Vector2(-22, -4), Vector2(22, -4), INK, 6.0)
+	ci.draw_line(Vector2(-21, -4), Vector2(21, -4), wood, 3.0)
+	var cloth: = _tint(Color(0.22, 0.2, 0.28) if boss else Color(0.35, 0.3, 0.28), fl)
+	var sh: = PackedVector2Array([Vector2(-12, -10), Vector2(12, -10), Vector2(15, 12), Vector2(8, 8), Vector2(3, 14), Vector2(-3, 8), Vector2(-9, 14), Vector2(-15, 10)])
+	ci.draw_colored_polygon(sh, cloth)
+	sh.append(sh[0])
+	ci.draw_polyline(sh, INK, 2.0, true)
+	if boss:
+		# capa esfarrapada
+		var cape: = PackedVector2Array([Vector2(-12, -10), Vector2(-26, 18), Vector2(-18, 14), Vector2(-12, 22), Vector2(-6, 14)])
+		ci.draw_colored_polygon(cape, Color(0.12, 0.08, 0.16))
+	for sx in [-1.0, 1.0]:
+		for q in 3:
+			var a: = (q - 1) * 0.45
+			ci.draw_line(Vector2(sx * 22, -4), Vector2(sx * 22, -4) + Vector2(sx * cos(a), sin(a)) * 7.0, Color(0.45, 0.38, 0.25), 1.5)
+	var head: = Vector2(0, -18)
+	var sack: = _tint(Color(0.62, 0.5, 0.36) if not boss else Color(0.25, 0.22, 0.3), fl)
+	_disc(head, 10.0, sack, 2.0)
+	var glow: = Color(1.0, 0.85, 0.2) if not boss else (Color(0.85, 0.3, 1.0) if not half else Color(1, 0.25, 0.25))
+	var fk: = 0.75 + 0.25 * sin(anim * 13.0 + et)
+	for sx in [-1.0, 1.0]:
+		ci.draw_colored_polygon(PackedVector2Array([head + Vector2(sx * 6, -4), head + Vector2(sx * 2, -1), head + Vector2(sx * 7, 1)]), Color(glow, fk))
+	ci.draw_line(head + Vector2(-5, 5), head + Vector2(5, 5), INK, 1.5)
+	for q in 4:
+		ci.draw_line(head + Vector2(-4.5 + q * 3, 3), head + Vector2(-4.5 + q * 3, 7), INK, 1.0)
+	var hat: = PackedVector2Array([head + Vector2(-14, -6), head + Vector2(14, -8), head + Vector2(4, -12), head + Vector2(6, -26), head + Vector2(-4, -12)])
+	ci.draw_colored_polygon(hat, Color(0.18, 0.14, 0.2) if boss else Color(0.4, 0.3, 0.22))
+	hat.append(hat[0])
+	ci.draw_polyline(hat, INK, 1.5, true)
+	if boss:
+		# foice nas costas
+		ci.draw_line(Vector2(14, 18), Vector2(20, -30), INK, 3.5)
+		ci.draw_line(Vector2(14, 18), Vector2(20, -30), Color(0.4, 0.3, 0.25), 2.0)
+		ci.draw_arc(Vector2(10, -28), 11.0, -0.4, 1.6, 8, Color(0.85, 0.88, 0.95), 3.0)
+	_xf(Vector2.ZERO)
+
+
+func _moth(s: Vector2, flip: float, et: float, fl: float, look: Vector2) -> void :
+	var flap: = absf(sin(et * 14.0))
+	_ell(s + Vector2(0, 22), 12, 3, Color(0, 0, 0, 0.14))
+	_xf(s + Vector2(0, -10 + sin(et * 3.0) * 3.0), 0.0, Vector2(flip, 1))
+	var wing: = _tint(Color(0.86, 0.78, 0.55), fl)
+	for sx in [-1.0, 1.0]:
+		var w1: = PackedVector2Array([Vector2(sx * 3, -2), Vector2(sx * (10 + 10 * flap), -18), Vector2(sx * (24 * (0.4 + 0.6 * flap)), -10), Vector2(sx * 6, 2)])
+		ci.draw_colored_polygon(w1, wing)
+		w1.append(w1[0])
+		ci.draw_polyline(w1, INK, 1.8, true)
+		var w2: = PackedVector2Array([Vector2(sx * 3, 1), Vector2(sx * (16 * (0.4 + 0.6 * flap)), 8), Vector2(sx * (10 * (0.4 + 0.6 * flap)), 14), Vector2(sx * 2, 5)])
+		ci.draw_colored_polygon(w2, wing.darkened(0.12))
+		w2.append(w2[0])
+		ci.draw_polyline(w2, INK, 1.5, true)
+		ci.draw_circle(Vector2(sx * (12 * (0.4 + 0.6 * flap) + 2), -10), 3.0, Color(0.55, 0.35, 0.7))
+	_ell(Vector2(0, 2), 4.5, 10.0, _tint(Color(0.7, 0.58, 0.4), fl), 1.8)
+	ci.draw_line(Vector2(-2, -8), Vector2(-7, -18), INK, 1.5)
+	ci.draw_line(Vector2(2, -8), Vector2(7, -18), INK, 1.5)
+	_eye(Vector2(-2.5, -6), 2.6, look)
+	_eye(Vector2(2.5, -6), 2.6, look)
+	if fmod(et, 0.5) < 0.25:
+		ci.draw_circle(Vector2(rng.randf_range(-12, 12), 14), 1.5, Color(1, 0.95, 0.7, 0.7))
+	_xf(Vector2.ZERO)
+
+
+func _hopper_king(s: Vector2, flip: float, et: float, fl: float, look: Vector2, half: bool) -> void :
+	var ph: = fmod(et, 6.0)
+	var hop: = 0.0
+	if ph >= 3.4 and ph < 4.2:
+		hop = sin((ph - 3.4) / 0.8 * PI) * 70.0
+	_ell(s + Vector2(0, 40), 50, 14, Color(0, 0, 0, 0.25))
+	var b: = s + Vector2(0, - hop)
+	# capa real
+	var cape: = PackedVector2Array([b + Vector2(-20 * flip, -20), b + Vector2(-70 * flip, 26 + sin(anim * 4.0) * 6.0), b + Vector2(-30 * flip, 30)])
+	ci.draw_colored_polygon(cape, _tint(Color(0.75, 0.15, 0.2), fl))
+	cape.append(cape[0])
+	ci.draw_polyline(cape, INK, 3.0, true)
+	_hopper(b + Vector2(0, 0), flip * 1.0, et, fl, look)
+	_xf(Vector2.ZERO)
+	# o _hopper desenha pequeno: redesenha grande por cima
+	_xf(b, 0.0, Vector2(flip * 3.2, 3.2))
+	var col: = _tint(Color(0.45, 0.78, 0.25) if not half else Color(0.75, 0.7, 0.2), fl)
+	ci.draw_polyline(PackedVector2Array([Vector2(-4, 0), Vector2(-12, -12), Vector2(-16, 9)]), INK, 3.5)
+	ci.draw_polyline(PackedVector2Array([Vector2(-4, 0), Vector2(-12, -12), Vector2(-16, 9)]), col.darkened(0.2), 2.0)
+	_ell(Vector2(-2, 0), 13.0, 7.0, INK)
+	_ell(Vector2(-2, 0), 11.2, 5.8, col)
+	ci.draw_colored_polygon(PackedVector2Array([Vector2(-11, -3), Vector2(4, -6), Vector2(-6, -9)]), col.darkened(0.15))
+	_disc(Vector2(9, -2), 7.0, col, 1.5)
+	ci.draw_line(Vector2(10, -8), Vector2(18, -18), INK, 1.2)
+	ci.draw_line(Vector2(7, -8), Vector2(10, -19), INK, 1.2)
+	_eye(Vector2(11, -4), 4.0, Vector2(look.x * flip, look.y))
+	var gold: = Color(1.0, 0.8, 0.15)
+	var cr: = PackedVector2Array([Vector2(2, -8), Vector2(1, -16), Vector2(5, -12), Vector2(8, -18), Vector2(11, -12), Vector2(15, -16), Vector2(14, -8)])
+	ci.draw_colored_polygon(cr, gold)
+	cr.append(cr[0])
+	ci.draw_polyline(cr, INK, 0.8, true)
+	_xf(Vector2.ZERO)
+
+
 func _hero(s: Vector2) -> void :
-	match sim.hero:
-		"heroi_vaca":
-			_cow(s)
-		"heroi_pato":
-			_duck(s)
-		_:
-			_scarecrow(s)
-
-
-func _hero_pose() -> Array:
-	var moving: = sim.move.length() > 0.1
-	var bob: = absf(sin(anim * 11.0)) * 3.0 if moving else sin(anim * 2.0) * 1.0
+	var moving: = sim.move.length() > 0.1 or sim.dash_t > 0.0
 	var flip: = -1.0 if sim.face.x < -0.1 else 1.0
 	var hurt: = sim.hurt_t > 0.0 and fmod(anim, 0.12) < 0.06
-	var tilt: = sin(anim * 11.0) * 0.06 if moving else 0.0
-	return [moving, bob, flip, hurt, tilt]
-
-
-func _scarecrow(s: Vector2) -> void :
-	var pose: = _hero_pose()
-	var bob: float = pose[1]
-	var flip: float = pose[2]
-	var hurt: bool = pose[3]
-	_ell(s + Vector2(0, 33), 28, 9, Color(0, 0, 0, 0.22))
-	ci.draw_set_transform(s + Vector2(0, - bob), pose[4], Vector2(flip, 1) * 1.3)
-	var wood: = Color(0.6, 0.4, 0.22)
-	ci.draw_rect(Rect2(-4, 6, 8, 20), INK)
-	ci.draw_rect(Rect2(-2.5, 6, 5, 18), wood)
-	ci.draw_line(Vector2(-30, -4), Vector2(30, -4), INK, 8.0)
-	ci.draw_line(Vector2(-29, -4), Vector2(29, -4), wood, 4.5)
-	var straw: = Color(0.98, 0.84, 0.36)
-	for sx in [-1.0, 1.0]:
-		for k in 3:
-			var a: = (k - 1) * 0.45
-			var o: = Vector2(sx * 30.0, -4)
-			ci.draw_line(o, o + Vector2(sx * cos(a), sin(a)) * 10.0, INK, 4.0)
-			ci.draw_line(o, o + Vector2(sx * cos(a), sin(a)) * 9.0, straw, 2.0)
-	var shirt: = Color(0.86, 0.3, 0.26) if not hurt else WHITE
-	var sh: = PackedVector2Array([Vector2(-16, -10), Vector2(16, -10), Vector2(13, 14), Vector2(-13, 14)])
-	ci.draw_colored_polygon(sh, shirt)
-	ci.draw_line(Vector2(-14, 0), Vector2(14, 0), shirt.darkened(0.25), 2.5)
-	ci.draw_line(Vector2(-5, -10), Vector2(-4, 14), shirt.darkened(0.25), 2.5)
-	ci.draw_line(Vector2(6, -10), Vector2(5, 14), shirt.darkened(0.25), 2.5)
-	sh.append(sh[0])
-	ci.draw_polyline(sh, INK, 2.5, true)
-	ci.draw_rect(Rect2(4, 3, 7, 7), Color(0.35, 0.55, 0.85))
-	ci.draw_rect(Rect2(4, 3, 7, 7), INK, false, 1.5)
-	var head: = Vector2(0, -22)
-	_disc(head, 14.0, Color(0.93, 0.82, 0.6) if not hurt else Color(1, 0.6, 0.55), 2.5)
-	ci.draw_circle(head + Vector2(-5, -1), 2.8, INK)
-	ci.draw_circle(head + Vector2(5, -1), 2.8, INK)
-	ci.draw_circle(head + Vector2(-5.8, -1.8), 0.9, WHITE)
-	ci.draw_circle(head + Vector2(4.2, -1.8), 0.9, WHITE)
-	ci.draw_arc(head + Vector2(0, 3), 6.0, 0.35, PI - 0.35, 10, INK, 1.8)
-	for k in 4:
-		var x: = -4.5 + k * 3.0
-		ci.draw_line(head + Vector2(x, 7), head + Vector2(x, 10), INK, 1.2)
-	ci.draw_circle(head + Vector2(-9, 3), 2.5, Color(1, 0.55, 0.5, 0.6))
-	ci.draw_circle(head + Vector2(9, 3), 2.5, Color(1, 0.55, 0.5, 0.6))
-	_ell(head + Vector2(0, -9), 24, 6.5, Color(0.95, 0.78, 0.35), 2.5)
-	var crown: = PackedVector2Array([head + Vector2(-12, -10), head + Vector2(12, -10), head + Vector2(9, -27), head + Vector2(-9, -27)])
-	ci.draw_colored_polygon(crown, Color(0.98, 0.84, 0.42))
-	ci.draw_rect(Rect2(head + Vector2(-11.5, -15), Vector2(23, 5)), Color(0.85, 0.25, 0.25))
-	crown.append(crown[0])
-	ci.draw_polyline(crown, INK, 2.5, true)
-	ci.draw_line(head + Vector2(-26, -9), head + Vector2(-30, -7), straw, 2.0)
-	ci.draw_set_transform(Vector2.ZERO)
-
-
-func _cow(s: Vector2) -> void :
-	var pose: = _hero_pose()
-	var moving: bool = pose[0]
-	var bob: float = pose[1]
-	var flip: float = pose[2]
-	var hurt: bool = pose[3]
-	_ell(s + Vector2(0, 30), 36, 10, Color(0, 0, 0, 0.22))
-	ci.draw_set_transform(s + Vector2(0, - bob), pose[4], Vector2(flip, 1) * 1.25)
-	var step: = sin(anim * 14.0) * 4.0 if moving else 0.0
-	for lx: float in [-14.0, -6.0, 8.0, 16.0]:
-		var o: = step if int(lx) % 2 == 0 else - step
-		ci.draw_rect(Rect2(lx - 3.5 + o * 0.3, 6, 7, 16).grow(2.0), INK)
-		ci.draw_rect(Rect2(lx - 3.5 + o * 0.3, 6, 7, 16), Color(0.95, 0.93, 0.9))
-		ci.draw_rect(Rect2(lx - 3.5 + o * 0.3, 18, 7, 4), Color(0.3, 0.22, 0.2))
-	var white: = Color(0.98, 0.97, 0.94) if not hurt else Color(1, 0.6, 0.55)
-	ci.draw_line(Vector2(-22, -2), Vector2(-30, 8 + step * 0.5), INK, 3.0)
-	_disc(Vector2(-30, 9 + step * 0.5), 3.5, INK, 0.0)
-	_ell(Vector2(0, 0), 25.0, 15.0, white, 3.0)
-	_ell(Vector2(-10, -3), 7.0, 5.0, INK)
-	_ell(Vector2(6, 5), 6.0, 4.0, INK)
-	_ell(Vector2(12, -6), 4.0, 3.0, INK)
-
-	ci.draw_arc(Vector2(0, 0), 15.0, PI + 0.4, TAU - 0.4, 12, Color(0.62, 0.66, 0.72), 6.0, true)
-	var head: = Vector2(22, -14)
-	ci.draw_colored_polygon(PackedVector2Array([head + Vector2(-6, -8), head + Vector2(-12, -20), head + Vector2(-2, -11)]), Color(0.98, 0.9, 0.6))
-	ci.draw_colored_polygon(PackedVector2Array([head + Vector2(6, -8), head + Vector2(12, -20), head + Vector2(2, -11)]), Color(0.98, 0.9, 0.6))
-	_ell(head + Vector2(-13, -6), 6.0, 3.5, white, 2.0)
-	_disc(head, 13.0, white, 2.5)
-	_ell(head + Vector2(5, 7), 10.0, 7.0, Color(0.98, 0.7, 0.72), 2.5)
-	ci.draw_circle(head + Vector2(2, 7), 1.8, INK)
-	ci.draw_circle(head + Vector2(8, 7), 1.8, INK)
-	ci.draw_circle(head + Vector2(-3, -3), 2.6, INK)
-	ci.draw_circle(head + Vector2(6, -4), 2.6, INK)
-	ci.draw_circle(head + Vector2(-3.6, -3.8), 0.9, WHITE)
-	ci.draw_circle(head + Vector2(5.4, -4.8), 0.9, WHITE)
-
-	ci.draw_rect(Rect2(head + Vector2(-11, -16), Vector2(22, 7)).grow(2.0), INK)
-	ci.draw_rect(Rect2(head + Vector2(-11, -16), Vector2(22, 7)), Color(0.62, 0.66, 0.72))
-	ci.draw_line(head + Vector2(11, -13), head + Vector2(20, -15), INK, 3.0)
-	_disc(Vector2(14, 6), 4.5, Color(1.0, 0.8, 0.2), 2.0)
-	ci.draw_set_transform(Vector2.ZERO)
-
-
-func _duck(s: Vector2) -> void :
-	var pose: = _hero_pose()
-	var moving: bool = pose[0]
-	var bob: float = pose[1]
-	var flip: float = pose[2]
-	var hurt: bool = pose[3]
-	_ell(s + Vector2(0, 28), 24, 8, Color(0, 0, 0, 0.22))
-	ci.draw_set_transform(s + Vector2(0, - bob), pose[4] * 1.5, Vector2(flip, 1) * 1.25)
-	var step: = sin(anim * 18.0) * 4.0 if moving else 0.0
-	var orange: = Color(1.0, 0.6, 0.12)
-	ci.draw_line(Vector2(-5, 10), Vector2(-6 + step, 20), INK, 4.0)
-	ci.draw_line(Vector2(5, 10), Vector2(6 - step, 20), INK, 4.0)
-	_ell(Vector2(-6 + step, 21), 5.0, 2.5, orange, 1.5)
-	_ell(Vector2(6 - step, 21), 5.0, 2.5, orange, 1.5)
-	var yel: = Color(1.0, 0.88, 0.3) if not hurt else Color(1, 0.6, 0.55)
-
-	ci.draw_line(Vector2(-18, -16), Vector2(8, 10), INK, 6.0)
-	ci.draw_line(Vector2(-17, -15), Vector2(7, 9), Color(0.85, 0.88, 0.92), 3.0)
-	ci.draw_line(Vector2(-13, -6), Vector2(-7, -12), Color(0.6, 0.2, 0.2), 4.0)
-	_ell(Vector2(0, 2), 17.0, 13.0, yel, 2.5)
-	ci.draw_colored_polygon(PackedVector2Array([Vector2(-14, 0), Vector2(-24, -6), Vector2(-16, 6)]), yel.darkened(0.08))
-	ci.draw_arc(Vector2(-2, 4), 8.0, 0.4, 2.6, 8, yel.darkened(0.2), 2.5)
-	var head: = Vector2(6, -16)
-	_disc(head, 12.0, yel, 2.5)
-	_ell(head + Vector2(13, 3), 8.0, 4.0, orange, 2.0)
-
-	ci.draw_rect(Rect2(head + Vector2(-12, -6), Vector2(24, 8)), Color(0.15, 0.13, 0.2))
-	ci.draw_circle(head + Vector2(-2, -2), 2.6, WHITE)
-	ci.draw_circle(head + Vector2(6, -2), 2.6, WHITE)
-	ci.draw_circle(head + Vector2(-1.4, -2), 1.3, INK)
-	ci.draw_circle(head + Vector2(6.6, -2), 1.3, INK)
-	ci.draw_rect(Rect2(head + Vector2(-12, -11), Vector2(24, 4)), Color(0.88, 0.2, 0.2))
-	var fly: = sin(anim * 12.0) * 4.0
-	ci.draw_polyline(PackedVector2Array([head + Vector2(-12, -9), head + Vector2(-22, -12 + fly), head + Vector2(-30, -8 - fly)]), Color(0.88, 0.2, 0.2), 3.0)
-	ci.draw_polyline(PackedVector2Array([head + Vector2(-12, -9), head + Vector2(-20, -4 - fly), head + Vector2(-28, -2 + fly)]), Color(0.88, 0.2, 0.2), 3.0)
-	ci.draw_set_transform(Vector2.ZERO)
-
+	if sim.dash_t > 0.0:
+		for q in 3:
+			var o: = - sim.dash_dir * (18.0 + q * 18.0)
+			ci.draw_circle(s + o, 22.0 - q * 5.0, Color(1, 1, 1, 0.3 - q * 0.08))
+	if sim.invis_t > 0.0:
+		_ell(s + Vector2(0, -6), 34, 30, Color(0.7, 0.7, 0.75, 0.35 + 0.1 * sin(anim * 9.0)))
+	var blink: = sim.invuln_t > 0.0 and sim.dash_t <= 0.0 and sim.invis_t <= 0.0 and fmod(anim, 0.16) < 0.08
+	if not blink:
+		ART.hero(ci, sim.hero, hero_lv_, s + Vector2(0, -6), 0.42, anim, flip, moving, hurt, false)
+	if sim.invis_t > 0.0:
+		# fumaça do Pato-Ninja por cima
+		for q in 6:
+			var a: = anim * 2.0 + q * TAU / 6.0
+			_disc(s + Vector2(cos(a) * 18.0, -8 + sin(a) * 14.0), 16.0, Color(0.78, 0.78, 0.84, 0.7), 0.0)
 
 
 func _forks() -> void :
@@ -2449,17 +1923,18 @@ func _spray() -> void :
 	var pts: = PackedVector2Array([c])
 	for k in 9:
 		pts.append(c + d.rotated(-0.55 + k * 0.1375) * rr)
-	ci.draw_colored_polygon(pts, Color(0.55, 0.8, 1.0, 0.28))
+	ci.draw_colored_polygon(pts, Color(1.0, 0.5, 0.15, 0.28))
 	for k in 22:
 		var h: = _hash(k, int(anim * 20.0))
 		var a: = (h % 100) / 100.0 * 1.1 - 0.55
 		var dist: = fmod(anim * 400.0 + k * 37.0, rr)
+		var u: = dist / rr
 		var p: = c + d.rotated(a) * dist
-		_disc(p, 3.0 + (h % 4), Color(0.4, 0.7, 1.0, 0.9), 1.5)
+		_disc(p, 3.0 + (h % 4) + u * 5.0, Color(1.0, 0.85 - 0.6 * u, 0.2 - 0.15 * u, 0.9 - 0.4 * u), 0.0)
 	var hp_: = c + d * 26.0 + Vector2(0, -6)
-	_disc(hp_, 9.0, Color(0.35, 0.68, 0.95), 2.0)
+	_disc(hp_, 9.0, Color(0.85, 0.3, 0.15), 2.0)
 	ci.draw_line(hp_, hp_ + d * 16.0, INK, 5.0)
-	ci.draw_line(hp_, hp_ + d * 15.0, Color(0.35, 0.68, 0.95), 2.5)
+	ci.draw_line(hp_, hp_ + d * 15.0, Color(0.85, 0.3, 0.15), 2.5)
 
 
 
@@ -2504,13 +1979,37 @@ func _shots(view: Rect2) -> void :
 				var u: float = 1.0 - sim.p_life[i] / sim.p_max[i]
 				var hgt: = sin(u * PI) * 80.0
 				_ell(s + Vector2(0, 6), 8.0 * (1.0 - u * 0.3 + 0.3), 3.5, Color(0, 0, 0, 0.2))
-				ci.draw_set_transform(s + Vector2(0, - hgt), u * 9.0, Vector2(1.0, 1.25))
+				_xf(s + Vector2(0, - hgt), u * 9.0, Vector2(1.0, 1.25))
 				ci.draw_circle(Vector2.ZERO, 9.0, INK)
 				ci.draw_circle(Vector2.ZERO, 7.0, Color(1.0, 0.97, 0.88))
 				ci.draw_circle(Vector2(-2.5, -2.5), 2.0, WHITE)
-				ci.draw_set_transform(Vector2.ZERO)
+				_xf(Vector2.ZERO)
 			2:
 				_cob(s, 0.85, 1.0, (sim.p_vel[i] as Vector2).angle())
+			4:
+				var a: = anim * 18.0 + i
+				_xf(s, a, Vector2(1.2, 1.2))
+				ci.draw_line(Vector2(0, 0), Vector2(0, 14), INK, 5.0)
+				ci.draw_line(Vector2(0, 0), Vector2(0, 13), Color(0.6, 0.4, 0.22), 2.5)
+				var bl: = PackedVector2Array()
+				for q in 9:
+					var u: = q / 8.0
+					bl.append(Vector2(-18 * sin(u * PI * 0.8) - 2, -u * 20 + 2))
+				for q in 9:
+					var u: = 1.0 - q / 8.0
+					bl.append(Vector2(-10 * sin(u * PI * 0.8), -u * 17 + 1))
+				ci.draw_colored_polygon(bl, Color(0.85, 0.88, 0.95))
+				bl.append(bl[0])
+				ci.draw_polyline(bl, INK, 1.8, true)
+				_xf(Vector2.ZERO)
+				ci.draw_arc(s, 24.0, a + 2.0, a + 3.2, 8, Color(0.7, 0.85, 1.0, 0.5), 4.0)
+			6:
+				var a: float = (sim.p_vel[i] as Vector2).angle()
+				_xf(s, a, Vector2.ONE)
+				ci.draw_colored_polygon(PackedVector2Array([Vector2(-12, 0), Vector2(0, -4), Vector2(10, 0), Vector2(0, 4)]), INK)
+				ci.draw_colored_polygon(PackedVector2Array([Vector2(-10, 0), Vector2(0, -2.5), Vector2(8, 0), Vector2(0, 2.5)]), Color(0.95, 0.92, 1.0))
+				ci.draw_line(Vector2(-12, 0), Vector2(8, 0), Color(0.6, 0.4, 0.9), 1.2)
+				_xf(Vector2.ZERO)
 			3:
 				var r: float = sim.p_r[i]
 				var roll: float = sim.p_life[i] * 8.0
@@ -2553,6 +2052,34 @@ func _effects() -> void :
 				for k in 12:
 					var a: = k * 0.52
 					ci.draw_circle(s + Vector2(cos(a), sin(a)) * r * u * 1.8, 9.0 * (1.0 - u), Color(0.25, 0.2, 0.3, 1.0 - u))
+			6:
+				# raio da Coruja: zigue-zague do céu até a praga
+				var to: = _w2s(f[5])
+				var pts: = PackedVector2Array([s])
+				var n: = 6
+				for q in range(1, n):
+					var h: = _hash(q, int(f[1] * 30.0) + int(r))
+					pts.append(s.lerp(to, float(q) / n) + Vector2((h % 30) - 15.0, (h / 30 % 20) - 10.0))
+				pts.append(to)
+				ci.draw_polyline(pts, Color(0.5, 0.7, 1.0, 0.6 * (1.0 - u)), 9.0, true)
+				ci.draw_polyline(pts, Color(1, 1, 1, 1.0 - u), 3.0, true)
+				ci.draw_circle(to, 14.0 * (1.0 - u), Color(0.7, 0.85, 1.0, 0.8 * (1.0 - u)))
+			7:
+				# badalada do sino
+				ci.draw_circle(s, r * u, Color(1, 0.85, 0.3, 0.18 * (1.0 - u)))
+				ci.draw_arc(s, r * u, 0.0, TAU, 48, Color(1, 0.8, 0.2, 1.0 - u), 10.0 * (1.0 - u) + 2.0, true)
+				ci.draw_arc(s, r * u * 0.75, 0.0, TAU, 40, Color(1, 1, 0.8, 0.7 * (1.0 - u)), 3.0, true)
+			8:
+				# mugido / arroto: ondas
+				for q in 3:
+					var rr: = r * clampf(u * 1.2 - q * 0.15, 0.0, 1.0)
+					ci.draw_arc(s, rr, 0.0, TAU, 40, Color(0.95, 0.95, 1.0, 0.7 * (1.0 - u)), 6.0, true)
+				_txt("MUUU!" if sim.hero == "heroi_vaca" else "BUURP!", s.x, s.y - 50 - u * 30, 26, Color(1, 1, 1, 1.0 - u), 6, Color(INK, 1.0 - u), 200)
+			9, 10:
+				var col: = Color(0.5, 0.25, 0.7, 0.6 * (1.0 - u)) if int(f[3]) == 9 else Color(0.8, 0.8, 0.85, 0.75 * (1.0 - u))
+				for q in 7:
+					var a: = q * 0.9 + r
+					ci.draw_circle(s + Vector2(cos(a), sin(a) * 0.7) * r * (0.3 + u * 0.7), r * 0.4 * (1.0 - u * 0.5), col)
 			5:
 				ci.draw_arc(s, r * (0.3 + u), 0.0, TAU, 40, Color(0.55, 0.38, 0.2, 1.0 - u), 14.0 * (1.0 - u) + 2.0, true)
 				for k in 10:
@@ -2582,7 +2109,6 @@ func _paint_hud() -> void :
 	var sz: = HUD_SZ
 	if phase != "play":
 		return
-
 	var xb: = Rect2(78, 10, sz.x - 96, 24)
 	ci.draw_style_box(sb_slot, xb)
 	var need: = xp_need(sim.level)
@@ -2592,7 +2118,6 @@ func _paint_hud() -> void :
 		ci.draw_rect(Rect2(xb.position + Vector2(5, 5), Vector2((xb.size.x - 10) * f, 4)), Color(1, 0.95, 0.6))
 	_disc(Vector2(50, 24), 24.0, Color(0.3, 0.72, 0.25), 3.5)
 	_txt(str(sim.level), 50, 34, 26, WHITE, 6)
-
 	var cx: = sz.x * 0.5
 	ci.draw_style_box(sb_panel, Rect2(cx - 110, 42, 220, 54))
 	var big: = ""
@@ -2600,22 +2125,22 @@ func _paint_hud() -> void :
 	var hurry: = false
 	match sim.goal:
 		"derrote":
-			big = "%d / %d" % [mini(sim.kills, sim.goal_n), sim.goal_n]
-			small = "pragas · faltam %s" % NT.clock_txt(sim.time_left())
+			big = "%d / %d" % [mini(sim.night_kills, sim.goal_n), sim.goal_n]
+			small = "pragas · faltam %s" % PL.clock_txt(sim.time_left())
 			hurry = sim.time_left() < 15.0
 		"chefe":
 			if sim.boss_t0 < 0.0:
-				big = NT.clock_txt(maxf(0.0, NT.BOSS_WARM - sim.clock))
-				small = "até %s chegar" % NT.boss_name(sim.boss_kind, true)
+				big = PL.clock_txt(maxf(0.0, sim.goal_t - sim.clock))
+				small = "até %s chegar" % PL.boss_name(sim.boss_kind, true)
 			else:
-				big = NT.clock_txt(sim.clock - sim.boss_t0)
-				small = "derrote %s!" % NT.boss_name(sim.boss_kind, true)
+				big = PL.clock_txt(sim.clock - sim.boss_t0)
+				small = "derrote %s!" % PL.boss_name(sim.boss_kind, true)
 		"proteja":
-			big = NT.clock_txt(sim.time_left())
+			big = PL.clock_txt(sim.time_left())
 			small = "proteja a plantação"
 			hurry = sim.time_left() < 10.0
 		_:
-			big = NT.clock_txt(sim.time_left())
+			big = PL.clock_txt(sim.time_left())
 			small = "até amanhecer"
 			hurry = sim.time_left() < 10.0
 	_txt(big, cx, 84, 36, WHITE if not hurry or fmod(anim, 0.6) < 0.4 else Color(1, 0.85, 0.3), 8)
@@ -2627,7 +2152,6 @@ func _paint_hud() -> void :
 	var bi: = sim.boss_index()
 	if bi >= 0:
 		_bar(Rect2(cx - 230, y, 460, 28), sim.e_hp[bi] / sim.e_max[bi], Color(0.9, 0.25, 0.25), K_NAME[sim.e_kind[bi]], sim.e_flash[bi] > 0.0)
-
 	var hb: = Rect2(20, 48, 240, 30)
 	ci.draw_style_box(sb_panel, hb)
 	var hf: = clampf(sim.hp / sim.max_hp, 0.0, 1.0)
@@ -2635,28 +2159,30 @@ func _paint_hud() -> void :
 	ci.draw_rect(Rect2(hb.position + Vector2(36, 7), Vector2((hb.size.x - 46) * hf, 4)), Color(1, 0.6, 0.6))
 	_heart(hb.position + Vector2(19, 14), 1.0)
 	_txt("%d / %d" % [ceili(sim.hp), int(sim.max_hp)], hb.position.x + 36 + (hb.size.x - 46) * 0.5, hb.position.y + 21, 15, WHITE, 5, INK, 200)
-
+	if sim.revive > 0:
+		ART.item(ci, "gear_pena", Rect2(hb.end.x + 2, hb.position.y - 4, 38, 38), anim)
+	# trilha da partida (noite atual acesa)
+	_run_trail(Vector2(20, 88))
 	var kb: = Rect2(sz.x - 200, 48, 180, 30)
 	ci.draw_style_box(sb_panel, kb)
 	_crow(kb.position + Vector2(22, 16), 0.65, 1.0, anim, 0.0, Vector2.RIGHT, false)
 	_txt("%d pragas" % sim.kills, kb.position.x + 108, kb.position.y + 23, 19, WHITE, 5, INK, 140)
 	if sim.mod != "":
-		var mt: String = {"lanterna": "Noite escura", "garfos": "Só garfos", "enxame": "Enxame"}[sim.mod]
-		_txt(mt, kb.get_center().x, kb.end.y + 24, 17, Color(0.85, 0.7, 1.0), 5, INK, 200)
-
+		_txt(String(PL.MOD_SHORT.get(sim.mod, "")), kb.get_center().x, kb.end.y + 24, 17, Color(0.85, 0.7, 1.0), 5, INK, 200)
+	if sim.pim > 0:
+		_txt("Pimenta %d" % sim.pim, kb.get_center().x, kb.end.y + (46 if sim.mod != "" else 24), 17, Color(1, 0.55, 0.4), 5, INK, 200)
 	var x: = 20.0
 	for id: String in WEAPONS + PASSIVES:
 		var l: int = sim.lv.get(id, 0)
 		if l == 0:
 			continue
-		var ml: = Sim.max_lv(id, sim.forks_only)
+		var ml: = sim.max_lv(id)
 		var r: = Rect2(x, sz.y - 70, 56 + (ml - 3) * 12, 56)
 		ci.draw_style_box(sb_slot, r)
 		_icon(id, r.get_center() + Vector2(0, -4), 0.5)
 		for k in ml:
 			_disc(Vector2(r.position.x + 14 + k * 14, r.end.y - 7), 4.5, Color(1, 0.8, 0.15) if k < l else Color(0.7, 0.66, 0.6), 1.5)
 		x += r.size.x + 6.0
-
 	var off: = canvas.position
 	if joy_on:
 		ci.draw_circle(joy_o + off, 62.0, Color(1, 1, 1, 0.18))
@@ -2673,14 +2199,48 @@ func _paint_hud() -> void :
 		_txt("Arraste o dedo para andar", sz.x * 0.5, sz.y - 40, 26, WHITE, 8)
 	if not sim.choices.is_empty():
 		_cards()
+	if dawn_t >= 0.0:
+		var u: = 1.0 - clampf(dawn_t / 1.2, 0.0, 1.0)
+		ci.draw_rect(Rect2( - canvas.position, canvas.size), Color(1.0, 0.85, 0.55, 0.25 + 0.35 * u))
 	if banner_t > 0.0:
 		var a: = minf(1.0, banner_t * 2.0)
 		var by: = 210.0 + (1.0 - minf(1.0, (2.4 - banner_t) * 6.0)) * -30.0
 		_txt(banner, sz.x * 0.5, by, 44, Color(1, 0.92, 0.4, a), 10, Color(INK, a))
-		if end_t >= 0.0 and new_medals > 0:
+		if banner2 != "":
+			_txt(banner2, sz.x * 0.5, by + 48, 28, Color(1, 1, 1, a), 7, Color(INK, a))
+		elif end_t >= 0.0 and new_medals > 0:
 			_txt("Medalha nova no Almanaque!", sz.x * 0.5, by + 48, 26, Color(1, 1, 1, a), 7, Color(INK, a))
 	if end_t >= 0.0:
 		ci.draw_rect(Rect2( - canvas.position, canvas.size), Color(0, 0, 0, 0.25 * (1.0 - end_t / 1.8)))
+
+
+# bolinhas das noites da partida; chefes com caveira-abóbora, a atual pulsa
+func _run_trail(o: Vector2) -> void :
+	var nights: Array = plan["nights"]
+	var step: = 30.0
+	for i in nights.size():
+		var c: = o + Vector2(14 + i * step, 12)
+		if i < nights.size() - 1:
+			ci.draw_line(c, c + Vector2(step, 0), INK if i >= night_i else Color(1, 0.8, 0.2), 4.0)
+	for i in nights.size():
+		var nt: Dictionary = nights[i]
+		var c: = o + Vector2(14 + i * step, 12)
+		var boss: bool = nt["goal"] == "chefe"
+		var r: = 11.0 if boss else 8.0
+		if i == night_i:
+			r += 2.0 + sin(anim * 6.0) * 1.5
+		var col: Color = (MAP_GRASS[int(nt["map"])] as Color)
+		if i < night_i:
+			col = Color(1, 0.8, 0.2)
+		elif bool(nt.get("final", false)):
+			col = Color(0.85, 0.2, 0.2)
+		elif boss:
+			col = Color(0.95, 0.5, 0.15)
+		_disc(c, r, col, 2.5)
+		if boss:
+			ci.draw_circle(c + Vector2(-3, -1), 2.0, INK)
+			ci.draw_circle(c + Vector2(3, -1), 2.0, INK)
+			ci.draw_line(c + Vector2(-4, 4), c + Vector2(4, 4), INK, 1.5)
 
 
 func _bar(r: Rect2, f: float, col: Color, label: String, flash: bool) -> void :
@@ -2692,7 +2252,7 @@ func _bar(r: Rect2, f: float, col: Color, label: String, flash: bool) -> void :
 
 
 func _heart(c: Vector2, sc: float) -> void :
-	ci.draw_set_transform(c, 0.0, Vector2(sc, sc))
+	_xf(c, 0.0, Vector2(sc, sc))
 	var pts: = PackedVector2Array()
 	for k in 24:
 		var t: = k / 24.0 * TAU
@@ -2700,12 +2260,15 @@ func _heart(c: Vector2, sc: float) -> void :
 	ci.draw_colored_polygon(pts, Color(0.92, 0.28, 0.28))
 	pts.append(pts[0])
 	ci.draw_polyline(pts, INK, 2.5, true)
-	ci.draw_set_transform(Vector2.ZERO)
+	_xf(Vector2.ZERO)
 
 
 
 func _icon(id: String, c: Vector2, sc: float) -> void :
-	ci.draw_set_transform(c, 0.0, Vector2(sc, sc))
+	if id in ["foice", "sino", "pimenta"]:
+		ART.weapon_icon(ci, id, c, sc, anim)
+		return
+	_xf(c, 0.0, Vector2(sc, sc))
 	var z: = Vector2.ZERO
 	match id:
 		"bodoque":
@@ -2724,25 +2287,25 @@ func _icon(id: String, c: Vector2, sc: float) -> void :
 				ci.draw_line(Vector2(-16 + k * 16, -10), Vector2(-16 + k * 16, -38), Color(0.82, 0.85, 0.9), 4.0)
 			ci.draw_line(Vector2(-16, -10), Vector2(16, -10), Color(0.82, 0.85, 0.9), 5.0)
 		"ovo":
-			ci.draw_set_transform(c, 0.0, Vector2(sc, sc * 1.25))
+			_xf(c, 0.0, Vector2(sc, sc * 1.25))
 			_disc(z, 26.0, Color(1.0, 0.97, 0.88), 4.0)
 			ci.draw_circle(Vector2(-8, -8), 6.0, WHITE)
-			ci.draw_set_transform(c, 0.0, Vector2(sc, sc))
+			_xf(c, 0.0, Vector2(sc, sc))
 			ci.draw_polyline(PackedVector2Array([Vector2(-22, 6), Vector2(-12, -2), Vector2(-4, 8), Vector2(4, -2), Vector2(12, 8), Vector2(22, 0)]), Color(0.9, 0.5, 0.15), 4.0)
 		"regador":
 			ci.draw_line(Vector2(14, -4), Vector2(44, -26), INK, 11.0)
-			ci.draw_line(Vector2(14, -4), Vector2(43, -25), Color(0.35, 0.68, 0.95), 6.0)
+			ci.draw_line(Vector2(14, -4), Vector2(43, -25), Color(0.85, 0.3, 0.15), 6.0)
 			var can: = Rect2(-30, -20, 46, 44)
 			ci.draw_rect(can.grow(3.5), INK)
-			ci.draw_rect(can, Color(0.35, 0.68, 0.95))
-			ci.draw_rect(Rect2(-30, -20, 46, 8), Color(0.55, 0.8, 1.0))
+			ci.draw_rect(can, Color(0.85, 0.3, 0.15))
+			ci.draw_rect(Rect2(-30, -20, 46, 8), Color(0.95, 0.55, 0.25))
 			ci.draw_arc(Vector2(-7, -22), 16.0, PI, TAU, 12, INK, 5.0)
 			for k in 3:
-				ci.draw_circle(Vector2(48 + k * 4, -20 + k * 10), 4.0, Color(0.4, 0.7, 1.0))
+				ci.draw_circle(Vector2(48 + k * 5, -26 + k * 9), 6.0 - k, Color(1.0, 0.6 - k * 0.15, 0.1))
 		"espiga":
-			ci.draw_set_transform(Vector2.ZERO)
+			_xf(Vector2.ZERO)
 			_cob(c + Vector2(4, 4) * sc, 2.0 * sc, 1.0, -0.7)
-			ci.draw_set_transform(c, 0.0, Vector2(sc, sc))
+			_xf(c, 0.0, Vector2(sc, sc))
 			ci.draw_arc(Vector2(-6, 14), 32.0, 1.6, 3.0, 10, Color(1, 1, 1, 0.8), 3.0)
 		"cerca":
 			var wood: = Color(0.72, 0.5, 0.28)
@@ -2766,7 +2329,7 @@ func _icon(id: String, c: Vector2, sc: float) -> void :
 			bowl.append(bowl[0])
 			ci.draw_polyline(bowl, INK, 4.0, true)
 			_ell(Vector2(0, -4), 36, 8, Color(1.0, 0.75, 0.4) if id == "vida" else WHITE, 3.0)
-			ci.draw_set_transform(c, 0.0, Vector2(sc, sc))
+			_xf(c, 0.0, Vector2(sc, sc))
 			for k in 3:
 				var x: = -14.0 + k * 14.0
 				ci.draw_polyline(PackedVector2Array([Vector2(x, -16), Vector2(x - 5, -26), Vector2(x + 4, -36)]), Color(1, 1, 1, 0.8), 3.5)
@@ -2789,7 +2352,7 @@ func _icon(id: String, c: Vector2, sc: float) -> void :
 				var p: = Vector2(-16 + k * 16, 42)
 				ci.draw_circle(p, 5.0, INK)
 				ci.draw_circle(p, 3.5, Color(1, 0.84, 0.2))
-	ci.draw_set_transform(Vector2.ZERO)
+	_xf(Vector2.ZERO)
 
 
 func _cards() -> void :
@@ -2815,7 +2378,7 @@ func _cards() -> void :
 		ci.draw_style_box(sb_top[id], top)
 		_icon(id, top.get_center() + Vector2(0, 2), 1.3)
 		var cur: int = sim.lv.get(id, 0)
-		var ml: = Sim.max_lv(id, sim.forks_only)
+		var ml: = sim.max_lv(id)
 		var nxt: = mini(ml, cur + 1)
 		if cur == 0 and id != "cura":
 			var tag: = Rect2(r.position + Vector2(w - 106, 22), Vector2(84, 30))

@@ -1468,3 +1468,126 @@ func test_prog_balanco() -> void:
 	ok(float(a3.get("plv10", 999)) >= 10.0 and float(a3.get("plv10", 999)) <= 22.0, "nível 10 do jogador em ~15 partidas (%s)" % a3.get("plv10", "nunca"))
 	ok(float(a3.get("plv30", 999)) >= 110.0 and float(a3.get("plv30", 999)) <= 200.0, "nível 30 em ~150 partidas (%s)" % a3.get("plv30", "nunca"))
 	ok(float(a7.get("h1@10", 999)) >= 60.0 and float(a7.get("h1@10", 999)) <= 150.0, "herói comum no 10 em ~100 partidas com 7 heróis (%s)" % a7.get("h1@10", "nunca"))
+
+
+# ---------------------------------------------------------------- Espantalho Sobrevivente (Fase 6)
+
+const EspG = preload("res://scripts/minigames/sobrevivente.gd")
+const EspSim = preload("res://scripts/minigames/sobrevivente_sim.gd")
+const EspPL = preload("res://scripts/minigames/sobrevivente_partida.gd")
+
+
+# roda a primeira noite do plano por `secs` segundos com o robô
+func _esp_run(hid: String, hlv: int, pw: Array, gear: Dictionary, secs: float, pim: = 0, seed: = 5) -> RefCounted:
+	var s: RefCounted = EspSim.new(seed)
+	s.fx_on = false
+	s.setup_hero(hid, EspG.hero_stats_for(hid, hlv, gear), pw, gear, [], pim, hlv)
+	var nt: Dictionary = EspPL.plan(seed, pim, 5)["nights"][0].duplicate()
+	nt["t"] = 999.0
+	nt["goal"] = "sobreviva"
+	s.start_night(nt)
+	var i: = 0
+	while not s.over and s.clock < secs:
+		if not s.choices.is_empty():
+			s.choose(EspG.robot_pick(s))
+		if i % 2 == 0:
+			s.move = EspG.robot_dir(s)
+		s.step(0.05)
+		i += 1
+	return s
+
+
+func _esp_sig(s: RefCounted) -> String:
+	return "%d|%.2f|%d|%s" % [s.kills, s.hp, s.level, str(s.hits)]
+
+
+func test_esp_semente() -> void:
+	var a: Dictionary = EspPL.plan(42, 2, 7)
+	eq(a, EspPL.plan(42, 2, 7), "mesma semente = mesmo plano")
+	ok(str(EspPL.plan(43, 2, 7)) != str(a), "outra semente = outro plano")
+	var kinds: = {}
+	for n: Dictionary in a["nights"]:
+		kinds[String(n.get("goal", ""))] = true
+	ok(kinds.has("chefe"), "plano tem chefe do meio")
+	eq(String(a["nights"][-1]["goal"]), "chefe", "termina no chefe final")
+	ok(a["mid"] != a["final"], "chefe do meio diferente do final")
+	ok(EspPL.plan(1, 0, 10)["nights"].size() > EspPL.plan(1, 0, 5)["nights"].size(), "partida mais longa = mais noites")
+	var r1: Dictionary = EspG.robot_run(77, 1, 6, "espantalho", 5, {"arma_garfo": 2}, 1.0, 0.05, 200.0)
+	var r2: Dictionary = EspG.robot_run(77, 1, 6, "espantalho", 5, {"arma_garfo": 2}, 1.0, 0.05, 200.0)
+	eq([r1["clock"], r1["kills"], r1["level"], r1["hp"]], [r2["clock"], r2["kills"], r2["level"], r2["hp"]], "mesma semente = mesma partida")
+	var p0: Dictionary = EspPL.plan(42, 0, 5)
+	var p5: Dictionary = EspPL.plan(42, 5, 10)
+	ok(float(p5["nights"][0]["d0"]) > float(p0["nights"][0]["d0"]), "Pimenta começa mais difícil")
+
+
+func test_esp_roster_e_equip() -> void:
+	var ids: = []
+	var rar: = {}
+	for h: Dictionary in EspG.ROSTER:
+		ids.append(h["id"])
+		rar[h["rarity"]] = true
+		ok(h["powers"].has(5) and h["powers"].has(10), "%s tem poder no 5 e no 10" % h["id"])
+		ok(EspSim.HERO_START.has(String(h["id"])), "%s tem arma inicial" % h["id"])
+		ok(Prog.hero_stats(h, 10)["hp"] > Prog.hero_stats(h, 1)["hp"], "%s cresce com o nível" % h["id"])
+	eq(ids, ["espantalho", "heroi_vaca", "heroi_pato", "galinha", "porco", "bode", "coruja"], "7 heróis")
+	ok(rar.has("comum") and rar.has("raro") and rar.has("epico"), "raridades variadas")
+	eq(EspG.ROSTER[0]["lock"], {}, "o primeiro é livre")
+	eq(EspG.hero_def("coruja")["lock"], {"lvl": 12}, "Coruja no nível 12")
+	eq(EspG.hero_def("bode")["lock"], {"boss": "javali_ferro"}, "Bode: vencer o Javali de Ferro")
+	eq(Prog.lock_missing(EspG.hero_def("bode")["lock"], {}, "sobrevivente"), ["Vença o chefe Javali de Ferro"], "frase da trava do Bode")
+	var armas: = 0
+	for g: Dictionary in EspG.GEAR:
+		eq(g["prices"].size(), 5, "%s: 5 preços" % g["id"])
+		eq(g["effects"].size(), 5, "%s: 5 efeitos" % g["id"])
+		ok(ShopArt.has_art("sobrevivente", String(g["id"])), "%s: desenho" % g["id"])
+		if String(g["id"]).begins_with("arma_"):
+			armas += 1
+			ok(EspSim.ALL_WEAPONS.has(EspSim.GEAR_WEAPON[g["id"]]), "%s vira arma do jogo" % g["id"])
+	eq(armas, 8, "8 armas na loja")
+	for g: Dictionary in EspG.GEAR:
+		if g["id"] == "arma_pimenta":
+			eq(g["lock"], {"pimenta": 3}, "lança-chamas na Pimenta 3")
+	eq(EspG.BOSS_NAMES.size(), 6, "6 chefes declarados")
+	eq(EspG.collection().size(), 18, "coleção com as 18 pragas")
+	ok(EspG.missions().size() >= 6, "missões")
+	ok(MG.script_of("sobrevivente").has_method("draw_hero") and ShopArt.game_draws_items("sobrevivente"), "desenha heróis e itens")
+
+
+func test_esp_poderes_funcionam() -> void:
+	for h: Dictionary in EspG.ROSTER:
+		var hid: = String(h["id"])
+		var base: = _esp_sig(_esp_run(hid, 10, [], {}, 70.0))
+		for lvp: int in [5, 10]:
+			var pid: = String(h["powers"][lvp]["id"])
+			ok(_esp_sig(_esp_run(hid, 10, [pid], {}, 70.0)) != base, "%s: poder %s muda a partida" % [hid, pid])
+	var semp: RefCounted = _esp_run("porco", 10, [], {}, 70.0)
+	var comp: RefCounted = _esp_run("porco", 10, ["banquete"], {}, 70.0)
+	ok(comp.max_hp > semp.max_hp, "Banquete aumenta a vida máxima do Porco")
+
+
+func test_esp_equip_funciona() -> void:
+	var s: RefCounted = EspSim.new(3)
+	s.setup_hero("espantalho", EspG.hero_stats_for("espantalho", 1, {}), [], {}, [], 0, 1)
+	ok(not s.lv.has("foice"), "sem foice sem o equipamento")
+	var s2: RefCounted = EspSim.new(3)
+	s2.setup_hero("espantalho", EspG.hero_stats_for("espantalho", 1, {"arma_foice": 3}), [], {"arma_foice": 3}, [], 0, 1)
+	eq(int(s2.lv.get("foice", 0)), 2, "foice nível 3 na loja = começa no nível 2")
+	ok(s2.wmul("foice") > s.wmul("foice"), "nível na loja dá mais dano")
+	var s3: RefCounted = EspSim.new(3)
+	s3.setup_hero("espantalho", EspG.hero_stats_for("espantalho", 1, {"arma_foice": 5}), [], {"arma_foice": 5}, [], 0, 1)
+	eq(s3.max_lv("foice"), 4, "nível 5 na loja libera o nível 4 da arma")
+	ok(EspG.hero_stats_for("espantalho", 1, {"gear_chapeu": 3})["hp"] > EspG.hero_stats_for("espantalho", 1, {})["hp"], "chapéu dá vida")
+	var sem: = _esp_sig(_esp_run("espantalho", 3, [], {}, 60.0))
+	for g: String in ["arma_garfo", "arma_abobora", "arma_espiga", "arma_foice", "arma_regador", "arma_sino", "arma_pimenta"]:
+		ok(_esp_sig(_esp_run("espantalho", 3, [], {g: 1}, 60.0)) != sem, "%s muda a partida" % g)
+
+
+func test_esp_pimenta() -> void:
+	var a: RefCounted = _esp_run("espantalho", 5, [], {}, 60.0, 0)
+	var b: RefCounted = _esp_run("espantalho", 5, [], {}, 60.0, 5)
+	ok(b.pim_hp > a.pim_hp and b.pim_dmg > a.pim_dmg, "Pimenta deixa pragas mais fortes")
+	ok(b.hp / b.max_hp < a.hp / a.max_hp, "Pimenta 5 machuca mais (%.2f < %.2f)" % [b.hp / b.max_hp, a.hp / a.max_hp])
+	var fraco: Dictionary = EspG.robot_run(11, 0, 5, "galinha", 1, {})
+	ok(bool(fraco["won"]), "herói nível 1 vence na Pimenta 0")
+	ok(fraco["clock"] >= 240.0 and fraco["clock"] <= 600.0, "partida de 4 a 10 min (%.0fs)" % fraco["clock"])
+	eq(fraco["bosses"].size(), 2, "vence chefe do meio e final")

@@ -32,6 +32,7 @@ static var _sil: = false
 # ---------------------------------------------------------------- entrada
 
 static var _draws: = {}
+static var _draws_locked: = {}
 static var _colors: = {}
 
 
@@ -43,12 +44,17 @@ static func game_draws(game_id: String) -> bool:
 		for m: Dictionary in MGR.script_of(game_id).get_script_method_list():
 			if String(m.get("name", "")) == "draw_hero":
 				_draws[game_id] = true
+				# 6º argumento opcional (locked): o jogo desenha a própria silhueta
+				_draws_locked[game_id] = (m.get("args", []) as Array).size() >= 6
 	return _draws[game_id]
 
 
 static func draw_hero(ci: CanvasItem, game_id: String, hero_id: String, level: int, rect: Rect2, t: float, locked: = false) -> void :
-	if not locked and game_draws(game_id):
-		MGR.script_of(game_id).call("draw_hero", ci, hero_id, level, rect, t)
+	if game_draws(game_id) and (not locked or bool(_draws_locked.get(game_id, false))):
+		if locked:
+			MGR.script_of(game_id).call("draw_hero", ci, hero_id, level, rect, t, true)
+		else:
+			MGR.script_of(game_id).call("draw_hero", ci, hero_id, level, rect, t)
 		return
 	var s: = minf(rect.size.x, rect.size.y) / 200.0
 	if s <= 0.0:

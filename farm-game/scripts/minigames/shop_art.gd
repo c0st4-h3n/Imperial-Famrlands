@@ -65,7 +65,13 @@ static var _game: = ""
 # ---------------------------------------------------------------- entrada
 
 static func has_art(game_id: String, item_id: String) -> bool:
-	return ART.has(game_id + "/" + item_id) or ART.has("*/" + item_id)
+	if ART.has(game_id + "/" + item_id) or ART.has("*/" + item_id):
+		return true
+	# Fase 6: o jogo que desenha os próprios itens lista-os em const SHOP_ART_IDS
+	if game_draws_items(game_id):
+		var ids: Variant = MGR.script_of(game_id).get_script_constant_map().get("SHOP_ART_IDS", [])
+		return ids is Array and (ids as Array).has(item_id)
+	return false
 
 
 static func art_name(game_id: String, item_id: String, kind: = "") -> String:

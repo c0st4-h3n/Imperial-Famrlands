@@ -744,8 +744,14 @@ static func _boia_patinho() -> void :
 
 # ---------------------------------------------------------------- expedição
 
+# arte IA (fase 7): estes itens viram sprite quando o PNG existe
+const EXP_LOJA = preload("res://scripts/minigames/expedicao_loja.gd")
+
+
 static func _cantil() -> void :
 	_shadow(80.0, 56.0)
+	if EXP_LOJA.shop_sprite(_ci, "cantil", _t):
+		return
 	var r: = 70.0
 	var c: = Vector2(0, 4 + sin(_t * 2.0) * 4.0)
 	_disc(c + Vector2(0, r * 0.15), r * 0.75, Color(0.85, 0.92, 1.0), 4.0)
@@ -762,6 +768,8 @@ static func _cantil() -> void :
 
 static func _lanterna() -> void :
 	_shadow(82.0, 50.0)
+	if EXP_LOJA.shop_sprite(_ci, "lanterna", _t):
+		return
 	var r: = 72.0
 	var sw: = sin(_t * 1.8) * 0.12
 	_tf(Vector2(0, -40), sw)
@@ -786,6 +794,8 @@ static func _lanterna() -> void :
 
 static func _mochila() -> void :
 	_shadow(80.0, 62.0)
+	if EXP_LOJA.shop_sprite(_ci, "mochila", _t):
+		return
 	var sq: = 1.0 + sin(_t * 3.0) * 0.03
 	_tf(Vector2(0, 6), 0.0, Vector2(sq, 2.0 - sq))
 	var br: = Color(0.6, 0.42, 0.24)
@@ -806,6 +816,8 @@ static func _mochila() -> void :
 
 static func _cinto() -> void :
 	_shadow(80.0, 80.0)
+	if EXP_LOJA.shop_sprite(_ci, "cinto", _t):
+		return
 	var leather: = Color(0.48, 0.3, 0.16)
 	var pts: = PackedVector2Array()
 	for k in 17:
@@ -829,6 +841,8 @@ static func _cinto() -> void :
 
 static func _racao() -> void :
 	_shadow(80.0, 64.0)
+	if EXP_LOJA.shop_sprite(_ci, "racao", _t):
+		return
 	var burlap: = Color(0.82, 0.68, 0.45)
 	var sq: = 1.0 + sin(_t * 2.6) * 0.03
 	_tf(Vector2(0, 8), 0.0, Vector2(sq, 2.0 - sq))
@@ -846,6 +860,8 @@ static func _racao() -> void :
 
 static func _dado_osso() -> void :
 	_shadow(80.0, 56.0)
+	if EXP_LOJA.shop_sprite(_ci, "dado", _t):
+		return
 	var hop: = absf(sin(_t * 2.4)) * 30.0
 	var face: = int(_t * 2.4 / PI) % 6 + 1
 	_tf(Vector2(0, 14 - hop), sin(_t * 2.4) * 0.35)

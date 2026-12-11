@@ -5,12 +5,37 @@ extends RefCounted
 const Ui = preload("res://scripts/game/ui.gd")
 const DADOS = preload("res://scripts/minigames/expedicao_dados.gd")
 const BICHOS = preload("res://scripts/minigames/expedicao_bichos.gd")
+const SPR = preload("res://scripts/minigames/sprites.gd")
 const INK: = Color(0.2, 0.1, 0.07)
+const GAME: = "expedicao"
+const CENARIO: = ["brejo", "mina", "torre", "castelo"]
 
 var cv: CanvasItem
 var t: = 0.0
 var font: Font
 var world: = 0
+
+
+# ---------------------------------------------------------------- sprites IA (fase 7)
+# Cada peça pede o seu PNG em art/ia/expedicao; sem ele cai no desenho por código.
+
+func sp(name: String) -> Texture2D:
+	return SPR.tex(GAME, name)
+
+
+# sprite com a base (pé) em `foot`, cabendo em w x h, espelhado se flip < 0;
+# sq achata/estica a partir do pé (respiração, desmaio)
+func sp_foot(tx: Texture2D, foot: Vector2, w: float, h: float, flip: = 1.0, mod: = Color.WHITE, sq: = Vector2.ONE) -> void:
+	var sz: = tx.get_size()
+	var s: = sz * minf(w / sz.x, h / sz.y)
+	cv.draw_set_transform(foot, 0.0, Vector2((-1.0 if flip < 0.0 else 1.0) * sq.x, sq.y))
+	cv.draw_texture_rect(tx, Rect2(-s.x * 0.5, -s.y, s.x, s.y), false, mod)
+	cv.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+# ícone centrado em c cabendo num quadrado de lado `side`
+func sp_icon(tx: Texture2D, c: Vector2, side: float, mod: = Color.WHITE) -> void:
+	SPR.draw_fit(cv, tx, Rect2(c - Vector2(side, side) * 0.5, Vector2(side, side)), mod)
 
 
 func ell(c: Vector2, rx: float, ry: float, col: Color) -> void :
@@ -87,6 +112,10 @@ func poly(pts: PackedVector2Array, col: Color, bw: = 3.0) -> void :
 
 
 func role_badge(c: Vector2, role: String, r: = 13.0) -> void :
+	var tx: = sp("role_" + role)
+	if tx != null:
+		sp_icon(tx, c, r * 2.4)
+		return
 	var col: Color = DADOS.ROLE_COLOR.get(role, Color(0.6, 0.6, 0.6))
 	match role:
 		"tanque":
@@ -106,6 +135,10 @@ func role_badge(c: Vector2, role: String, r: = 13.0) -> void :
 
 
 func beast(c: Vector2, r: float, kind: String, col: Color, dir: float, flash: float, down: bool) -> void :
+	var tx: = sp("b_" + kind)
+	if tx != null:
+		_beast_sprite(tx, c, r, dir, flash, down)
+		return
 	if down:
 		col = col.lerp(Color(0.55, 0.55, 0.58), 0.6)
 		c.y += r * 0.25
@@ -185,6 +218,24 @@ func beast(c: Vector2, r: float, kind: String, col: Color, dir: float, flash: fl
 
 
 
+# Bicho da equipe em sprite (olha para a esquerda na arte; dir > 0 espelha).
+# A cor de cada bicho é a da espécie (não muda a jogabilidade), então o sprite
+# já vem colorido. Desmaiado: cinza, deitado e com X por cima.
+func _beast_sprite(tx: Texture2D, c: Vector2, r: float, dir: float, flash: float, down: bool) -> void:
+	if down:
+		c.y += r * 0.25
+	ell(c + Vector2(0, r * 0.98), r * 0.95, r * 0.22, Color(0, 0, 0, 0.28))
+	var foot: = c + Vector2(0, r * 1.02)
+	var mod: = SPR.flash(flash)
+	if down:
+		mod = Color(0.55, 0.55, 0.6, 0.9)
+		sp_foot(tx, foot, r * 2.6, r * 2.3, -dir, mod, Vector2(1.08, 0.78))
+		for s in [-1.0, 1.0]:
+			x_eye(c + Vector2(s * r * 0.28, -r * 1.05), r * 0.2)
+		return
+	sp_foot(tx, foot, r * 2.6, r * 2.3, -dir, mod)
+
+
 func cart(c: Vector2, r: float, flash: float, down: bool) -> void :
 	var wood: = Color(0.72, 0.48, 0.25) if not down else Color(0.5, 0.45, 0.42)
 	ell(c + Vector2(0, r * 0.95), r * 1.3, r * 0.22, Color(0, 0, 0, 0.28))
@@ -213,6 +264,10 @@ func cart(c: Vector2, r: float, flash: float, down: bool) -> void :
 
 func enemy(c: Vector2, r: float, kind: String, flash: float) -> void :
 	ell(c + Vector2(0, r * 0.98), r * 1.05, r * 0.22, Color(0, 0, 0, 0.3))
+	var est: = sp("e_" + kind)
+	if est != null:
+		_enemy_sprite(est, c, r, kind, flash)
+		return
 	var look: = Vector2(-1, sin(t * 2.0) * 0.3).normalized()
 	if BICHOS.draw(self, c, r, kind, look):
 		if flash > 0.0:
@@ -431,6 +486,17 @@ func enemy(c: Vector2, r: float, kind: String, flash: float) -> void :
 		cv.draw_circle(c, r * 1.1, Color(1, 1, 1, flash * 0.6))
 
 
+# Inimigo em sprite (já olha para a esquerda). Efeitos que contam algo da luta
+# continuam por código: aura do Lich e o relâmpago da Nuvem.
+func _enemy_sprite(tx: Texture2D, c: Vector2, r: float, kind: String, flash: float) -> void:
+	if kind == "lich_corvo":
+		cv.draw_circle(c, r * 1.15, Color(0.35, 1.0, 0.75, 0.12 + 0.05 * sin(t * 3.0)))
+	sp_foot(tx, c + Vector2(0, r * 1.02), r * 2.9, r * 2.15, 1.0, SPR.flash(flash))
+	if kind == "nuvem" and fmod(t, 1.6) < 0.25:
+		poly(PackedVector2Array([c + Vector2(0, r * 0.3), c + Vector2(r * 0.25, r * 0.3), c + Vector2(r * 0.05, r * 0.7), c + Vector2(r * 0.25, r * 0.7),
+			c + Vector2(-r * 0.15, r * 1.25), c + Vector2(-r * 0.02, r * 0.8), c + Vector2(-r * 0.2, r * 0.8)]), Color(1.0, 0.95, 0.3), 2.5)
+
+
 func _jacare(c: Vector2, r: float, look: Vector2) -> void :
 	var col5: = Color(0.3, 0.6, 0.3)
 	ell(c + Vector2(r * 0.3, r * 0.1), r * 1.0 + 4, r * 0.75 + 4, INK)
@@ -459,6 +525,10 @@ func _jacare(c: Vector2, r: float, look: Vector2) -> void :
 
 
 func bless_icon(c: Vector2, r: float, id: String) -> void :
+	var tx: = sp("bl_" + id)
+	if tx != null:
+		sp_icon(tx, c, r * 2.3)
+		return
 	var col: Color = DADOS.BLESS[id]["color"] if DADOS.BLESS.has(id) else Color(0.8, 0.8, 0.8)
 	match id:
 		"ovo":
@@ -537,6 +607,10 @@ func bless_icon(c: Vector2, r: float, id: String) -> void :
 
 
 func relic_icon(c: Vector2, r: float, id: String, owned: = true) -> void :
+	var tx: = sp("r_" + id if owned else "r_desconhecida")
+	if tx != null:
+		sp_icon(tx, c, r * (2.2 if owned else 1.8))
+		return
 	if not owned:
 		ball(c, r * 0.8, Color(0.4, 0.36, 0.34))
 		text(c + Vector2(0, r * 0.35), "?", int(r), Color(0.75, 0.7, 0.65))
@@ -598,6 +672,10 @@ func curse_icon(c: Vector2, r: float, id: String, on: bool) -> void :
 
 
 func event_icon(c: Vector2, r: float, kind: String) -> void :
+	var tx: = sp({"forca": "role_dano", "tanque": "role_tanque"}.get(kind, "ev_" + kind))
+	if tx != null:
+		sp_icon(tx, c, r * 2.1)
+		return
 	match kind:
 		"mercador":
 			ell(c + Vector2(0, r * 0.25), r * 0.85 + 3, r * 0.7 + 3, INK)
@@ -645,6 +723,10 @@ func event_icon(c: Vector2, r: float, kind: String) -> void :
 
 
 func scenery(area: Rect2, world: int) -> void :
+	var tx: = sp("cen_" + CENARIO[clampi(world, 0, 3)])
+	if tx != null:
+		_scenery_sprite(tx, area)
+		return
 	match world:
 		1:
 			_mina(area)
@@ -654,6 +736,17 @@ func scenery(area: Rect2, world: int) -> void :
 			BICHOS.castelo(self, area)
 		_:
 			_brejo(area)
+
+
+# Fundo pintado: a foto cobre o quadro lógico (1280 x 720, a partir de y = -76).
+# Em tela mais larga/alta ele cresce a partir do horizonte (640, 320), para o
+# chão continuar onde os bichos pisam.
+func _scenery_sprite(tx: Texture2D, area: Rect2) -> void:
+	var frame: = Rect2(0, -76, 1280, 720)
+	var p: = Vector2(640, 320)
+	var k: = maxf(1.0, maxf(maxf((p.x - area.position.x) / (p.x - frame.position.x), (area.end.x - p.x) / (frame.end.x - p.x)),
+		maxf((p.y - area.position.y) / (p.y - frame.position.y), (area.end.y - p.y) / (frame.end.y - p.y))))
+	cv.draw_texture_rect(tx, Rect2(p - (p - frame.position) * k, frame.size * k), false)
 
 
 func _grad(r: Rect2, top: Color, bot: Color) -> void :
@@ -780,20 +873,11 @@ func _torre(a: Rect2) -> void :
 # Porta da sala no mapa: arco de pedra com o símbolo do tipo de sala.
 func door(c: Vector2, r: float, kind: String, col: Color) -> void:
 	var w: = r * 1.25
-	var arch: = PackedVector2Array()
-	arch.append(c + Vector2(-w, r * 0.9))
-	for k in 17:
-		var a: = PI + k * PI / 16.0
-		arch.append(c + Vector2(cos(a) * w, sin(a) * w * 0.9 - r * 0.1))
-	arch.append(c + Vector2(w, r * 0.9))
-	poly(arch, Color(0.55, 0.5, 0.48), 4.0)
-	var inner: = PackedVector2Array()
-	inner.append(c + Vector2(-w * 0.72, r * 0.9))
-	for k2 in 17:
-		var a2: = PI + k2 * PI / 16.0
-		inner.append(c + Vector2(cos(a2) * w * 0.72, sin(a2) * w * 0.65 - r * 0.05))
-	inner.append(c + Vector2(w * 0.72, r * 0.9))
-	poly(inner, col.darkened(0.55), 3.0)
+	var tx: = sp("sala_porta")
+	if tx != null:
+		sp_foot(tx, c + Vector2(0, r * 0.95), w * 2.0, r * 2.15)
+	else:
+		_door_arch(c, r, w, col)
 	cv.draw_circle(c + Vector2(0, r * 0.15), r * 0.55, Color(col, 0.35 + 0.1 * sin(t * 3.0)))
 	match kind:
 		"luta":
@@ -811,17 +895,49 @@ func door(c: Vector2, r: float, kind: String, col: Color) -> void:
 			pass
 
 
+func _door_arch(c: Vector2, r: float, w: float, col: Color) -> void:
+	var arch: = PackedVector2Array()
+	arch.append(c + Vector2(-w, r * 0.9))
+	for k in 17:
+		var a: = PI + k * PI / 16.0
+		arch.append(c + Vector2(cos(a) * w, sin(a) * w * 0.9 - r * 0.1))
+	arch.append(c + Vector2(w, r * 0.9))
+	poly(arch, Color(0.55, 0.5, 0.48), 4.0)
+	var inner: = PackedVector2Array()
+	inner.append(c + Vector2(-w * 0.72, r * 0.9))
+	for k2 in 17:
+		var a2: = PI + k2 * PI / 16.0
+		inner.append(c + Vector2(cos(a2) * w * 0.72, sin(a2) * w * 0.65 - r * 0.05))
+	inner.append(c + Vector2(w * 0.72, r * 0.9))
+	poly(inner, col.darkened(0.55), 3.0)
+
+
 func chest(c: Vector2, r: float) -> void:
+	var tx: = sp("sala_bau")
+	if tx != null:
+		sp_foot(tx, c + Vector2(0, r * 0.75), r * 2.3, r * 1.75)
+		_chest_sparkles(c, r)
+		return
 	box(Rect2(c + Vector2(-r, -r * 0.2), Vector2(r * 2.0, r * 0.9)), Color(0.62, 0.36, 0.18))
 	poly(PackedVector2Array([c + Vector2(-r, -r * 0.2), c + Vector2(-r * 0.85, -r * 0.75), c + Vector2(r * 0.85, -r * 0.75), c + Vector2(r, -r * 0.2)]), Color(0.72, 0.44, 0.22))
 	cv.draw_rect(Rect2(c + Vector2(-r, -r * 0.05), Vector2(r * 2.0, r * 0.14)), Ui.GOLD)
 	box(Rect2(c + Vector2(-r * 0.16, -r * 0.25), Vector2(r * 0.32, r * 0.4)), Ui.GOLD, 2.5)
+	_chest_sparkles(c, r)
+
+
+func _chest_sparkles(c: Vector2, r: float) -> void:
 	for k in 3:
 		var a: = t * 2.0 + k * 2.1
 		cv.draw_circle(c + Vector2(cos(a) * r * 0.9, -r * 1.0 + sin(a * 1.3) * r * 0.15), maxf(2.0, r * 0.07), Color(1, 0.95, 0.5, 0.9))
 
 
 func campfire(c: Vector2, r: float) -> void:
+	var tx: = sp("sala_fogueira")
+	if tx != null:
+		var fl: = 1.0 + 0.05 * sin(t * 11.0)
+		cv.draw_circle(c + Vector2(0, -r * 0.4), r * (1.0 + 0.08 * sin(t * 7.0)), Color(1.0, 0.7, 0.2, 0.16))
+		sp_foot(tx, c + Vector2(0, r * 0.45), r * 2.0, r * 1.8, 1.0, Color.WHITE, Vector2(2.0 - fl, fl))
+		return
 	for s in [-1.0, 1.0]:
 		cv.draw_line(c + Vector2(-r * 0.8 * s, r * 0.35), c + Vector2(r * 0.8 * s, -r * 0.05), INK, r * 0.28)
 		cv.draw_line(c + Vector2(-r * 0.8 * s, r * 0.35), c + Vector2(r * 0.8 * s, -r * 0.05), Color(0.55, 0.35, 0.2), r * 0.18)
@@ -831,6 +947,10 @@ func campfire(c: Vector2, r: float) -> void:
 
 
 func soup(c: Vector2, r: float) -> void:
+	var tx: = sp("sala_sopa")
+	if tx != null:
+		sp_foot(tx, c + Vector2(0, r * 0.9), r * 2.1, r * 2.0)
+		return
 	ell(c + Vector2(0, r * 0.25), r * 0.95 + 3, r * 0.6 + 3, INK)
 	ell(c + Vector2(0, r * 0.25), r * 0.95, r * 0.6, Color(0.5, 0.35, 0.28))
 	ell(c + Vector2(0, -r * 0.05), r * 0.85, r * 0.22, Color(1.0, 0.6, 0.15))
@@ -840,6 +960,11 @@ func soup(c: Vector2, r: float) -> void:
 
 
 func tomb(c: Vector2, r: float, label: String) -> void:
+	var tx: = sp("sala_lapide")
+	if tx != null:
+		sp_foot(tx, c + Vector2(0, r * 0.95), r * 1.7, r * 1.95)
+		text(c + Vector2(0, -r * 1.05 + sin(t * 2.0) * 3.0), "Z", int(r * 0.5), Color(1, 1, 1), 4)
+		return
 	var pts: = PackedVector2Array([c + Vector2(-r * 0.7, r * 0.9), c + Vector2(-r * 0.7, -r * 0.3)])
 	for k in 9:
 		var a: = PI + k * PI / 8.0

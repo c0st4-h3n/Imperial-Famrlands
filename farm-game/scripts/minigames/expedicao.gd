@@ -359,8 +359,11 @@ func build() -> void:
 	prev = SIM.new_run(_run_opts([]))
 	art.world = int(DADOS.DUNGEONS[int(prev["dungeon"])]["scen"])
 	bg_layer = add_layer(_paint_bg)
+	# sprites IA (fase 7) encolhidos: mipmaps para não serrilhar
+	bg_layer.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	resized.connect(bg_layer.queue_redraw)
 	canvas = Control.new()
+	canvas.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	canvas.mouse_filter = Control.MOUSE_FILTER_STOP
 	canvas.draw.connect(_paint)

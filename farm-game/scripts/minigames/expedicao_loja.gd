@@ -5,6 +5,7 @@ extends RefCounted
 # Itens antigos (relíquias, mochila, ração...) continuam em shop_art.gd.
 
 const H = preload("res://scripts/minigames/expedicao_herois.gd")
+const SPR = preload("res://scripts/minigames/sprites.gd")
 const INK: = Color(0.2, 0.1, 0.07)
 const GOLD: = Color(0.98, 0.74, 0.12)
 const WHITE: = Color(1, 1, 1)
@@ -26,6 +27,12 @@ static func draw(ci: CanvasItem, item_id: String, rect: Rect2, t: float) -> bool
 	for k in 8:
 		var a: = t * 0.4 + k * TAU / 8.0
 		ci.draw_line(H._p(Vector2.from_angle(a) * 60.0), H._p(Vector2.from_angle(a) * 86.0), Color(1, 1, 0.85, 0.35), 5.0 * H._s)
+	# arte IA (fase 7): o item pronto em sprite; sem ele, o desenho por código
+	var tx: = SPR.tex("expedicao", "loja_" + item_id)
+	if tx != null:
+		var side: = 150.0 * H._s
+		SPR.draw_fit(ci, tx, Rect2(H._o - Vector2(side, side) * 0.5, Vector2(side, side)))
+		return true
 	match item_id:
 		"arma_espada": _espada()
 		"arma_sino": _sino()
@@ -40,6 +47,21 @@ static func draw(ci: CanvasItem, item_id: String, rect: Rect2, t: float) -> bool
 		"masc_pintinho": _pintinho()
 		"masc_cachorro": _cachorro()
 		"masc_vagalume": _vagalume()
+	return true
+
+
+# Itens antigos da expedição desenhados por shop_art.gd (cantil, lanterna,
+# mochila, cinto, ração, dado): com o sprite pronto, desenha no quadro lógico
+# 200 x 200 de shop_art (transformação já aplicada) e devolve true.
+const OLD_SPRITE: = {"cantil": "r_cantil", "lanterna": "r_lanterna", "mochila": "loja_mochila", "cinto": "loja_cinto",
+	"racao": "loja_racao", "dado": "loja_dado"}
+
+
+static func shop_sprite(ci: CanvasItem, item: String, t: float) -> bool:
+	var tx: = SPR.tex("expedicao", OLD_SPRITE.get(item, ""))
+	if tx == null:
+		return false
+	SPR.draw_fit(ci, tx, Rect2(-75, -84 + sin(t * 2.2) * 4.0, 150, 150))
 	return true
 
 

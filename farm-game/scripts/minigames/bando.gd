@@ -56,6 +56,10 @@ var sb_badge_red: StyleBoxFlat
 var sb_panel: StyleBoxFlat
 var hor: = 130.0
 var mid: = 640.0
+var tris: = Tris.new()
+var hills: Array = []
+var hills_sz: = Vector2.ZERO
+var hills_hor: = -1.0
 
 
 
@@ -595,25 +599,30 @@ func _sky(sz: Vector2) -> void :
 	canvas.draw_circle(sun, 36, INK)
 	canvas.draw_circle(sun, 33, Color(1.0, 0.86, 0.3))
 	canvas.draw_circle(sun + Vector2(-9, -9), 11, Color(1, 1, 0.85))
+	# nuvens: o mesmo desenho pronto no atlas, só muda a posição
 	for c in 4:
 		var x: = fmod(c * 360.0 + t * 12.0 + 80.0, sz.x + 300.0) - 150.0
 		var y: = 30.0 + (c % 2) * 34.0
-		for pass_i in 2:
-			for b: Vector3 in [Vector3(0, 0, 20), Vector3(24, -8, 24), Vector3(50, 0, 19), Vector3(25, 6, 18)]:
-				canvas.draw_circle(Vector2(x + b.x, y + b.y), b.z + (2.5 if pass_i == 0 else 0.0), Color(0.45, 0.6, 0.8) if pass_i == 0 else Color(1, 1, 1))
+		bake().put(canvas, "nuvem", Rect2(-26, -38, 100, 70), _cloud, Vector2(x, y))
 
+	# morros: pontos só mudam com o tamanho da tela
+	if hills_sz != sz or hills_hor != hor:
+		hills_sz = sz
+		hills_hor = hor
+		hills.clear()
+		for layer in 2:
+			var pts: = PackedVector2Array()
+			pts.append(Vector2(0, hor + 2))
+			for i in 33:
+				var x: = i * sz.x / 32.0
+				var y: = hor - (18.0 + layer * -8.0) - sin(i * 0.7 + layer * 2.0) * 10.0 - sin(i * 0.23 + layer) * 14.0
+				pts.append(Vector2(x, minf(y, hor - 3.0)))
+			pts.append(Vector2(sz.x, hor + 2))
+			hills.append([pts, pts.slice(1, pts.size() - 1)])
 	for layer in 2:
-		var pts: = PackedVector2Array()
 		var col: = Color(0.36, 0.66, 0.4) if layer == 0 else Color(0.3, 0.6, 0.3)
-		pts.append(Vector2(0, hor + 2))
-		for i in 33:
-			var x: = i * sz.x / 32.0
-			var y: = hor - (18.0 + layer * -8.0) - sin(i * 0.7 + layer * 2.0) * 10.0 - sin(i * 0.23 + layer) * 14.0
-			pts.append(Vector2(x, minf(y, hor - 3.0)))
-		pts.append(Vector2(sz.x, hor + 2))
-		canvas.draw_colored_polygon(pts, col)
-		var line: = pts.slice(1, pts.size() - 1)
-		canvas.draw_polyline(line, col.darkened(0.35), 2.5)
+		canvas.draw_colored_polygon(hills[layer][0], col)
+		canvas.draw_polyline(hills[layer][1], col.darkened(0.35), 2.5)
 
 	var prog: = clampf(bz / float(track[track.size() - 1]["z"]), 0.0, 1.0)
 	var cs: = 18.0 + prog * 26.0
@@ -631,8 +640,15 @@ func _sky(sz: Vector2) -> void :
 	canvas.draw_rect(Rect2(base + Vector2( - cs * 0.07, - cs * 0.45), Vector2(cs * 0.14, cs * 0.45)), Color(1, 0.8, 0.3))
 
 
+func _cloud(ci: CanvasItem) -> void :
+	for pass_i in 2:
+		for b: Vector3 in [Vector3(0, 0, 20), Vector3(24, -8, 24), Vector3(50, 0, 19), Vector3(25, 6, 18)]:
+			ci.draw_circle(Vector2(b.x, b.y), b.z + (2.5 if pass_i == 0 else 0.0), Color(0.45, 0.6, 0.8) if pass_i == 0 else Color(1, 1, 1))
+
+
+# faixas da estrada/grama vão para um lote só de triângulos (1 chamada por quadro)
 func _quad(x0: float, x1: float, z0: float, z1: float, c: Color) -> void :
-	canvas.draw_colored_polygon(PackedVector2Array([_proj(x0, z0), _proj(x1, z0), _proj(x1, z1), _proj(x0, z1)]), c)
+	tris.add_quad(_proj(x0, z0), _proj(x1, z0), _proj(x1, z1), _proj(x0, z1), c)
 
 
 func _ground(sz: Vector2) -> void :
@@ -665,6 +681,7 @@ func _ground(sz: Vector2) -> void :
 			_quad(-0.07, 0.07, z0, z1, Color(1, 0.97, 0.88, 0.8))
 		z -= seg
 
+	tris.flush(canvas)
 	for x in [-2.0, 2.0]:
 		canvas.draw_line(_proj(x, far), _proj(x, near), Color(0.74, 0.6, 0.42, 0.5), 3.0)
 
@@ -678,44 +695,59 @@ func _decor(a: Array) -> void :
 	if s < 6.0:
 		return
 	_shadow(p, 0.7 * s)
+	# enfeite pronto no atlas (por tipo e faixa de tamanho)
+	var sb: = _bucket(s, 1.1)
+	var kk: = k % 4
+	bake().put(canvas, "enfeite|%d|%.3f" % [kk, sb], Rect2(-0.9 * sb - 4.0, -2.0 * sb - 4.0, 1.8 * sb + 8.0, 2.0 * sb + 8.0),
+		func(ci: CanvasItem) -> void : _decor_draw(ci, Vector2.ZERO, kk, sb), p, s / sb)
+
+
+func _decor_draw(ci: CanvasItem, p: Vector2, k: int, s: float) -> void :
 	match k % 4:
 		0, 3:
 
 			for pass_i in 2:
 				for b: Vector3 in [Vector3(-0.35, -0.35, 0.42), Vector3(0.35, -0.35, 0.42), Vector3(0, -0.7, 0.5)]:
 					var c: = Color(0.22, 0.52, 0.22) if k % 4 == 0 else Color(0.28, 0.58, 0.2)
-					canvas.draw_circle(p + Vector2(b.x, b.y) * s, b.z * s + (2.5 if pass_i == 0 else 0.0), INK if pass_i == 0 else c)
-			canvas.draw_circle(p + Vector2(-0.12, -0.95) * s, 0.14 * s, Color(1, 1, 1, 0.3))
+					ci.draw_circle(p + Vector2(b.x, b.y) * s, b.z * s + (2.5 if pass_i == 0 else 0.0), INK if pass_i == 0 else c)
+			ci.draw_circle(p + Vector2(-0.12, -0.95) * s, 0.14 * s, Color(1, 1, 1, 0.3))
 			if k % 4 == 3:
 				for b in [Vector2(-0.3, -0.5), Vector2(0.25, -0.8), Vector2(0.4, -0.3)]:
-					canvas.draw_circle(p + b * s, 0.07 * s, Color(0.95, 0.3, 0.3))
+					ci.draw_circle(p + b * s, 0.07 * s, Color(0.95, 0.3, 0.3))
 		1:
 
-			canvas.draw_line(p, p + Vector2(0, -1.4) * s, INK, 0.16 * s + 2)
-			canvas.draw_line(p, p + Vector2(0, -1.4) * s, Color(0.3, 0.6, 0.2), 0.12 * s)
+			ci.draw_line(p, p + Vector2(0, -1.4) * s, INK, 0.16 * s + 2)
+			ci.draw_line(p, p + Vector2(0, -1.4) * s, Color(0.3, 0.6, 0.2), 0.12 * s)
 			var hd: = p + Vector2(0, -1.5) * s
 			for i in 10:
 				var aa: = i * TAU / 10.0
-				canvas.draw_circle(hd + Vector2(cos(aa), sin(aa)) * 0.3 * s, 0.15 * s + 1.5, INK)
+				ci.draw_circle(hd + Vector2(cos(aa), sin(aa)) * 0.3 * s, 0.15 * s + 1.5, INK)
 			for i in 10:
 				var aa: = i * TAU / 10.0
-				canvas.draw_circle(hd + Vector2(cos(aa), sin(aa)) * 0.3 * s, 0.15 * s, Color(1.0, 0.82, 0.15))
-			canvas.draw_circle(hd, 0.2 * s, Color(0.45, 0.25, 0.1))
+				ci.draw_circle(hd + Vector2(cos(aa), sin(aa)) * 0.3 * s, 0.15 * s, Color(1.0, 0.82, 0.15))
+			ci.draw_circle(hd, 0.2 * s, Color(0.45, 0.25, 0.1))
 		2:
 
 			var r: = Rect2(p + Vector2(-0.6, -0.8) * s, Vector2(1.2, 0.8) * s)
-			canvas.draw_rect(r.grow(2), INK)
-			canvas.draw_rect(r, Color(0.95, 0.8, 0.35))
-			canvas.draw_rect(Rect2(r.position, Vector2(r.size.x, r.size.y * 0.25)), Color(1, 0.92, 0.55))
+			ci.draw_rect(r.grow(2), INK)
+			ci.draw_rect(r, Color(0.95, 0.8, 0.35))
+			ci.draw_rect(Rect2(r.position, Vector2(r.size.x, r.size.y * 0.25)), Color(1, 0.92, 0.55))
 			for i in 3:
 				var xx: = r.position.x + r.size.x * (0.25 + i * 0.25)
-				canvas.draw_line(Vector2(xx, r.position.y), Vector2(xx, r.end.y), Color(0.75, 0.55, 0.2), maxf(1.0, 0.04 * s))
+				ci.draw_line(Vector2(xx, r.position.y), Vector2(xx, r.end.y), Color(0.75, 0.55, 0.2), maxf(1.0, 0.04 * s))
 
 
 func _shadow(p: Vector2, r: float) -> void :
-	canvas.draw_set_transform(p, 0.0, Vector2(1.0, 0.32))
-	canvas.draw_circle(Vector2.ZERO, r, Color(0, 0, 0, 0.22))
-	canvas.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	if r < 0.5:
+		return
+	var rb: = _bucket(r)
+	bake().put(canvas, "sombra|%.3f" % rb, Rect2(-rb - 2.0, -rb * 0.32 - 2.0, rb * 2.0 + 4.0, rb * 0.64 + 4.0),
+		func(ci: CanvasItem) -> void :
+			var pts: = PackedVector2Array()
+			for k in 48:
+				var a: = TAU * k / 48.0
+				pts.append(Vector2(cos(a) * rb, sin(a) * rb * 0.32))
+			ci.draw_colored_polygon(pts, Color(0, 0, 0, 0.22)), p, r / rb)
 
 
 func _txt(center: Vector2, s: String, size: int, col: Color, outline: = 8, out_col: = INK) -> void :
@@ -857,25 +889,34 @@ func _crow(p: Vector2, s: float, ph: float, big: = false) -> void :
 
 	for f in [-1, 1]:
 		canvas.draw_line(c + Vector2(f * r * 0.35, r * 0.7), p + Vector2(f * r * 0.4, 0), Color(0.95, 0.55, 0.1), maxf(1.5, r * 0.16))
+	if big:
+		_crow_body(canvas, c, r, sin(t * 14.0 + ph) * r * 0.15)
+		return
+	# corvo comum não bate asa: corpo pronto no atlas
+	var rb: = _bucket(r)
+	bake().put(canvas, "corvo|%.3f" % rb, Rect2(-1.5 * rb - 4.0, -1.1 * rb - 4.0, 3.0 * rb + 8.0, 2.2 * rb + 8.0),
+		func(ci: CanvasItem) -> void : _crow_body(ci, Vector2.ZERO, rb, 0.0), c, r / rb)
 
+
+func _crow_body(ci: CanvasItem, c: Vector2, r: float, flap: float) -> void :
 	for f in [-1, 1]:
-		var wing: = c + Vector2(f * r * 0.95, r * 0.05 + sin(t * 14.0 + ph) * r * 0.15 * (1 if big else 0))
-		canvas.draw_circle(wing, r * 0.48 + 2, INK)
-		canvas.draw_circle(wing, r * 0.48, Color(0.2, 0.18, 0.3))
-	canvas.draw_circle(c, r + 2.5, INK)
-	canvas.draw_circle(c, r, Color(0.26, 0.23, 0.38))
-	canvas.draw_circle(c + Vector2(0, r * 0.35), r * 0.55, Color(0.42, 0.4, 0.55))
-	canvas.draw_circle(c + Vector2( - r * 0.35, - r * 0.45), r * 0.22, Color(1, 1, 1, 0.25))
+		var wing: = c + Vector2(f * r * 0.95, r * 0.05 + flap)
+		ci.draw_circle(wing, r * 0.48 + 2, INK)
+		ci.draw_circle(wing, r * 0.48, Color(0.2, 0.18, 0.3))
+	ci.draw_circle(c, r + 2.5, INK)
+	ci.draw_circle(c, r, Color(0.26, 0.23, 0.38))
+	ci.draw_circle(c + Vector2(0, r * 0.35), r * 0.55, Color(0.42, 0.4, 0.55))
+	ci.draw_circle(c + Vector2( - r * 0.35, - r * 0.45), r * 0.22, Color(1, 1, 1, 0.25))
 
 	for f in [-1, 1]:
 		var e: = c + Vector2(f * r * 0.36, - r * 0.18)
-		canvas.draw_circle(e, r * 0.24, Color.WHITE)
-		canvas.draw_circle(e + Vector2( - f * r * 0.06, r * 0.04), r * 0.12, INK)
-		canvas.draw_line(e + Vector2( - f * r * 0.32, - r * 0.34), e + Vector2(f * r * 0.24, - r * 0.18), INK, maxf(1.5, r * 0.14))
+		ci.draw_circle(e, r * 0.24, Color.WHITE)
+		ci.draw_circle(e + Vector2( - f * r * 0.06, r * 0.04), r * 0.12, INK)
+		ci.draw_line(e + Vector2( - f * r * 0.32, - r * 0.34), e + Vector2(f * r * 0.24, - r * 0.18), INK, maxf(1.5, r * 0.14))
 	var bk: = PackedVector2Array([c + Vector2( - r * 0.2, r * 0.05), c + Vector2(r * 0.2, r * 0.05), c + Vector2(0, r * 0.45)])
-	canvas.draw_colored_polygon(bk, Color(1.0, 0.65, 0.12))
+	ci.draw_colored_polygon(bk, Color(1.0, 0.65, 0.12))
 	bk.append(bk[0])
-	canvas.draw_polyline(bk, INK, maxf(1.0, r * 0.08))
+	ci.draw_polyline(bk, INK, maxf(1.0, r * 0.08))
 
 
 func _crows(ev: Dictionary, j: int) -> void :
@@ -965,36 +1006,47 @@ func _chick(p: Vector2, s: float, ph: float, running: = true, rot: = 0.0) -> voi
 	var c: = p + Vector2(0, - r * 1.25 - bob)
 	if rot != 0.0:
 		canvas.draw_set_transform(c, rot, Vector2.ONE)
-		c = Vector2.ZERO
+		_chick_body(canvas, Vector2.ZERO, r)
+		canvas.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		return
+	for f in [-1, 1]:
+		var lift: = maxf(0.0, run * f) * r * 0.5
+		canvas.draw_line(c + Vector2(f * r * 0.35, r * 0.6), p + Vector2(f * r * 0.35, - lift), Color(0.98, 0.62, 0.1), maxf(1.5, r * 0.18))
+	# corpo pronto no atlas (por faixa de tamanho): 1 chamada em vez de ~20
+	var rb: = _bucket(r)
+	var kb: = r / rb
+	bake().put(canvas, "pinto|%.3f" % rb, Rect2(Vector2(-1.4, -1.8) * rb - Vector2(4, 4), Vector2(2.8, 2.8) * rb + Vector2(8, 8)),
+		func(ci: CanvasItem) -> void : _chick_body(ci, Vector2.ZERO, rb), c, kb)
 
-	if rot == 0.0:
-		for f in [-1, 1]:
-			var lift: = maxf(0.0, run * f) * r * 0.5
-			canvas.draw_line(c + Vector2(f * r * 0.35, r * 0.6), p + Vector2(f * r * 0.35, - lift), Color(0.98, 0.62, 0.1), maxf(1.5, r * 0.18))
+
+# tamanho "redondo" (degraus de 5%) para reaproveitar o desenho pronto
+static func _bucket(r: float, step: = 1.05) -> float:
+	return pow(step, roundf(log(maxf(r, 0.5)) / log(step)))
+
+
+func _chick_body(ci: CanvasItem, c: Vector2, r: float) -> void :
 	var head: = c + Vector2(r * 0.45, - r * 0.95)
 	var tail: = c + Vector2( - r * 0.85, - r * 0.35)
 
-	canvas.draw_circle(tail, r * 0.45 + 2, INK)
-	canvas.draw_circle(c, r + 2.2, INK)
-	canvas.draw_circle(head, r * 0.6 + 2, INK)
+	ci.draw_circle(tail, r * 0.45 + 2, INK)
+	ci.draw_circle(c, r + 2.2, INK)
+	ci.draw_circle(head, r * 0.6 + 2, INK)
 	for k in 3:
-		canvas.draw_circle(head + Vector2((k - 1) * r * 0.22, - r * 0.6), r * 0.17 + 1.5, INK)
+		ci.draw_circle(head + Vector2((k - 1) * r * 0.22, - r * 0.6), r * 0.17 + 1.5, INK)
 
 	for k in 3:
-		canvas.draw_circle(head + Vector2((k - 1) * r * 0.22, - r * 0.6), r * 0.17, Color(0.92, 0.15, 0.15))
+		ci.draw_circle(head + Vector2((k - 1) * r * 0.22, - r * 0.6), r * 0.17, Color(0.92, 0.15, 0.15))
 
-	canvas.draw_circle(tail, r * 0.45, Color(0.93, 0.93, 0.95))
-	canvas.draw_circle(c, r, Color(0.98, 0.98, 1.0))
-	canvas.draw_circle(c + Vector2(r * 0.1, r * 0.35), r * 0.6, Color(0.88, 0.88, 0.93))
-	canvas.draw_circle(head, r * 0.6, Color.WHITE)
-	canvas.draw_circle(c + Vector2( - r * 0.15, r * 0.05), r * 0.42, Color(0.92, 0.92, 0.96))
+	ci.draw_circle(tail, r * 0.45, Color(0.93, 0.93, 0.95))
+	ci.draw_circle(c, r, Color(0.98, 0.98, 1.0))
+	ci.draw_circle(c + Vector2(r * 0.1, r * 0.35), r * 0.6, Color(0.88, 0.88, 0.93))
+	ci.draw_circle(head, r * 0.6, Color.WHITE)
+	ci.draw_circle(c + Vector2( - r * 0.15, r * 0.05), r * 0.42, Color(0.92, 0.92, 0.96))
 	var bk: = PackedVector2Array([head + Vector2(r * 0.45, - r * 0.12), head + Vector2(r * 0.9, r * 0.05), head + Vector2(r * 0.45, r * 0.2)])
-	canvas.draw_colored_polygon(bk, Color(1.0, 0.65, 0.1))
-	canvas.draw_circle(head + Vector2(r * 0.2, - r * 0.1), maxf(1.0, r * 0.1), INK)
-	canvas.draw_circle(head + Vector2(r * 0.1, r * 0.35), r * 0.12, Color(0.92, 0.2, 0.2))
-	canvas.draw_circle(c + Vector2( - r * 0.35, - r * 0.45), r * 0.18, Color(1, 1, 1))
-	if rot != 0.0:
-		canvas.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	ci.draw_colored_polygon(bk, Color(1.0, 0.65, 0.1))
+	ci.draw_circle(head + Vector2(r * 0.2, - r * 0.1), maxf(1.0, r * 0.1), INK)
+	ci.draw_circle(head + Vector2(r * 0.1, r * 0.35), r * 0.12, Color(0.92, 0.2, 0.2))
+	ci.draw_circle(c + Vector2( - r * 0.35, - r * 0.45), r * 0.18, Color(1, 1, 1))
 
 
 func _badge_flock() -> void :

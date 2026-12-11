@@ -2257,3 +2257,253 @@ func sc_esp_herois() -> void:
 	await frames(3)
 	await press("btn_balcao_exit")
 	await wait_until(func() -> bool: return g.mg_shell == null, 5.0)
+
+
+# ---------------------------------------------------------------- perf2d (Fase 7): medição dos minigames 2D
+# Mede menu (balcão), tela de Heróis, loja e a partida (robô) de cada minigame.
+# Por trecho: CPU por quadro (TIME_PROCESS = scripts + _process + _draw adiados),
+# p95/máximo (picos), quantos CanvasItems redesenharam por quadro (sinal draw),
+# draw calls, primitivas, objetos de render, nós e quem mais redesenha/gasta.
+#   FARM_PERF_GAMES=id1,id2   só esses jogos (padrão: os 11)
+#   FARM_PERF_SECS=12         segundos de partida medidos (padrão 12)
+#   FARM_PERF_MENUS=0         pula menu/heróis/loja (só a partida)
+#   FARM_PERF_OUT=<arquivo>   também grava a tabela nesse arquivo
+# Rodar: FARM_PERF_OUT=/tmp/x.txt tools/t.sh e2e perf2d
+# Mesma semente fixa (PERF2D_SEED) em todas as rodadas, para comparar antes/depois.
+
+const PERF2D_SEED: = 424242
+var _p2_draws: = 0
+var _p2_by: = {}
+var _p2_cost: = {}
+var _p2_last_us: = 0
+var _p2_frame: = 0
+var _p2_last_frame: = -1
+var _p2_rows: = []
+var _p2_t_begin: = 0
+var _p2_cpu: = -1.0
+
+
+# início do quadro: o 1º physics_frame/process_frame depois do último pre_draw
+func _p2_begin() -> void:
+	if _p2_t_begin == 0:
+		_p2_t_begin = Time.get_ticks_usec()
+
+
+# marcador que roda por último no _process: separa lógica (_process) de _draw
+class P2Mark extends Node:
+	var on_mark: Callable
+	func _init(cb: Callable) -> void:
+		on_mark = cb
+		process_priority = 1 << 30
+		process_mode = Node.PROCESS_MODE_ALWAYS
+	func _process(_d: float) -> void:
+		on_mark.call()
+
+
+var _p2_proc: = 0.0
+
+
+func _p2_mark() -> void:
+	var now: = Time.get_ticks_usec()
+	if _p2_t_begin != 0:
+		_p2_proc = (now - _p2_t_begin) / 1000.0
+	_p2_last_us = now
+	_p2_last_frame = _p2_frame
+
+
+# frame_pre_draw vem depois de _process, física e da fila de _draw adiados:
+# o intervalo é o tempo de CPU da lógica (sem a renderização)
+func _p2_end() -> void:
+	if _p2_t_begin != 0:
+		_p2_cpu = (Time.get_ticks_usec() - _p2_t_begin) / 1000.0
+	_p2_t_begin = 0
+
+
+func _p2_hook(n: Node) -> void:
+	if n is CanvasItem and not n.is_connected("draw", _p2_on_draw):
+		n.connect("draw", _p2_on_draw.bind(n))
+
+
+func _p2_on_draw(n: Node) -> void:
+	_p2_draws += 1
+	var now: = Time.get_ticks_usec()
+	var key: = _p2_key(n)
+	_p2_by[key] = int(_p2_by.get(key, 0)) + 1
+	# custo aproximado: tempo desde o desenho anterior no mesmo quadro (os
+	# _draw adiados rodam em sequência na fila de mensagens)
+	if _p2_last_frame == _p2_frame and _p2_last_us > 0:
+		_p2_cost[key] = int(_p2_cost.get(key, 0)) + (now - _p2_last_us)
+	_p2_last_us = now
+	_p2_last_frame = _p2_frame
+
+
+func _p2_key(n: Node) -> String:
+	var s: Script = n.get_script()
+	var sp: = s.resource_path.get_file() if s != null and s.resource_path != "" else n.get_class()
+	return "%s:%s" % [sp, String(n.name).left(18)]
+
+
+# mede n quadros (ou até cond() ser falsa) e guarda uma linha da tabela
+func _p2_measure(label: String, nframes: int, cond: Callable = Callable()) -> void:
+	_p2_by.clear()
+	_p2_cost.clear()
+	var pt: = []
+	var wall: = []
+	var dr: = []
+	var dc: = 0.0
+	var prim: = 0.0
+	var objs: = 0.0
+	var rc: = 0.0
+	var ps: = 0.0
+	var vp: = get_viewport().get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(vp, true)
+	var nodes0: = int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
+	await get_tree().process_frame
+	var t_prev: = Time.get_ticks_usec()
+	var i: = 0
+	while i < nframes:
+		if cond.is_valid() and not cond.call():
+			break
+		_p2_draws = 0
+		_p2_frame += 1
+		_p2_cpu = -1.0
+		await RenderingServer.frame_post_draw
+		var tn: = Time.get_ticks_usec()
+		wall.append((tn - t_prev) / 1000.0)
+		t_prev = tn
+		pt.append(maxf(_p2_cpu, 0.0))
+		ps += _p2_proc
+		rc += RenderingServer.viewport_get_measured_render_time_cpu(vp) + RenderingServer.get_frame_setup_time_cpu()
+		dr.append(_p2_draws)
+		dc += Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)
+		prim += Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)
+		objs += Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)
+		i += 1
+	if i == 0:
+		return
+	var nodes1: = int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
+	pt.sort()
+	var avg: = 0.0
+	for v: float in pt:
+		avg += v
+	avg /= pt.size()
+	var dsum: = 0
+	for v: int in dr:
+		dsum += v
+	var top: = _p2_by.keys()
+	top.sort_custom(func(a: String, b: String) -> bool: return int(_p2_cost.get(a, 0)) > int(_p2_cost.get(b, 0)))
+	var tops: = []
+	for k: String in top.slice(0, 3):
+		tops.append("%s x%d %.2fms/q" % [k, int(_p2_by[k]), int(_p2_cost.get(k, 0)) / 1000.0 / i])
+	var row: = "%-26s %5d %7.2f %6.2f %7.2f %7.2f %6.2f %6.1f %7.0f %8.0f %6.0f %6d %+5d  %s" % [label, i, avg, ps / i,
+		pt[int(pt.size() * 0.95)], pt[pt.size() - 1], rc / i, float(dsum) / i, dc / i, prim / i, objs / i,
+		nodes1, nodes1 - nodes0, " | ".join(tops)]
+	_p2_rows.append(row)
+	print("PERF2D " + row)
+
+
+func _p2_state(st: RefCounted, id: String) -> void:
+	var p: Dictionary = st.mg_prog(id)
+	p["tickets"] = 300
+	var guard: = 0
+	while st.mg_plv(id) < 12 and guard < 300:
+		st.mg_add_xp(id, 50)
+		guard += 1
+	p["meta"]["pimenta_max"] = 2
+	p["meta"]["pimenta_sel"] = 1
+	st.mg_heroes_refresh(id)
+	st.mg_energy = 20
+
+
+func sc_perf2d() -> void:
+	var g: = game()
+	var st: RefCounted = g.st
+	get_tree().node_added.connect(_p2_hook)
+	var stack: = [get_tree().root]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		_p2_hook(n)
+		stack.append_array(n.get_children())
+	var want: = OS.get_environment("FARM_PERF_GAMES")
+	var ids: Array = MG.ids() if want == "" else Array(want.split(","))
+	var play_s: = float(OS.get_environment("FARM_PERF_SECS")) if OS.get_environment("FARM_PERF_SECS") != "" else 12.0
+	await secs(0.5)
+	get_tree().physics_frame.connect(_p2_begin)
+	get_tree().process_frame.connect(_p2_begin)
+	RenderingServer.frame_pre_draw.connect(_p2_end)
+	add_child(P2Mark.new(_p2_mark))
+	_p2_rows.append("%-26s %5s %7s %6s %7s %7s %6s %6s %7s %8s %6s %6s %5s  %s" % ["trecho", "quad", "cpu_ms", "proc", "p95", "max",
+		"rcpu", "redes", "drawc", "prims", "objs", "nós", "Δnós", "quem mais desenha (nó x redesenhos, ms/quadro aprox.)"])
+	await _p2_measure("parque (referência)", 30)
+	for id: String in ids:
+		_p2_state(st, id)
+		ok(g.open_minigame(id, true, false, 0, "balcao"), "%s: menu" % id)
+		await frames(3)
+		await secs(0.8)
+		var menus: = OS.get_environment("FARM_PERF_MENUS") != "0"
+		if menus:
+			await _p2_measure(id + " menu", 60)
+			await shot("p2_%s_menu" % id)
+		if menus and find("btn_balcao_herois") != null:
+			await press("btn_balcao_herois")
+			await secs(0.4)
+			await _p2_measure(id + " heróis", 40)
+			await shot("p2_%s_herois" % id)
+			await press("btn_heroes_back")
+			await secs(0.3)
+		if menus and find("btn_balcao_shop") != null:
+			await press("btn_balcao_shop")
+			await secs(0.5)
+			await _p2_measure(id + " loja", 40)
+			await shot("p2_%s_loja" % id)
+			if find("shop_back") != null:
+				await press("shop_back")
+			await secs(0.3)
+		# partida com semente fixa (mesma montagem de game.mg_launch)
+		var sh: Node = g.mg_shell
+		var run: Dictionary = sh.new_run({"daily": false, "level": 0})
+		run["seed"] = PERF2D_SEED
+		run["level"] = 1 if MG.run_mode(id) else MG.pick_level(id, PERF2D_SEED, int(run["pimenta"]))
+		var node: Control = MG.script_of(id).new()
+		node.name = "minigame"
+		node.st = st
+		node.ctx = {"palace": st.palace_level(), "island": st.island, "featured": false}
+		node.ctx.merge(sh.game_ctx(run), true)
+		node.finished.connect(g._mg_done)
+		g.mg_node = node
+		sh.host_game(node)
+		mg_got_result = false
+		node.finished.connect(_on_mg_finished)
+		await frames(2)
+		node.autoplay()
+		await secs(1.0)
+		var fr: = 0
+		var t0: = Time.get_ticks_msec()
+		var part: = 0
+		while not mg_got_result and (Time.get_ticks_msec() - t0) / 1000.0 < play_s:
+			part += 1
+			await _p2_measure("%s partida %d" % [id, part], 45, func() -> bool: return not mg_got_result)
+			if part == 2 or part == 5:
+				await shot("p2_%s_partida%d" % [id, part])
+			fr += 1
+		var bk: Node = node.get("_bake") if is_instance_valid(node) else null
+		if bk != null:
+			print("PERF2D %s atlas: %d desenhos em %d páginas (q=%.2f)" % [id, bk.map.size(), bk.pages.size(), bk.q])
+		if not mg_got_result and is_instance_valid(node):
+			node.quit()
+		await wait_until(func() -> bool: return shown("end_card"), 6.0)
+		await secs(0.6)
+		await _p2_measure(id + " fim", 30)
+		if find("btn_end_balcao") != null:
+			await press("btn_end_balcao")
+		await press("btn_balcao_exit")
+		await wait_until(func() -> bool: return g.mg_shell == null, 5.0)
+		await secs(0.3)
+	var txt: = "\n".join(_p2_rows)
+	print("PERF2D tabela:\n" + txt)
+	var outp: = OS.get_environment("FARM_PERF_OUT")
+	if outp != "":
+		var f: = FileAccess.open(outp, FileAccess.WRITE)
+		if f != null:
+			f.store_string(txt + "\n")
+			f.close()

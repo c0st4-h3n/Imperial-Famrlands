@@ -1788,6 +1788,9 @@ static func robot_run(seed: int, pimenta: int, minutes: int, hero: Dictionary, g
 const CELL: = 66.0
 const BO: = Vector2(376, 58)
 const R: = 25.0
+# área (em volta do centro da peça) que contém todo o desenho de uma fruta
+const PIECE_RECT: = Rect2(-R * 1.4 - 4.0, -R * 1.4 - 4.0, R * 2.8 + 8.0, R * 2.8 + 8.0)
+const PIECE_SHADOW_RECT: = Rect2(-R * 0.8 - 3.0, R * 0.72 - 3.0, R * 1.6 + 6.0, R * 0.4 + 6.0)
 # colmeia: altura da casa e passo entre colunas (cabe em 528 x 528)
 const HEX_H: = 62.0
 const HEX_W: = 71.6
@@ -3603,26 +3606,34 @@ func _piece(ci: CanvasItem, c: Vector2, k: int, sp: int, o: int, hp: int, sc: fl
 	elif sp == S_GALINHA:
 		_galinha(ci)
 	elif k >= 0:
-		_ell(ci, Vector2(0, R * 0.92), R * 0.8, R * 0.2, Color(0, 0, 0, 0.18))
+		# sombra e fruta (com o chapéu do visual) são sempre iguais: vêm prontas
+		# do atlas (1 chamada cada em vez de ~20 primitivas por peça)
+		bake().put(ci, "c_sombra", PIECE_SHADOW_RECT, _piece_shadow)
 		if sp == S_BOMB:
 			ci.draw_circle(Vector2.ZERO, R * 1.18, Color(1.0, 0.85, 0.35, 0.35 + 0.15 * sin(tt * 5.0)))
 		if sp == S_GIRASSOL:
 			ART.draw_girassol_back(ci, R, tt)
 		elif sp == S_MELANCIA:
 			ci.draw_circle(Vector2.ZERO, R * 1.2, Color(0.95, 0.35, 0.4, 0.3 + 0.15 * sin(tt * 6.0)))
-		_crop(ci, k)
-		if crop_skin == "visual_chapeu":
-			ART.crop_hat(ci, R, k)
-		elif crop_skin == "visual_doce":
+		var hat: = crop_skin == "visual_chapeu"
+		bake().put(ci, "c_fruta|%d|%d" % [k, int(hat)], PIECE_RECT, func(c: CanvasItem) -> void :
+			_crop(c, k)
+			if hat:
+				ART.crop_hat(c, R, k))
+		if crop_skin == "visual_doce":
 			ART.crop_doce(ci, R, k, tt)
 		if sp == S_ROW or sp == S_COL:
 			_regador(ci, sp == S_ROW)
 		elif sp == S_BOMB:
-			_hat(ci)
+			bake().put(ci, "c_chapeu", PIECE_RECT, _hat)
 		elif sp == S_MELANCIA:
 			ART.draw_melancia_badge(ci, Vector2(R * 0.55, R * 0.5), R * 0.5, tt)
 	ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
+
+
+func _piece_shadow(ci: CanvasItem) -> void :
+	_ell(ci, Vector2(0, R * 0.92), R * 0.8, R * 0.2, Color(0, 0, 0, 0.18))
 
 
 func _galinha(ci: CanvasItem) -> void :

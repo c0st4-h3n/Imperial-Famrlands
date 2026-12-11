@@ -73,6 +73,7 @@ const L = preload("res://scripts/lib.gd")
 const D = preload("res://scripts/game/data.gd")
 const Ui = preload("res://scripts/game/ui.gd")
 const MGR = preload("res://scripts/minigames/registry.gd")
+const Bake = preload("res://scripts/minigames/sprite_bake.gd")
 
 const LOGICAL: = Vector2(1280, 720)
 const TOP: = 76.0
@@ -93,6 +94,7 @@ var _frame_k: = 1.0
 var _t0_ms: = 0
 var _paused_ms: = 0
 var _pause_at: = 0
+var _bake: Node
 
 
 func _ready() -> void :
@@ -116,6 +118,15 @@ func _ready() -> void :
 	_frame_layout()
 	build()
 
+
+
+# Atlas de desenhos prontos do jogo (ver sprite_bake.gd): desenho que não muda
+# é renderizado uma vez e depois vira uma só chamada por uso.
+func bake() -> Node:
+	if _bake == null:
+		_bake = Bake.new()
+		add_child(_bake)
+	return _bake
 
 
 func play_rect() -> Rect2:
@@ -449,6 +460,98 @@ func add_layer(paint: Callable, live: = false, parent: Control = null) -> Contro
 	(parent if parent != null else body).add_child(l)
 	return l
 
+
+
+# Camada FIXA em cache: o paint desenha uma vez numa SubViewport (do tamanho em
+# pixels da tela) e a camada mostra só a textura pronta — 1 draw call em vez de
+# centenas, e nenhum GDScript por quadro. Chame dirty() quando algo dela mudar.
+# paint recebe o Control onde desenhar (coordenadas iguais às da camada).
+class Cached extends Control:
+	var vp: SubViewport
+	var inner: Control
+	var q: = 0.0
+
+	func _init(paint: Callable) -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		vp = SubViewport.new()
+		vp.disable_3d = true
+		vp.transparent_bg = true
+		vp.gui_disable_input = true
+		vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		inner = Control.new()
+		inner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		inner.draw.connect(paint.bind(inner))
+		vp.add_child(inner)
+		add_child(vp)
+		resized.connect(_fit)
+
+	func _ready() -> void:
+		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_fit()
+
+	func _process(_d: float) -> void:
+		if Bake.screen_q(self) != q:
+			_fit()
+
+	func _fit() -> void:
+		if not is_inside_tree():
+			return
+		q = Bake.screen_q(self)
+		vp.size = Vector2i(maxi(1, ceili(size.x * q)), maxi(1, ceili(size.y * q)))
+		inner.size = size
+		inner.scale = Vector2(q, q)
+		# escala exata da tela: pixel a pixel (nítido); senão filtra
+		var real: = get_screen_transform().get_scale().x
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if absf(real - q) < 0.01 else CanvasItem.TEXTURE_FILTER_LINEAR
+		dirty()
+
+	func dirty() -> void:
+		inner.queue_redraw()
+		vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+		queue_redraw()
+
+	func _draw() -> void:
+		draw_texture_rect(vp.get_texture(), Rect2(Vector2.ZERO, size), false)
+
+
+func add_cached(paint: Callable, parent: Control = null, behind: = false) -> Cached:
+	var l: = Cached.new(paint)
+	l.show_behind_parent = behind
+	(parent if parent != null else body).add_child(l)
+	return l
+
+
+# Lote de triângulos coloridos: muitos quadriláteros/polígonos convexos de cor
+# lisa viram UMA chamada (em vez de um draw_colored_polygon, que triangula, por
+# peça). Use dentro do _draw: add_quad/add_fan..., depois flush(ci).
+class Tris:
+	var pts: = PackedVector2Array()
+	var cols: = PackedColorArray()
+	var idx: = PackedInt32Array()
+
+	func add_quad(a: Vector2, b: Vector2, c: Vector2, d: Vector2, col: Color) -> void:
+		var n: = pts.size()
+		pts.append(a); pts.append(b); pts.append(c); pts.append(d)
+		for k in 4:
+			cols.append(col)
+		idx.append(n); idx.append(n + 1); idx.append(n + 2)
+		idx.append(n); idx.append(n + 2); idx.append(n + 3)
+
+	# polígono convexo (leque a partir do 1º ponto)
+	func add_fan(poly: PackedVector2Array, col: Color) -> void:
+		var n: = pts.size()
+		pts.append_array(poly)
+		for k in poly.size():
+			cols.append(col)
+		for k in range(1, poly.size() - 1):
+			idx.append(n); idx.append(n + k); idx.append(n + k + 1)
+
+	func flush(ci: CanvasItem) -> void:
+		if not idx.is_empty():
+			RenderingServer.canvas_item_add_triangle_array(ci.get_canvas_item(), idx, pts, cols)
+		pts.clear()
+		cols.clear()
+		idx.clear()
 
 
 class Pool:

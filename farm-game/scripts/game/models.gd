@@ -568,16 +568,38 @@ static func outpost() -> Node3D:
 
 
 
+const BRIDGE_LOD: = 55.0
+
+
 static func bridge(length: = 9.0) -> Node3D:
 	var root: = Node3D.new()
+	# Fase 7: o bake corta a ponte em trechos de 12 m (cada um com a sua malha).
+	# Uma ponte tem ~20 mil triângulos e vai até a ilha vizinha: inteira, ela
+	# nunca saía da tela e era desenhada (com sombra) toda, sempre — as 8 pontes
+	# eram 2/3 dos triângulos do quadro. Em trechos, só o que aparece é desenhado.
+	root.set_meta("bake_z", 12.0)
 	var wood: = planks(Color(0.72, 0.52, 0.32), 3.0)
 	var n: = int(length / 0.5)
 	var np: int = max(3, int(round(length / 4.0)))
+	# As tábuas (90% dos triângulos) têm duas versões: arredondada (108
+	# triângulos) perto da câmera e caixa simples (12) a partir de BRIDGE_LOD m,
+	# onde o chanfro de 3 cm tem menos de 1 pixel.
+	var hi: = Node3D.new()
+	hi.name = "tabuas"
+	var lo: = Node3D.new()
+	lo.name = "tabuas_longe"
+	for g: Node3D in [hi, lo]:
+		g.set_meta("bake_group", true)
+		g.set_meta("bake_z", 12.0)
+		root.add_child(g)
+	hi.set_meta("lod_end", BRIDGE_LOD)
+	lo.set_meta("lod_begin", BRIDGE_LOD)
 	for i in n:
 		var z: = 0.25 + i * 0.5
 
 		var sag: = - sin(float(i) / n * PI) * 0.45
-		L.part(root, L.rbox(Vector3(1.9, 0.1, 0.42), 0.03), wood, Vector3(0, 0.14 - sag, z), Vector3(0, (i % 3 - 1) * 2.5, 0))
+		L.part(hi, L.rbox(Vector3(1.9, 0.1, 0.42), 0.03), wood, Vector3(0, 0.14 - sag, z), Vector3(0, (i % 3 - 1) * 2.5, 0))
+		L.part(lo, L.box(Vector3(1.9, 0.1, 0.42)), wood, Vector3(0, 0.14 - sag, z), Vector3(0, (i % 3 - 1) * 2.5, 0))
 	var rope: = L.mat(Color(0.86, 0.74, 0.5), {"p": L.P_STRAW, "c2": Color(0.6, 0.48, 0.28), "s": 6.0})
 	for sx in [-1, 1]:
 		for k in np + 1:

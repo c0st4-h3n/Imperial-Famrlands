@@ -32,6 +32,7 @@ const ACCENT: = {
 const ORDER: = ["pesca", "cercadinho", "combo", "carrocas", "dado", "bando", "catapulta", "sobrevivente", "cozinha", "resgate", "expedicao"]
 const RING: = 11.0
 const VIEW: = Vector2i(1280, 720)
+const SECTORS: = 8             # fatias do cenário fixo (culling por fatia)
 
 var st: RefCounted
 var save_path: = "user://fazenda.json"
@@ -102,6 +103,7 @@ var card_best: Label
 var play_btn: Button
 var preview_vp: SubViewport
 var preview_mg: Control = null
+var preview_tex: TextureRect
 var result_panel: PanelContainer
 var toast_lbl: Label
 var hint_lbl: Label
@@ -132,6 +134,8 @@ func _ready() -> void :
 			save_path = OS.get_environment("FARM_SAVE")
 		st = _load_state()
 	st.events.clear()
+	# (se a ilha não tiver adiantado) os minigames carregam numa thread
+	L.prefetch(MGR.LIST.values())
 	_build.call_deferred()
 
 
@@ -210,9 +214,12 @@ func _build() -> void :
 	Props.plaza(casters, flat, stalls)
 	progress.emit(0.75)
 	await get_tree().process_frame
-	L.bake(casters)
+	# Fase 7: em fatias (8 de 45° + o miolo): a câmera do chafariz vê ~1/3 do
+	# anel, e as fatias de trás deixam de ser desenhadas (e de fazer sombra)
+	L.bake(casters, L.cell_sector(SECTORS, Props.PLAZA_R + 1.0, 30.0))
 	Props.shadow_proxy(casters)
-	L.bake(flat)
+	await get_tree().process_frame
+	L.bake(flat, L.cell_sector(SECTORS, Props.PLAZA_R + 1.0, 30.0))
 	for n: Node in flat.get_children():
 		if n is GeometryInstance3D:
 			(n as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -588,6 +595,7 @@ func tap(pos: Vector2) -> void :
 
 
 func _process(d: float) -> void :
+	L.prefetch_tick()
 	if not is_built:
 		return
 	if test:
@@ -838,6 +846,12 @@ func _build_card() -> void :
 	preview_vp = SubViewport.new()
 	preview_vp.name = "park_preview_vp"
 	preview_vp.size = VIEW
+	# Fase 7: o jogo é montado em 1280x720 (size_2d_override) mas desenhado só
+	# no tamanho em que a prévia aparece na tela (ver _preview_res): antes
+	# renderizava 1280x720 inteiro para mostrar ~490x275 (3x mais pixels)
+	preview_vp.size_2d_override = VIEW
+	preview_vp.size_2d_override_stretch = true
+	preview_vp.disable_3d = true
 	preview_vp.gui_disable_input = true
 	preview_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	frame.add_child(preview_vp)
@@ -847,6 +861,7 @@ func _build_card() -> void :
 	tex.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	tex.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	tex.custom_minimum_size = Vector2(488, 274)
+	preview_tex = tex
 	tex.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	frame.add_child(tex)
 	var tag: = Ui.label("AO VIVO", 15, Color(1, 1, 1), 800)
@@ -983,9 +998,19 @@ func close_card() -> void :
 	_update_facing_ui()
 
 
+# Resolução da prévia = tamanho dela na tela, em pixels de verdade (com a
+# escala da janela), 16:9, nunca acima de 1280x720.
+func _preview_res() -> Vector2i:
+	var shown: = preview_tex.size if preview_tex != null and preview_tex.size.x > 10.0 else Vector2(488, 274)
+	var k: = get_tree().root.get_final_transform().get_scale().x if is_inside_tree() else 1.0
+	var w: = clampi(int(ceil(shown.x * maxf(k, 0.1))), 320, VIEW.x)
+	return Vector2i(w, int(round(w * float(VIEW.y) / VIEW.x)))
+
+
 func _start_preview(id: String) -> void :
 	gen += 1
 	_retire(preview_mg)
+	preview_vp.size = _preview_res()
 	preview_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	preview_mg = Run.make(st, id, true, randi() % 100000)
 	preview_vp.add_child(preview_mg)

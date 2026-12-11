@@ -1468,3 +1468,276 @@ func test_prog_balanco() -> void:
 	ok(float(a3.get("plv10", 999)) >= 10.0 and float(a3.get("plv10", 999)) <= 22.0, "nível 10 do jogador em ~15 partidas (%s)" % a3.get("plv10", "nunca"))
 	ok(float(a3.get("plv30", 999)) >= 110.0 and float(a3.get("plv30", 999)) <= 200.0, "nível 30 em ~150 partidas (%s)" % a3.get("plv30", "nunca"))
 	ok(float(a7.get("h1@10", 999)) >= 60.0 and float(a7.get("h1@10", 999)) <= 150.0, "herói comum no 10 em ~100 partidas com 7 heróis (%s)" % a7.get("h1@10", "nunca"))
+
+
+# ================================================================ Expedição (Fase 6)
+
+const ExpSim = preload("res://scripts/minigames/expedicao_sim.gd")
+const ExpG = preload("res://scripts/minigames/expedicao.gd")
+const ExpD = preload("res://scripts/minigames/expedicao_dados.gd")
+const ExpP = preload("res://scripts/minigames/prog.gd")
+
+
+func _exp_hero(hid: String, lv: int, powers: = true) -> Dictionary:
+	var def: = ExpG.hero_def(hid)
+	var pw: = []
+	if powers:
+		for p: Dictionary in ExpP.hero_powers(def, lv):
+			if p["on"]:
+				pw.append(String(p["id"]))
+	return {"id": hid, "name": def["name"], "level": lv, "stats": ExpP.hero_stats(def, lv), "powers": pw}
+
+
+func _exp_team() -> Array:
+	return [ExpSim.unit_for("galinha", 1, "Galinha"), ExpSim.unit_for("vaca", 1, "Vaca")]
+
+
+# taxa de vitória do robô em n sementes
+func _exp_wins(hid: String, lv: int, pim: int, n: int, powers: = true, gear: = {}) -> int:
+	var w: = 0
+	for s in n:
+		var r: = RandomNumberGenerator.new()
+		r.seed = s * 13 + 1
+		var rn: = ExpSim.bot_run({"seed": s * 101 + 5, "pim": pim, "minutes": 5 + pim, "plv": 1 + lv,
+			"hero": _exp_hero(hid, lv, powers), "gear": gear, "companions": _exp_team()}, r)
+		if rn["won"]:
+			w += 1
+	return w
+
+
+func test_exp_semente() -> void:
+	var o: = {"seed": 4242, "pim": 2, "minutes": 7, "plv": 5, "hero": _exp_hero("galinha_paladina", 3), "companions": _exp_team()}
+	var a: = ExpSim.new_run(o)
+	var b: = ExpSim.new_run(o)
+	eq(a["map"], b["map"], "mesma semente, mesmo mapa")
+	eq([a["dungeon"], a["clima"], a["mini"], a["final"]], [b["dungeon"], b["clima"], b["mini"], b["final"]], "mesma masmorra/clima/chefes")
+	var diff: = false
+	for s in 6:
+		var o2: = o.duplicate()
+		o2["seed"] = 4242 + 1 + s
+		if ExpSim.new_run(o2)["map"] != a["map"]:
+			diff = true
+	ok(diff, "semente diferente muda o mapa")
+	var r1: = RandomNumberGenerator.new()
+	r1.seed = 9
+	var r2: = RandomNumberGenerator.new()
+	r2.seed = 9
+	var x: = ExpSim.bot_run(o, r1)
+	var y: = ExpSim.bot_run(o, r2)
+	eq([x["won"], x["rooms"], x["kills"], x["gold"], x["relics"], x["bosses"]], [y["won"], y["rooms"], y["kills"], y["gold"], y["relics"], y["bosses"]], "mesma semente, mesma partida inteira")
+	# corrida: 2 andares, chefe do meio e chefe final; duração cresce com a Pimenta
+	eq(a["map"].size(), 2, "dois andares")
+	for act: Array in a["map"]:
+		var last: Array = act[act.size() - 1]
+		eq(String(last[0]["type"]), "chefe", "andar termina em chefe")
+	eq(String(a["map"][1][a["map"][1].size() - 1][0]["boss"]), String(a["final"]), "chefe final no fim")
+	ok(ExpSim.steps_for(10) > ExpSim.steps_for(5), "Pimenta alta = corrida mais longa")
+	ok(ExpD.ENEMIES[a["final"]]["boss"] and ExpD.ENEMIES[a["mini"]]["boss"], "os dois chefes são chefes")
+
+
+func test_exp_dificuldade() -> void:
+	var rn: = ExpSim.new_run({"seed": 5, "pim": 0, "hero": _exp_hero("galinha_paladina", 1)})
+	var x0: float = ExpSim.room_x(rn)
+	rn["step"] = 3
+	var x1: float = ExpSim.room_x(rn)
+	rn["act"] = 1
+	var x2: float = ExpSim.room_x(rn)
+	ok(x0 < x1 and x1 < x2, "dificuldade sobe ao longo da corrida (%.2f %.2f %.2f)" % [x0, x1, x2])
+	var p5: = ExpSim.new_run({"seed": 5, "pim": 5, "hero": _exp_hero("galinha_paladina", 1)})
+	ok(float(p5["mods"]["e_hp"]) > float(rn["mods"]["e_hp"]) * 1.8 and float(p5["mods"]["e_atk"]) > float(rn["mods"]["e_atk"]) * 1.5, "Pimenta 5 deixa os bichos bem mais fortes")
+	var w0: = _exp_wins("galinha_paladina", 1, 0, 24)
+	var w5: = _exp_wins("galinha_paladina", 1, 5, 24)
+	print("    expedição: Galinha nível 1 vence %d/24 na Pimenta 0 e %d/24 na Pimenta 5" % [w0, w5])
+	ok(w0 >= 14, "Pimenta 0 é vencível (%d/24)" % w0)
+	ok(w5 < w0 and w5 <= 8, "Pimenta 5 é bem mais difícil (%d/24)" % w5)
+
+
+func test_exp_roster_gear() -> void:
+	var ro: Array = ExpG.ROSTER
+	eq(ro.size(), 7, "7 heróis")
+	eq(ro[0]["lock"], {}, "o primeiro é grátis")
+	var rar: = {}
+	var locks: = {}
+	var power_ids: = []
+	for h: Dictionary in ro:
+		rar[h["rarity"]] = int(rar.get(h["rarity"], 0)) + 1
+		for k: Variant in (h["lock"] as Dictionary):
+			locks[str(k)] = true
+		ok((h["base"] as Dictionary).has("hp") and (h["base"] as Dictionary).has("dano"), "%s: atributos base" % h["id"])
+		ok(not (h["growth"] as Dictionary).is_empty(), "%s: crescimento" % h["id"])
+		var ats: = []
+		for p: Dictionary in ExpP.hero_powers(h, 10):
+			ats.append(int(p["at"]))
+			power_ids.append(String(p["id"]))
+			ok(bool(p["on"]), "%s: poder %s ligado no 10" % [h["id"], p["id"]])
+		ok(not ExpP.hero_powers(h, 4)[0]["on"], "%s: poder desligado antes do 5" % h["id"])
+		eq(ats, [5, 10], "%s: poderes no 5 e no 10" % h["id"])
+		var s1: Dictionary = ExpP.hero_stats(h, 1)
+		var s10: Dictionary = ExpP.hero_stats(h, 10)
+		ok(float(s10["hp"]) > float(s1["hp"]), "%s: cresce com o nível" % h["id"])
+	ok(int(rar.get("comum", 0)) == 3 and int(rar.get("raro", 0)) == 2 and int(rar.get("epico", 0)) == 2, "raridades 3/2/2 (%s)" % rar)
+	for k: String in ["lvl", "boss", "pimenta", "col"]:
+		ok(locks.has(k), "trava do tipo %s" % k)
+	# todo poder é tratado pela simulação
+	var src: = FileAccess.get_file_as_string("res://scripts/minigames/expedicao_sim.gd")
+	for pid: String in power_ids:
+		ok(src.contains("\"%s\"" % pid), "poder %s tem efeito no código" % pid)
+	var gn: Node = ExpG.new()
+	ok(gn.has_method("draw_hero") and gn.has_method("draw_shop_item"), "draw_hero e draw_shop_item")
+	gn.free()
+	var gear: Array = ExpG.GEAR
+	eq(gear.size(), 13, "13 equipamentos")
+	var locked: = 0
+	var slots: = {}
+	for g: Dictionary in gear:
+		eq((g["prices"] as Array).size(), 5, "%s: 5 preços" % g["id"])
+		eq((g["effects"] as Array).size(), 5, "%s: 5 efeitos" % g["id"])
+		slots[g["slot"]] = true
+		if not (g.get("lock", {}) as Dictionary).is_empty():
+			locked += 1
+		ok(ExpSim.WEAPON_OF.has(g["id"]) or src.contains("\"%s\"" % g["id"]), "%s tem efeito no código" % g["id"])
+	ok(locked >= 6, "parte dos equipamentos tem trava (%d)" % locked)
+	eq(slots.size(), 3, "armas, pergaminhos e mascotes")
+	var gl: = []
+	for g: Dictionary in ExpP.gear_list("expedicao"):
+		gl.append(g["id"])
+	for g: Dictionary in gear:
+		ok(g["id"] in gl, "prog enxerga %s" % g["id"])
+	eq(ExpG.BOSS_NAMES.size(), 9, "9 chefes nomeados")
+	for b: String in ExpD.BOSS_ORDER:
+		ok(ExpG.BOSS_NAMES.has(b), "chefe %s com nome" % b)
+	ok(ExpD.RELICS.size() == 24, "24 relíquias")
+	ok(ExpD.ENEMY_ORDER.size() >= 21, "inimigos antigos + novos (%d)" % ExpD.ENEMY_ORDER.size())
+
+
+func test_exp_poderes() -> void:
+	var tot_on: = 0
+	var tot_off: = 0
+	for hid: String in ["galinha_paladina", "porco_barbaro", "coruja_maga", "ovelha_curandeira"]:
+		var on: = _exp_wins(hid, 10, 4, 20, true)
+		var off: = _exp_wins(hid, 10, 4, 20, false)
+		tot_on += on
+		tot_off += off
+	print("    expedição: heróis nível 10 na Pimenta 4: com poderes %d/80, sem poderes %d/80" % [tot_on, tot_off])
+	ok(tot_on > tot_off + 4, "poderes ajudam de verdade (%d x %d)" % [tot_on, tot_off])
+	# Bolso Fundo: a Raposa não deixa o gambá roubar
+	var rn: = ExpSim.new_run({"seed": 3, "hero": _exp_hero("raposa_ladina", 10), "relics": ["cantil"]})
+	var r: = RandomNumberGenerator.new()
+	r.seed = 1
+	ExpSim.fight(rn, [ExpSim.make_foe("gamba", 1.0, false, rn["mods"])], r)
+	ok("cantil" in rn["relics"], "Bolso Fundo protege a relíquia")
+
+
+func test_exp_equipamento() -> void:
+	var rn: = ExpSim.new_run({"seed": 3, "hero": _exp_hero("galinha_paladina", 1), "gear": {"arma_espada": 1}})
+	var d1: = float(rn["mods"]["hero_dmg"])
+	rn["gear"] = {"arma_espada": 5}
+	ExpSim.calc_mods(rn)
+	var d5: = float(rn["mods"]["hero_dmg"])
+	ok(d1 > 0.0 and d5 > d1, "espada: nível 5 bate mais que nível 1 (%.2f > %.2f)" % [d5, d1])
+	rn["gear"] = {"arma_machado": 5}
+	ExpSim.calc_mods(rn)
+	ok(float(rn["mods"]["hero_dmg"]) < d5, "arma de outra classe ajuda menos")
+	for pair: Array in [["perg_fogo", "fire"], ["perg_cura", "perg_cura"], ["perg_escudo", "shield"], ["masc_pintinho", "pintinho"], ["masc_vagalume", "vagalume"]]:
+		var a: = ExpSim.new_run({"seed": 3, "hero": _exp_hero("galinha_paladina", 1), "gear": {pair[0]: 1}})
+		var b: = ExpSim.new_run({"seed": 3, "hero": _exp_hero("galinha_paladina", 1), "gear": {pair[0]: 5}})
+		ok(float(b["mods"][pair[1]]) > float(a["mods"][pair[1]]) and float(a["mods"][pair[1]]) > 0.0, "%s cresce com o nível" % pair[0])
+	var full: = {"arma_espada": 5, "perg_fogo": 5, "masc_pintinho": 5}
+	var w0: = _exp_wins("galinha_paladina", 1, 3, 24)
+	var w1: = _exp_wins("galinha_paladina", 1, 3, 24, true, full)
+	print("    expedição: Galinha nível 1, Pimenta 3: sem equipamento %d/24, com equipamento 5 %d/24" % [w0, w1])
+	ok(w1 > w0 + 3, "equipamento muda o jogo (%d x %d)" % [w1, w0])
+
+
+func test_exp_travas() -> void:
+	var cor: = ExpG.hero_def("coruja_maga")
+	eq(cor["lock"], {"boss": "conde"}, "Coruja abre vencendo o Conde Corvão")
+	ok(not ExpP.lock_missing(cor["lock"], {"bosses": {}}, "expedicao").is_empty(), "Coruja trancada sem o Conde")
+	ok(ExpP.lock_missing(cor["lock"], {"bosses": {"conde": 1}}, "expedicao").is_empty(), "Coruja livre depois do Conde")
+	ok(not 3 in ExpSim.dungeons_open(19), "Castelo das Nuvens fechado antes do nível 20")
+	ok(3 in ExpSim.dungeons_open(20), "Castelo das Nuvens abre no nível 20")
+	var any_c: = false
+	for s in 40:
+		if ExpSim.pick_dungeon(s, 20) == 3:
+			any_c = true
+		ok(ExpSim.pick_dungeon(s, 5) != 3, "masmorra trancada não sai")
+	ok(any_c, "Castelo aparece no nível 20")
+	# relíquias do castelo só caem lá
+	var rn: = ExpSim.new_run({"seed": 1, "dungeon": 0, "hero": _exp_hero("galinha_paladina", 1)})
+	ok(not "harpa" in ExpSim.relic_pool(rn), "Harpa não cai fora do castelo")
+
+
+func test_exp_bichos_novos() -> void:
+	var seen: = {}
+	for kind: String in ["cogumelo", "abelha", "tatu_bomba", "gamba", "tartaruga", "vespa", "pavao", "cabra", "nuvem", "lesma"]:
+		ok(ExpD.ENEMIES.has(kind) and String(ExpD.ENEMIES[kind].get("ai", "")) != "", "%s tem comportamento" % kind)
+		seen[ExpD.ENEMIES[kind]["ai"]] = true
+	ok(seen.size() >= 10, "10 comportamentos diferentes")
+	for b: String in ["rainha_aranha", "dragao_lama", "lich_corvo"]:
+		ok(ExpD.ENEMIES[b]["boss"], "%s é chefe" % b)
+	# invocador
+	var rn: = ExpSim.new_run({"seed": 3, "hero": _exp_hero("vaca_guardia", 1)})
+	var r: = RandomNumberGenerator.new()
+	r.seed = 2
+	var q: = ExpSim.fight(rn, [ExpSim.make_foe("cogumelo", 2.0, false, rn["mods"]), ExpSim.make_foe("tartaruga", 2.0, false, rn["mods"])], r)
+	var sum: = false
+	for ev: Dictionary in q:
+		if ev["type"] == "summon":
+			sum = true
+	ok(sum, "Cogumelo invoca esporos")
+	# ladrão: rouba, foge se demorar e devolve se cair antes
+	rn = ExpSim.new_run({"seed": 3, "hero": _exp_hero("vaca_guardia", 1), "relics": ["cantil"]})
+	r.seed = 4
+	var gb: = ExpSim.make_foe("gamba", 1.0, false, rn["mods"])
+	gb["hp"] = 9999
+	gb["max"] = 9999
+	q = ExpSim.fight(rn, [gb], r)
+	var stole: = false
+	for ev: Dictionary in q:
+		if String(ev.get("text", "")).contains("roubou"):
+			stole = true
+	ok(stole, "Gambá rouba relíquia")
+	ok(not "cantil" in rn["relics"] and "cantil" in rn["lost"], "gambá que foge leva a relíquia")
+	rn = ExpSim.new_run({"seed": 3, "hero": _exp_hero("vaca_guardia", 1), "relics": ["cantil"]})
+	var g2: = ExpSim.make_foe("gamba", 1.0, false, rn["mods"])
+	g2["stolen"] = "cantil"
+	(rn["relics"] as Array).erase("cantil")
+	rn["held"].append("cantil")
+	ExpSim._foe_down({"rn": rn, "team": rn["team"], "foes": [g2], "m": rn["mods"], "out": [], "r": r, "sh": 0, "rnd": 1}, 0)
+	ok("cantil" in rn["relics"] and int(rn["stats"]["gamba"]) == 1, "relíquia volta quando o gambá cai")
+	# bomba: explode se não cair a tempo
+	rn = ExpSim.new_run({"seed": 3, "hero": _exp_hero("ovelha_curandeira", 1)})
+	r.seed = 5
+	var hp0: = int(rn["team"][0]["hp"])
+	var tatu: = ExpSim.make_foe("tatu_bomba", 4.0, false, rn["mods"])
+	tatu["hp"] = 9999
+	tatu["max"] = 9999
+	q = ExpSim.fight(rn, [tatu], r)
+	var boom: = false
+	for ev: Dictionary in q:
+		if String(ev.get("text", "")).contains("explodiu"):
+			boom = true
+	ok(boom, "Tatu-Bomba explode")
+	ok(int(rn["team"][0]["hp"]) < hp0, "explosão machuca")
+
+
+func test_exp_colecao_missoes() -> void:
+	var col: Array = ExpG.collection()
+	var ids: = {}
+	for c: Dictionary in col:
+		ids[c["id"]] = true
+	eq(ids.size(), col.size(), "coleção sem repetidos")
+	eq(col.size(), 24 + ExpD.ENEMY_ORDER.size() + 9, "relíquias + bichos + chefes")
+	for k: String in ["reliquia_harpa", "bicho_gamba", "chefe_lich_corvo"]:
+		ok(ids.has(k), "coleção tem %s" % k)
+	var r: = RandomNumberGenerator.new()
+	r.seed = 3
+	var rn: = ExpSim.bot_run({"seed": 77, "hero": _exp_hero("porco_barbaro", 10), "companions": _exp_team()}, r)
+	for c: String in rn["col"]:
+		ok(ids.has(c), "peça ganha %s existe" % c)
+	for ms: Dictionary in ExpG.missions():
+		ok(String(ms["stat"]) in ["chefes", "vitorias", "partidas"] or (rn["stats"] as Dictionary).has(ms["stat"]), "missão %s tem estatística" % ms["id"])
+	if rn["won"]:
+		ok(String(rn["final"]) in rn["bosses"], "vitória = chefe final derrubado")
+	var res: = ExpSim.run_result(rn)
+	ok(res.has("rewards") and res.has("score") and res.has("stars"), "resultado completo")
